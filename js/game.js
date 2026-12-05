@@ -1771,7 +1771,9 @@ class Game {
       hd: this.holdT > 0 ? 1 : 0, // камера держит между ходами — гость морозит тоже
       cf: this.camFree ? 1 : 0,   // камера свободна (стоит на месте взрыва)
       c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0]),
-      p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0]),
+      /* 8-е поле — owner (команда): гостю нужен для bugRunner()'а
+         (второй клик — взлёт жука) и прочих фильтров по стороне */
+      p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0, p.owner | 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
       sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0]),
       lb: this.lavas.map(l => [Math.round(l.x), Math.round(l.y), l.turns, l.seed]),
@@ -1806,7 +1808,7 @@ class Game {
     this.projectiles = m.p.map(a => {
       const ww = WEAPONS[a[0]];
       const kind = ww.plane ? 'bomb' : (ww.burst ? 'bullet' : ww.key);
-      return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0 };
+      return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0, owner: a[7] | 0 };
     });
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
     // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру
