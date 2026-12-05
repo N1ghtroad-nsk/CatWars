@@ -1076,12 +1076,13 @@ class Game {
     const busyPlanes = this.planes.some(pl => pl.kind !== 'supply');
     if (this.phase === 'flight' && !liveShots &&
         this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0) {
+      // всё затихло: камера замирает СРАЗУ на месте последнего удара
+      // (иначе в окне settle она уезжала бы к коту), стоит holdT секунд
+      // и уже после перехода хода ждёт ввода игрока (camFree)
+      this.camFree = true;
       this.waitT += dt;
       if (this.waitT > 0.85) {
-        // всё затихло: держим камеру на месте пару секунд, пока игрок
-        // разглядывает воронку, и только потом передаём ход; камера
-        // остаётся на месте взрыва и после перехода (camFree)
-        if (this.holdT === 0) { this.holdT = CAM_HOLD_T; this.camFree = true; }
+        if (this.holdT === 0) this.holdT = CAM_HOLD_T;
         this.holdT -= dt;
         if (this.holdT <= 0) { this.holdT = 0; this.passTurn(); }
       }
