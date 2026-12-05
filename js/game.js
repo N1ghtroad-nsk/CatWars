@@ -14,30 +14,32 @@ const SLIDE_FRICTION = 6;      // трение о землю (1/сек): ине�
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
 
-/* ammo — заряды на кота: чем мощнее оружие, тем меньше зарядов;
-   Infinity = не кончается (рыба). Тратятся при выстреле (балка — при
-   установке), за матч не восполняются. Дельты уходят гостю в снапшоте
-   (поле am); рыбу не шлём — Infinity в JSON превратилась бы в null. */
-const WEAPONS = [
-  { key: 'fish',     name: 'Рыба',          icon: '🐟', hint: 'быстро и прямо',        minV: 380, maxV: 950, grav: 1.0,  wind: 1.0,  radius: 50,  dmg: 34, fuse: 0,   bounce: 0,    ai: 1, ammo: Infinity },
-  { key: 'yarn',     name: 'Клубок',        icon: '🧶', hint: 'отскакивает, фьюз',     minV: 300, maxV: 800, grav: 1.0,  wind: 0.55, radius: 85,  dmg: 55, fuse: 2.6, bounce: 0.55, ai: 1, ammo: 3 },
-  { key: 'milk',     name: 'Молоко',        icon: '🥛', hint: 'лечит, не калечит',     minV: 340, maxV: 860, grav: 0.85, wind: 0.35, radius: 75,  dmg: 0,   fuse: 0,   bounce: 0,    heal: 30, ai: 1, ammo: 4 },
-  { key: 'rock',     name: 'Тяжёлый корм',  icon: '🪨', hint: 'тяжёлый прямой удар',   minV: 300, maxV: 760, grav: 1.25, wind: 0.6,  radius: 62,  dmg: 62, fuse: 0,   bounce: 0,    ai: 1, ammo: 2 },
-  { key: 'pot',      name: 'Горшок земли',  icon: '🏺', hint: 'огромная воронка',      minV: 320, maxV: 820, grav: 1.0,  wind: 0.8,  radius: 105, dmg: 18, fuse: 0,   bounce: 0,    ai: 1, ammo: 2 },
-  { key: 'mouse',    name: 'Заводная мышь', icon: '🐭', hint: 'бежит по земле и взрывается', minV: 260, maxV: 700, grav: 1.0, wind: 0.4, radius: 60, dmg: 40, fuse: 10.0, bounce: 0, runner: 1, ammo: 3 },
-  { key: 'mint',     name: 'Мятный шарик',  icon: '🍬', hint: 'тянет котов, потом взрыв', minV: 300, maxV: 780, grav: 1.0, wind: 0.6, radius: 90, dmg: 48, fuse: 0, bounce: 0, field: 'pull', fieldR: 240, fieldT: 2.2, ammo: 3 },
-  { key: 'mine',     name: 'Мина-«Овсянка»',icon: '💣', hint: 'отскакивает и ждёт кота', minV: 280, maxV: 760, grav: 1.0, wind: 0.5,  radius: 80,  dmg: 58, fuse: 0,   bounce: 0.45, mine: 1, triggerR: 78, ammo: 3 },
-  { key: 'mg',       name: 'Мяу-пулемёт',   icon: '🔫', hint: 'очередь из 20 пуль',     minV: 200, maxV: 400, grav: 0,    wind: 0,    radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,
-    burst: { count: 20, rate: 0.045, spread: 0.09, speed: 1250, dmg: 5, grav: 0.25 }, ammo: 2 },
-  { key: 'air',      name: 'Авианалёт',     icon: '🛩️', hint: 'самолёт сбросит бомбы на цель', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
-    plane: 1, bombs: { count: 4, gap: 150, radius: 55, dmg: 36 }, ammo: 1 },
-  { key: 'cluster',  name: 'Кластер-рыбка', icon: '🐠', hint: 'дробицца на 3 рыбки',   minV: 320, maxV: 820, grav: 1.0,  wind: 0.7,  radius: 40,  dmg: 26, fuse: 0,   bounce: 0,    cluster: { n: 3, spread: 260, up: 260 }, ai: 1, ammo: 3 },
-  { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов до урона', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0, ammo: 4 },
-  { key: 'balloon',  name: 'Мыльный пузырь',icon: '🫧', hint: 'распихивает в стороны',  minV: 300, maxV: 800, grav: 0.8,  wind: 0.8,  radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,    field: 'push', fieldR: 150, fieldT: 1.3, ammo: 5 },
-  { key: 'beam',     name: 'Балка',          icon: '🏗️', hint: 'A/D — поворот, клик — поставить', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, build: 1, ammo: 5 },
-];
-/* индекс балки — для списания заряда в placeBeam */
-const BEAM_WI = WEAPONS.findIndex(w => w.build);
+/* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
+   normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
+   (в проводе Infinity становится null через JSON round-trip). В мультиплеере
+   гость подменяет таблицу хостовой через setWeaponsTable — только на время
+   партии, локальный файл не трогает. */
+function normalizeWeapons(data) {
+  if (!Array.isArray(data) || !data.length) throw new Error('js/weapons.js: таблица оружия пуста или повреждена');
+  for (const w of data) {
+    if (!w || !w.key) throw new Error('js/weapons.js: у оружия нет key');
+    w.minV = w.minV || 0; w.maxV = w.maxV || 0;
+    w.grav = w.grav === undefined ? 1 : w.grav;
+    w.wind = w.wind || 0; w.radius = w.radius || 0; w.dmg = w.dmg || 0;
+    w.fuse = w.fuse || 0; w.bounce = w.bounce || 0;
+    w.ammo = (w.ammo === null || w.ammo === undefined) ? Infinity : w.ammo;
+  }
+  return data;
+}
+let WEAPONS = normalizeWeapons(typeof WEAPONS_DATA !== 'undefined' ? WEAPONS_DATA : null);
+/* индекс балки — для списания заряда в placeBeam; обновляется при подмене таблицы */
+let BEAM_WI = WEAPONS.findIndex(w => w.build);
+
+/* гость: подменяет таблицу хостовой на время партии (локальный файл не трогаем) */
+function setWeaponsTable(data) {
+  WEAPONS = normalizeWeapons(data);
+  BEAM_WI = WEAPONS.findIndex(w => w.build);
+}
 
 
 
@@ -217,9 +219,12 @@ class Game {
   sendStart() {
     if (this.mode !== 'host' || !this.terrain) return;
     const seed = this.seed, names = this.names;
+    // таблица баланса уезжает с хоста: JSON round-trip превращает Infinity
+    // в null, гость восстановит Infinity в normalizeWeapons
+    const wp = JSON.parse(JSON.stringify(WEAPONS));
     this.terrain.toPNG().then(
-      png => Net.send({ s: 'start', seed, names, png }),
-      () => Net.send({ s: 'start', seed, names })
+      png => Net.send({ s: 'start', seed, names, png, wp }),
+      () => Net.send({ s: 'start', seed, names, wp })
     );
   }
 

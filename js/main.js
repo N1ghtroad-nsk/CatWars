@@ -95,17 +95,21 @@ game.onToast = toast;
 
 /* ---------- оружие: док-меню справа ---------- */
 const wdockList = $('wdock-list');
-WEAPONS.forEach((w, i) => {
-  const b = document.createElement('button');
-  b.className = 'witem';
-  b.title = w.hint;
-  const keyHint = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
-  b.innerHTML = '<span class="ic">' + w.icon + '</span>' +
-    '<span class="tx"><span class="nm">' + w.name + ' <b class="ct"></b></span><span class="hint">' + w.hint + '</span></span>' +
-    (keyHint ? '<span class="k">' + keyHint + '</span>' : '');
-  b.addEventListener('click', () => selectWeapon(i));
-  wdockList.appendChild(b);
-});
+function buildWeaponDock() {
+  wdockList.innerHTML = '';
+  WEAPONS.forEach((w, i) => {
+    const b = document.createElement('button');
+    b.className = 'witem';
+    b.title = w.hint;
+    const keyHint = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
+    b.innerHTML = '<span class="ic">' + w.icon + '</span>' +
+      '<span class="tx"><span class="nm">' + w.name + ' <b class="ct"></b></span><span class="hint">' + w.hint + '</span></span>' +
+      (keyHint ? '<span class="k">' + keyHint + '</span>' : '');
+    b.addEventListener('click', () => selectWeapon(i));
+    wdockList.appendChild(b);
+  });
+}
+buildWeaponDock();
 $('wdock-cur').addEventListener('click', () => $('wdock').classList.toggle('open'));
 function selectWeapon(i) {
   i = clamp(i, 0, WEAPONS.length - 1);
@@ -487,6 +491,9 @@ function doJoin() {
   Net.onMessage = m => {
     if (m && m.s === 'start') {
       const go = terrain => {
+        // таблица баланса от хоста: действует только на эту партию
+        // (локальный weapons.js не переписываем)
+        if (m.wp) { setWeaponsTable(m.wp); buildWeaponDock(); }
         game.startMatch({ mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'], terrain });
         hudSig = '';
         showScreen('hud');
