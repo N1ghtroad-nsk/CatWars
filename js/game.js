@@ -240,6 +240,15 @@ class Game {
 
   _rollCrateWait() { return 1 + ((Math.random() * 3) | 0); } // раз в 1-3 хода
 
+  /* содержимое ящика: случайное конечное оружие (балка-стройка исключена —
+     у неё нет урона). Определяется при сбросе: видно по иконке на ящике,
+     при подборе даёт +1 этот заряд, при подбитии детонирует этим же оружием */
+  _rollCrateWeapon() {
+    const pool = [];
+    for (let i = 0; i < WEAPONS.length; i++) if (WEAPONS[i].ammo !== Infinity && !WEAPONS[i].build) pool.push(i);
+    return pool.length ? pool[(Math.random() * pool.length) | 0] : 0;
+  }
+
   /* передача хода: раз в 1-3 хода между ходами включается фаза припасов —
      самолёт летит и сбрасывает ящик (камера следит за самолётом, потом за
      ящиком); ход начинается, когда ящик упал. Коты в это время не ходят
@@ -327,19 +336,18 @@ class Game {
     }
   }
 
-  /* припасы: +1 заряд одному случайному конечному оружию (рыба бесконечна —
-     не участвует). За фазу припасов падает не больше одного ящика. */
+  /* припасы: +1 заряд оружию из ящика (содержимое определено при сбросе;
+     рыба и балка в ящики не попадают). За фазу припасов падает не больше
+     одного ящика. */
   takeCrate(cat, cr) {
-    const pool = [];
-    for (let i = 0; i < WEAPONS.length; i++) if (WEAPONS[i].ammo !== Infinity) pool.push(i);
     const got = [];
-    if (pool.length) {
-      const wi = pool.splice((Math.random() * pool.length) | 0, 1)[0];
+    const wi = cr.w;
+    if (wi !== undefined && WEAPONS[wi] && WEAPONS[wi].ammo !== Infinity) {
       got.push(wi);
       cat.ammo[wi] = (cat.ammo[wi] | 0) + 1;
       this.net.pendingAmmo.push([cat.team * CATS_PER_TEAM + cat.idx, wi, cat.ammo[wi]]);
     }
-    this.toast(cat.name + ': ящик! ' + (got.length ? WEAPONS[got[0]].name + ' +1' : 'пусто'));
+    this.toast(cat.name + ': ящик! ' + (got.length ? WEAPONS[wi].name + ' +1' : 'пусто'));
     this.spawnParticles('puff', cr.x, cr.y, 8);
     Sfx.win();
     this.pushEvent({ k: 'crate', x: cr.x | 0, y: cr.y | 0, nm: cat.name, got });
@@ -873,6 +881,12 @@ class Game {
           }
         }
         if (dead || stop) break;
+        // ящик припасов: прямое попадание детонирует содержимое
+        let crateHit = -1;
+        for (let ci = 0; ci < this.crates.length; ci++) {
+          if (dist(nx, ny, this.crates[ci].x, this.crates[ci].y) < 26) { crateHit = ci; break; }
+        }
+        if (crateHit >= 0) { this.crateBoom(crateHit); dead = true; break; }
         if (w.bounce > 0) {
           let bounced = false;
           if (this.terrain.isSolid(nx, p.y)) { p.x = nx; p.vx = -p.vx * w.bounce; p.vy *= 0.92; bounced = true; }
@@ -997,7 +1011,7 @@ class Game {
       while (pl.done < pl.drops.length && (pl.dir > 0 ? pl.x >= pl.drops[pl.done] : pl.x <= pl.drops[pl.done])) {
         if (pl.kind === 'supply') { // развозка: сбрасываем ящик, не бомбу
           if (this.crates.length >= 2) this.crates.shift(); // на карте не больше двух
-          this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20 });
+          this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20, w: this._rollCrateWeapon() });
           Sfx.whistle(0.5);
         } else {
           this.projectiles.push({ kind: 'bomb', w: pl.w, x: pl.x, y: pl.y + 16, vx: pl.vx * 0.3, vy: 40, fuse: 0, owner: 0, t: 0, st: 0, dropIdx: pl.done });
@@ -1010,6 +1024,29 @@ class Game {
         if (!this.planes.length) Sfx.planeHum(false);
       }
     }
+  }
+
+  /* ящик подбит — содержимое детонирует с его типом урона и силой:
+     обычное оружие бьёт как выстрел, поле (мята/пузырь) заводит поле, молоко
+     лечит, валерьяна усыпляет, кластер дробится; пулемёт вместо взрыва
+     стреляет очередью в случайном направлении. Вызывается из столкновений
+     со снарядми и из взрывов (цепная реакция) */
+  crateBoom(i) {
+    const cr = this.crates[i];
+    this.crates.splice(i, 1); // сначала убираем — от цепных срабатываний
+    const w = WEAPONS[cr.w];
+    this.spawnParticles('dirt', cr.x, cr.y, 6);
+    if (w && w.burst) {
+      this.sprays.push({ left: w.burst.count, t: 0, w: cr.w, x: cr.x, y: cr.y - 6, angle: rand(0, TAU) });
+      Sfx.mgShot();
+    } else if (w && w.field) {
+      const fp = { kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 };
+      this.projectiles.push(fp);
+      this.armField(fp, w);
+    } else if (w) {
+      this.impactProjectile({ kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 }, null);
+    }
+    if (this.phase === 'supply') this.supplyEndT = this.supplyEndT > 0 ? Math.min(this.supplyEndT, 0.9) : 0.9;
   }
 
   impactProjectile(p, hitCat) {
@@ -1066,6 +1103,11 @@ class Game {
       p.st = 0; p.grace = 0.5; p.t = 0;
       p.vx = Math.cos(ang) * 280 * f + rand(-40, 40);
       p.vy = Math.sin(ang) * 200 * f - 260 * f;
+    }
+    /* ящики в радиусе детонируют содержимым (цепная реакция) */
+    for (let i = this.crates.length - 1; i >= 0; i--) {
+      const cr = this.crates[i];
+      if (dist(x, y, cr.x, cr.y) < w.radius + 16) this.crateBoom(i);
     }
     this.spawnExplosionFx(x, y, w.radius);
     this.shake = Math.min(20, 9 + w.radius * 0.09);
@@ -1404,7 +1446,7 @@ class Game {
       c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0]),
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
-      sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0]),
+      sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0, cr.w]),
       o: this.net.pendingOps,
       e: this.net.pendingEvents,
       am: this.net.pendingAmmo,
@@ -1436,7 +1478,7 @@ class Game {
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
     // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру
     const prevCrates = this.crates;
-    this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2] }));
+    this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2], w: a[3] }));
     for (let i = 0; i < this.crates.length; i++) {
       if (this.crates[i].landed && !(prevCrates[i] && prevCrates[i].landed)) { this.crateCamT = 1.6; break; }
     }
