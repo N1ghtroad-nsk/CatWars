@@ -424,66 +424,6 @@ class Terrain {
     return painted;
   }
 
-  /*----- лавовый удар: остывание -----*/
-
-  /* остывшая лава на суше: небольшая кучка земли — полуэллипс ~80×20 с
-     травяной коркой, красится как грунт с зерном. Маску воды не трогаем;
-     детерминирована: гость крадит те же пиксели по операции от хоста */
-  mound(cx, cy) {
-    const { w, h, data } = this;
-    const rx = 40, ry = 20;
-    const x0 = Math.max(0, (cx - rx) | 0), x1 = Math.min(w - 1, (cx + rx) | 0);
-    const y0 = Math.max(0, (cy - ry) | 0), y1 = Math.min(h - 1, (cy + 8) | 0);
-    for (let x = x0; x <= x1; x++) {
-      const u = (x - cx) / rx;
-      const hh = Math.round(ry * Math.sqrt(Math.max(0, 1 - u * u)));
-      const top = cy - hh;
-      for (let y = top; y <= y1; y++) {
-        const i = (y * w + x) << 2;
-        const v = (x * 7 + y * 13) % 23;
-        const dk = clamp((y - top) / Math.max(1, y1 - top), 0, 1) * 34;
-        let r, g, b;
-        if (y - top < 5) { r = 74 + v; g = 150 + v; b = 66 + (v >> 1); }   // трава сверху
-        else { r = 148 + v - dk; g = 99 + v * 0.7 - dk; b = 60 + v * 0.5 - dk * 0.6; }
-        data[i] = clamp(r, 0, 255); data[i + 1] = clamp(g, 0, 255); data[i + 2] = clamp(b, 0, 255); data[i + 3] = 255;
-      }
-    }
-    if (x1 >= x0) this.ctx.putImageData(this.imageData, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-  }
-
-  /* уровень воды в колонке x: первая вода маски сверху вниз (локальная
-     поверхность плавает относительно OCEAN_Y); -1 — колонка сухая */
-  waterTop(x) {
-    const { w, waterMask: mask, h } = this;
-    if (!mask) return -1;
-    for (let y = Math.max(0, OCEAN_Y - 80); y < Math.min(h, OCEAN_Y + 320); y++) {
-      if (mask[y * w + x]) return y;
-    }
-    return -1;
-  }
-
-  /* остывшая лава в воде: мостик — тонкая деревянная дека (10 px) над
-     водой; перила дорисует render.drawBridge по bridgeTop (computeBridges
-     вызывается с обеих сторон). Маску воды не трогаем: ноги кота на деке
-     — над верхом деки (вне маски), как у балок и мостов генерации */
-  bridge(cx, cy, len = 150) {
-    const { w, h, data } = this;
-    const hl = len / 2, th = 10;
-    const x0 = Math.max(0, (cx - hl) | 0), x1 = Math.min(w - 1, (cx + hl) | 0);
-    const y0 = Math.max(0, (cy - 2) | 0), y1 = Math.min(h - 1, (cy + th) | 0);
-    for (let x = x0; x <= x1; x++) {
-      for (let y = y0; y <= y1; y++) {
-        const i = (y * w + x) << 2;
-        const v = (x * 11 + y * 5) % 14;
-        if (x % 14 === 0) { data[i] = 94; data[i + 1] = 62; data[i + 2] = 36; }  // шов досок
-        else { data[i] = 128 + v; data[i + 1] = 86 + ((v * 0.7) | 0); data[i + 2] = 52 + ((v * 0.4) | 0); }
-        data[i + 3] = 255;
-      }
-    }
-    if (x1 >= x0 && y1 >= y0) this.ctx.putImageData(this.imageData, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
-    this.computeBridges();
-  }
-
   /*----- PNG-снимок: передача гостю пиксель-в-пиксель -----*/
 
   toPNG() {

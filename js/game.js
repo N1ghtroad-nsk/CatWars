@@ -97,7 +97,6 @@ class Game {
     this.sprays = [];   // очереди мяу-пулемёта
     this.planes = [];   // самолёты авиаудара (kind: 'supply' — развозка ящиков)
     this.crates = [];   // сброшенные ящики с патронами
-    this.lavas = [];    // горящие лужи лавы (остывают кучкой/мостиком)
     this.turnCount = 0; // ходов с прошлой развозки
     this.crateWait = 2; // ходов до следующей развозки (1-3)
     this.crateCamT = 0; // камера задерживается на ящике после его приземления
@@ -149,7 +148,7 @@ class Game {
     this.terrain = opts.terrain || new Terrain(WORLD_W, WORLD_H, this.seed);
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
     this.sprays = []; this.planes = [];
-    this.crates = []; this.lavas = []; this.turnCount = 0; this.crateWait = this._rollCrateWait(); this.crateCamT = 0;
+    this.crates = []; this.turnCount = 0; this.crateWait = this._rollCrateWait(); this.crateCamT = 0;
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
@@ -267,11 +266,6 @@ class Game {
         this.spawnParticles('puff', p.x, p.y, 3);
         this.projectiles.splice(i, 1);
       }
-    }
-    // лава горит отведённое число ходов — потом остывает (кучка/мостик)
-    for (let i = this.lavas.length - 1; i >= 0; i--) {
-      const lv = this.lavas[i];
-      if (--lv.turns <= 0) { this.lavas.splice(i, 1); this.coolLava(lv.x, lv.y, false); }
     }
     if (this.turnCount >= this.crateWait) {
       this.turnCount = 0; this.crateWait = this._rollCrateWait();
@@ -494,18 +488,17 @@ class Game {
       this.pushEvent({ k: 'shot', team });
       return true;
     }
-    /* авиаудар: самолёт с бомбами (или каплями лавы) над целью */
-    if (w.plane || w.lava) {
+    /* авиаудар: самолёт с бомбами над целью (цель — клик по карте) */
+    if (w.plane) {
       const tgt = this.airTarget || this.fallbackAirTarget(team, c);
       const dir = Math.sign(tgt.x - c.x) || 1;
       // бомба падает ~324 px и сносит ветром: сброс с упреждением, чтобы лечь в цель
       const h = 324;
       const tFall = (Math.sqrt(40 * 40 + 2 * GRAV * h) - 40) / GRAV;
       const lead = Math.abs(430 * 0.3) * tFall;
-      const cfg = w.bombs || w.drops; // авиаудар — бомбы, лавовый удар — капли лавы
       const drops = [];
-      for (let i = 0; i < cfg.count; i++) {
-        drops.push(tgt.x - dir * lead + (i - (cfg.count - 1) / 2) * cfg.gap * dir);
+      for (let i = 0; i < w.bombs.count; i++) {
+        drops.push(tgt.x - dir * lead + (i - (w.bombs.count - 1) / 2) * w.bombs.gap * dir);
       }
       this.airTarget = null;
       this.planes.push({
@@ -657,7 +650,6 @@ class Game {
     this.applyCatControl(dt);
     this.updateCats(dt);
     this.updateSprays(dt);
-    this.updateLavas(dt);
     this.updatePlanes(dt);
     this.updateCrates(dt);
     this.updateProjectiles(dt);
@@ -968,7 +960,7 @@ class Game {
       const steps = clamp(Math.ceil(speed * dt / 7), 1, 26);
       const sdt = dt / steps;
       for (let s = 0; s < steps && !dead && !stop; s++) {
-        const isBomb = p.kind === 'bomb' || p.kind === 'lava'; // бомбы и лава падают, даже если у «оружия» grav=0
+        const isBomb = p.kind === 'bomb'; // бомбы падают, даже если у «оружия» grav=0
         p.vx += this.wind * 30 * (isBomb ? 0.3 : w.wind) * sdt;
         p.vy += GRAV * (isBomb ? 1 : w.grav) * sdt;
         const nx = p.x + p.vx * sdt;
@@ -978,7 +970,6 @@ class Game {
           if (c.alive && dist(nx, ny, c.x, c.y) < c.r + 8) {
             if (w.field && !p.st) { this.armField(p, w); stop = true; }
             else if (w.cuke) { this.scareCat(c, p, w); dead = true; } // кот снёс огурец в полёте — тот же испуг
-            else if (w.lava) { this.landLava(p, w); dead = true; }    // лава на коте — лужа под ним
             else { this.impactProjectile(p, c); dead = true; }
             break;
           }
@@ -1010,24 +1001,16 @@ class Game {
           if (hitGround) {
             if (w.runner && !p.st) { this.armRunner(p, w); stop = true; }
             else if (w.field && !p.st) { this.armField(p, w); stop = true; }
-            else if (w.lava) { this.landLava(p, w); dead = true; }
             else { this.impactProjectile(p, null); dead = true; }
           } else { p.x = nx; p.y = ny; }
         }
       }
       if (dead) { this.projectiles.splice(i, 1); continue; }
-      // хлюп в океан: снаряд гибнет в воде (без взрыва) — море голодное;
-      // лава в воде остывает мгновенно и застывает мостиком
+      // хлюп в океан: снаряд гибнет в воде (без взрыва) — море голодное
       if (p.y > OCEAN_Y + 6 && !stop && this._inWater(p.x, p.y)) {
-        if (w.lava) {
-          this.coolLava(p.x, Math.min(p.y, OCEAN_Y + 6), true);
-          this.spawnParticles('puff', p.x, OCEAN_Y, 6);
-          Sfx.splash();
-        } else {
-          this.spawnWaterSplashFx(p.x, OCEAN_Y + 4);
-          Sfx.splash();
-          this.pushEvent({ k: 'splash', x: p.x | 0 });
-        }
+        this.spawnWaterSplashFx(p.x, OCEAN_Y + 4);
+        Sfx.splash();
+        this.pushEvent({ k: 'splash', x: p.x | 0 });
         this.projectiles.splice(i, 1);
         continue;
       }
@@ -1084,50 +1067,6 @@ class Game {
     Sfx.meow(2.3, 0.12, 0.12);
   }
 
-  /* лава упала на сушу — горящая лужа: жжёт котов при касании (урон +
-     прерывание их хода), горит отведённое число ходов */
-  landLava(p, w) {
-    this.lavas.push({ x: p.x, y: p.y, turns: w.drops.turns, t: 0, r: w.drops.r, dmg: w.drops.dmg });
-    this.spawnParticles('fire', p.x, p.y - 4, 6);
-    this.shake = Math.min(20, this.shake + 4);
-    Sfx.boom(0.6);
-  }
-
-  updateLavas(dt) {
-    for (const lv of this.lavas) {
-      lv.t += dt;
-      if (((lv.t * 20) | 0) % 6 === 0) this.spawnParticles('fire', lv.x + rand(-8, 8), lv.y - 4, 1);
-      for (const c of this.cats) {
-        if (!c.alive) continue;
-        c.lavaCd = Math.max(0, (c.lavaCd || 0) - dt);
-        if (c.lavaCd > 0) continue;
-        if (dist(c.x, c.y, lv.x, lv.y) < lv.r + c.r) {
-          c.lavaCd = 0.9; // пока не отскочит — не жжём каждый кадр
-          this.damageCat(c, lv.dmg);
-          if (this.activeCat() === c) this.endTurnAfterMine(); // лава прерывает ход
-        }
-      }
-    }
-  }
-
-  /* остывшая лава: в воде — мостик, на суше — кучка земли; операция уходит
-     гостю, обе стороны крадят одинаковые пиксели (перила мостика —
-     render.drawBridge по bridgeTop, который обе стороны пересчитывают) */
-  coolLava(x, y, forceWater) {
-    if (forceWater || this._inWater(x, y + 4)) {
-      // дека — чуть выше местной воды (уровень плавающий, не OCEAN_Y)
-      const ys = this.terrain.waterTop(Math.round(x));
-      const by = Math.round((ys > 0 ? ys : OCEAN_Y) - 6);
-      this.terrain.bridge(Math.round(x), by, 150);
-      this.net.pendingOps.push(['bridge', Math.round(x), by, 150]);
-    } else {
-      this.terrain.mound(Math.round(x), Math.round(y));
-      this.net.pendingOps.push(['mound', Math.round(x), Math.round(y)]);
-      this.spawnParticles('dirt', x, y - 6, 5);
-    }
-    Sfx.boom(0.5);
-  }
-
   /* сработавшая мина завершает текущий ход */
   endTurnAfterMine() {
     if (this.phase === 'aim') {
@@ -1182,9 +1121,8 @@ class Game {
           this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20, w: this._rollCrateWeapon() });
           Sfx.whistle(0.5);
         } else {
-          const lk = WEAPONS[pl.w] && WEAPONS[pl.w].lava;
-          this.projectiles.push({ kind: lk ? 'lava' : 'bomb', w: pl.w, x: pl.x, y: pl.y + 16, vx: pl.vx * 0.3, vy: 40, fuse: 0, owner: 0, t: 0, st: 0, dropIdx: pl.done });
-          Sfx.whistle(lk ? 0.6 : 0.85);
+          this.projectiles.push({ kind: 'bomb', w: pl.w, x: pl.x, y: pl.y + 16, vx: pl.vx * 0.3, vy: 40, fuse: 0, owner: 0, t: 0, st: 0, dropIdx: pl.done });
+          Sfx.whistle(0.85);
         }
         pl.done++;
       }
@@ -1212,8 +1150,6 @@ class Game {
       const fp = { kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 };
       this.projectiles.push(fp);
       this.armField(fp, w);
-    } else if (w && w.lava) { // лава из ящика: горящая лужа на месте
-      this.landLava({ x: cr.x, y: cr.y }, w);
     } else if (w && w.cuke) { // огурец из ящика: ложится страшилкой на землю
       const fp = { kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, owner: 0, t: 0, st: 2, fuse: 5, grace: 0.4 };
       const gy = this.terrain.groundY(cr.x, cr.y, 30);
@@ -1631,7 +1567,6 @@ class Game {
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
       sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0]),
-      lv: this.lavas.map(l => [Math.round(l.x), Math.round(l.y), l.turns]),
       pt: this.pointer ? [Math.round(this.pointer.x), Math.round(this.pointer.y), +this.pointer.t.toFixed(1), this.pointer.team, this.pointer.idx, this.pointer.w] : null,
       o: this.net.pendingOps,
       e: this.net.pendingEvents,
@@ -1658,14 +1593,13 @@ class Game {
     // производные снаряды (бомбы самолёта, пули) на госте получают свой kind по оружию
     this.projectiles = m.p.map(a => {
       const ww = WEAPONS[a[0]];
-      const kind = ww.plane ? (ww.lava ? 'lava' : 'bomb') : (ww.burst ? 'bullet' : ww.key);
+      const kind = ww.plane ? 'bomb' : (ww.burst ? 'bullet' : ww.key);
       return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0 };
     });
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
     // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру
     const prevCrates = this.crates;
     this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2] }));
-    this.lavas = (m.lv || []).map(a => ({ x: a[0], y: a[1], turns: a[2], t: 0, r: 26, dmg: 0 }));
     for (let i = 0; i < this.crates.length; i++) {
       if (this.crates[i].landed && !(prevCrates[i] && prevCrates[i].landed)) { this.crateCamT = 1.6; break; }
     }
@@ -1695,16 +1629,6 @@ class Game {
         this.terrain.paintBeam(op[1], op[2], op[3], BEAM_LEN, BEAM_TH);
         this.spawnParticles('dirt', op[1], op[2], 5);
         Sfx.click();
-        continue;
-      }
-      if (op[0] === 'mound') {         // остывшая лава: кучка земли
-        this.terrain.mound(op[1], op[2]);
-        this.spawnParticles('dirt', op[1], op[2], 5);
-        continue;
-      }
-      if (op[0] === 'bridge') {        // остывшая лава в воде: мостик
-        this.terrain.bridge(op[1], op[2], op[3]);
-        this.spawnParticles('dirt', op[1], op[2], 5);
         continue;
       }
       this.terrain.explode(op[0], op[1], op[2]);
