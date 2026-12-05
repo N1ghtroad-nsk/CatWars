@@ -19,6 +19,7 @@ Game.prototype.render = function () {
     this.drawCats(ctx);
     this.drawProjectiles(ctx);
     this.drawAimUI(ctx);
+    this.drawBeamPreview(ctx);
     this.drawParticles(ctx);
     this.drawFloaters(ctx);
     ctx.restore();
@@ -139,6 +140,29 @@ Game.prototype.drawBridge = function (ctx) {
     }
     x = xe + 1;
   }
+};
+
+/* превью стройки: полупрозрачная балка у курсора, повёрнутая beamAng;
+   если кот мешает встать — красная подсветка. Внутри world-трансляции,
+   после прицельного UI. */
+Game.prototype.drawBeamPreview = function (ctx) {
+  if (!WEAPONS[this.selectedWeapon].build) return;
+  if (this.state !== 'playing' || this.phase !== 'aim') return;
+  if (!this.canLocalControl()) return;
+  const at = this.beamAt;
+  if (!at) return;
+  const bad = this.beamBlocked(at.x, at.y, this.beamAng);
+  ctx.save();
+  ctx.translate(at.x, at.y);
+  ctx.rotate(this.beamAng);
+  ctx.globalAlpha = 0.7;
+  ctx.fillStyle = bad ? '#a05252' : '#8b90a0';
+  ctx.fillRect(-BEAM_LEN / 2, -BEAM_TH / 2, BEAM_LEN, BEAM_TH);
+  ctx.globalAlpha = 0.9;
+  ctx.strokeStyle = bad ? 'rgba(255,130,130,0.9)' : 'rgba(28,31,42,0.85)';
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-BEAM_LEN / 2, -BEAM_TH / 2, BEAM_LEN, BEAM_TH);
+  ctx.restore();
 };
 
 Game.prototype._hillLayer = function (ctx, par, baseY, amp, freq, color) {

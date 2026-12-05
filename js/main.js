@@ -111,6 +111,7 @@ function selectWeapon(i) {
   game.selectedWeapon = clamp(i, 0, WEAPONS.length - 1);
   Sfx.click();
   refreshWeaponBtns();
+  updateBeamSpin();
 }
 function refreshWeaponBtns() {
   const items = wdockList.children;
@@ -245,11 +246,28 @@ els.btnMute.addEventListener('click', () => {
 
 const keysDown = new Set();
 
+function buildSelected() {
+  const w = WEAPONS[game.selectedWeapon];
+  return !!(game.terrain && w && w.build);
+}
+
 function keyDirFromKeys() {
+  // пока держим балку, A/D крутят её, а кот ходит стрелками
+  const wasd = !buildSelected();
   let d = 0;
-  if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) d -= 1;
-  if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) d += 1;
+  if (keysDown.has('ArrowLeft') || (wasd && keysDown.has('KeyA'))) d -= 1;
+  if (keysDown.has('ArrowRight') || (wasd && keysDown.has('KeyD'))) d += 1;
   return d;
+}
+
+/* направление поворота балки с A/D (0 — не крутится) */
+function updateBeamSpin() {
+  let s = 0;
+  if (buildSelected()) {
+    if (keysDown.has('KeyA')) s -= 1;
+    if (keysDown.has('KeyD')) s += 1;
+  }
+  game.beamSpin = s;
 }
 
 function sendGuestMv(d) {
@@ -264,6 +282,7 @@ window.addEventListener('keydown', e => {
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'].includes(c)) e.preventDefault();
   const isNew = !e.repeat;
   keysDown.add(c);
+  updateBeamSpin();
 
   const nd = keyDirFromKeys();
   if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
@@ -287,12 +306,14 @@ window.addEventListener('keydown', e => {
 
 window.addEventListener('keyup', e => {
   keysDown.delete(e.code);
+  updateBeamSpin();
   const nd = keyDirFromKeys();
   if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
 });
 
 window.addEventListener('blur', () => {
   keysDown.clear();
+  updateBeamSpin();
   game.keyDir = 0;
   game.aim.charging = false;
 });
@@ -322,6 +343,7 @@ function clampAimPoint(w) {
 canvas.addEventListener('pointermove', e => {
   if (!game.terrain || game.state !== 'playing') return;
   game.aim.screen = { x: e.clientX, y: e.clientY };
+  game.beamAt = clampAimPoint(toWorld(e));   // превью балки следует за курсором
   // авиаудар: прицел тянется курсором
   if (game.aim.charging && WEAPONS[game.selectedWeapon].plane) game.airTarget = clampAimPoint(toWorld(e));
   updateAimFromPointer(e);
@@ -337,6 +359,16 @@ canvas.addEventListener('pointerdown', e => {
   const c = game.activeCat();
   if (!c || !c.alive || c.lockT > 0) return;
   updateAimFromPointer(e);
+  if (WEAPONS[game.selectedWeapon].build) {
+    // клик ставит балку: гость шлёт координаты, красит авторитет (хост)
+    game.beamAt = clampAimPoint(toWorld(e));
+    if (game.mode === 'guest') {
+      if (Net.connected) Net.send({ s: 'i', k: 'build', bx: Math.round(game.beamAt.x), by: Math.round(game.beamAt.y), ba: +game.beamAng.toFixed(3) });
+    } else {
+      game.placeBeam(game.beamAt.x, game.beamAt.y, game.beamAng);
+    }
+    return;
+  }
   if (WEAPONS[game.selectedWeapon].plane) game.airTarget = clampAimPoint(toWorld(e));
   game.aim.charging = true;
   game.aim.power = 0;

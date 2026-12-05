@@ -27,7 +27,11 @@ const WEAPONS = [
   { key: 'cluster',  name: 'Кластер-рыбка', icon: '🐠', hint: 'дробицца на 3 рыбки',   minV: 320, maxV: 820, grav: 1.0,  wind: 0.7,  radius: 40,  dmg: 26, fuse: 0,   bounce: 0,    cluster: { n: 3, spread: 260, up: 260 }, ai: 1 },
   { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов вокруг', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0, stun: 2.6 },
   { key: 'balloon',  name: 'Мыльный пузырь',icon: '🫧', hint: 'поднимает котов вверх',  minV: 300, maxV: 800, grav: 0.8,  wind: 0.8,  radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,    field: 'lift', fieldR: 150, fieldT: 1.3 },
+  { key: 'beam',     name: 'Балка',          icon: '🏗️', hint: 'A/D — поворот, клик — поставить', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, build: 1 },
 ];
+
+/* строительная балка: вращённый прямоугольник в пикселях ландшафта */
+const BEAM_LEN = 120, BEAM_TH = 14, BEAM_ROT = 2.2;
 
 /* ============================ Имена ============================ */
 
@@ -96,6 +100,8 @@ class Game {
     this.aim = { angle: -Math.PI / 4, charging: false, power: 0, chargeDir: 1, screen: null };
     this.airTarget = null; // авиаудар: цель, выбранная кликом по карте
     this.selectedWeapon = 0;
+    // строительная балка: превью у курсора и поворот A/D
+    this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
     // сеть
     this.net = { pendingOps: [], pendingEvents: [], snapT: 0, guestDir: 0, guestJump: false };
     // коллбэки (вешает main.js)
@@ -124,6 +130,7 @@ class Game {
     this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0;
     this.lastIdx = [-1, -1];
     this.selectedWeapon = 0;
+    this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
     this.aim.charging = false; this.aim.power = 0;
     this.spawnCats();
     this.state = 'playing';
@@ -249,6 +256,36 @@ class Game {
     return this.state === 'playing' && this.phase === 'aim' && this.localTeam() === this.turnTeam;
   }
 
+  /* ---------- стройка: балка ---------- */
+
+  /* кот не должен очнуться внутри балки — ставим только свободное место */
+  beamBlocked(x, y, ang) {
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    for (const c of this.cats) {
+      if (!c.alive) continue;
+      const dx = c.x - x, dy = c.y - y;
+      const u = dx * cos + dy * sin, v = -dx * sin + dy * cos;
+      if (Math.abs(u) < BEAM_LEN / 2 + c.r && Math.abs(v) < BEAM_TH / 2 + c.r) return true;
+    }
+    return false;
+  }
+
+  /* авторитет — хост (и одиночная игра): красим пиксели и рассылаем
+     операцию гостю; гость шлёт координаты вводом {k:'build'} */
+  placeBeam(wx, wy, ang) {
+    if (!this.terrain) return false;
+    if (this.state !== 'playing' || this.phase !== 'aim') return false;
+    if (this.beamBlocked(wx, wy, ang)) {
+      this.toast('Балка не встанет — кот на месте');
+      return false;
+    }
+    this.terrain.paintBeam(wx, wy, ang, BEAM_LEN, BEAM_TH);
+    this.net.pendingOps.push(['beam', Math.round(wx), Math.round(wy), +ang.toFixed(3)]);
+    this.spawnParticles('dirt', wx, wy, 5);
+    Sfx.click();
+    return true;
+  }
+
   /* ---------- выстрел ---------- */
 
   tryFire(team, angle, power, weaponIdx) {
@@ -348,6 +385,10 @@ class Game {
       if (cl.x > WORLD_W + 250) cl.x = -250;
     }
     if (this.state === 'playing') {
+      // поворот балки крутится и у гостя (превью локальное)
+      if (WEAPONS[this.selectedWeapon].build && this.beamSpin) {
+        this.beamAng += this.beamSpin * BEAM_ROT * dt;
+      }
       if (this.mode === 'guest') {
         this.updateGuest(dt);
       } else {
@@ -1162,6 +1203,12 @@ class Game {
     for (let i = 0; i < nNew; i++) Sfx.whistle(0.85);
     this._bombSeen = nBombs;
     for (const op of m.o) { // взрывы ландшафта + эффекты (op[3] — мелкая косяка пули, без грохота)
+      if (op[0] === 'beam') {          // балка: гость крадит те же пиксели
+        this.terrain.paintBeam(op[1], op[2], op[3]);
+        this.spawnParticles('dirt', op[1], op[2], 5);
+        Sfx.click();
+        continue;
+      }
       this.terrain.explode(op[0], op[1], op[2]);
       if (op[3]) { this.spawnParticles('dirt', op[0], op[1], 3); continue; }
       this.spawnExplosionFx(op[0], op[1], op[2]);
@@ -1202,6 +1249,7 @@ class Game {
           if (m.tg) this.airTarget = { x: m.tg[0], y: m.tg[1] };
           this.tryFire(1, (m.a || 0) * Math.PI / 180, m.pw || 0, m.w || 0);
         }
+        else if (m.k === 'build') this.placeBeam(m.bx | 0, m.by | 0, m.ba || 0);
         else if (m.k === 'mv') this.net.guestDir = clamp(m.d | 0, -1, 1);
         else if (m.k === 'jump') this.net.guestJump = true;
         else if (m.k === 'skip') { if (this.phase === 'aim' && this.turnTeam === 1) this.skipTurn(); }

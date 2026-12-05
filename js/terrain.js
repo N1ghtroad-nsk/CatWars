@@ -374,6 +374,50 @@ class Terrain {
     fCtx.putImageData(fImg, x0, y0);
   }
 
+  /*----- стройка: балка -----*/
+
+  /* крадит вращённый прямоугольник-балку в пиксели ландшафта: ходимо и
+     взрывоходимо как обычная земля (коллизия и разрушения бесплатны).
+     Маску воды не трогаем: ноги кота на балке — над верхом деки (вне
+     маски), а после взрыва балки кратер над водой снова заливает водой
+     (слой океана чинит _patchOceanHole по маске).
+     Детерминирована: гость крадит те же пиксели по операции из хоста. */
+  paintBeam(cx, cy, ang, len, th) {
+    const { w, h, data } = this;
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    const hl = len / 2, ht = th / 2;
+    const rad = Math.hypot(hl, ht) + 2;
+    const x0 = Math.max(0, (cx - rad) | 0), x1 = Math.min(w - 1, (cx + rad) | 0);
+    const y0 = Math.max(0, (cy - rad) | 0), y1 = Math.min(h - 1, (cy + rad) | 0);
+    let painted = 0;
+    for (let y = y0; y <= y1; y++) {
+      const dy = y - cy;
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - cx;
+        const u = dx * cos + dy * sin;
+        const v = -dx * sin + dy * cos;
+        if (u * u > hl * hl || v * v > ht * ht) continue;
+        const i = (y * w + x) << 2;
+        const n = ((x * 13 + y * 7) % 11) - 5;            // зерно металла
+        let r, g, b;
+        if (v < -ht + 2) { r = 168; g = 174; b = 186; }   // блик верхней грани
+        else if (v > ht - 2) { r = 74; g = 78; b = 90; }  // тень нижней грани
+        else if (Math.abs(u) > hl - 2) { r = 96; g = 100; b = 112; }  // торцы
+        else { r = 122; g = 128; b = 140; }
+        if (Math.abs(v) < 2 && ((u + hl) % 18) < 3) { r = 88; g = 92; b = 104; }  // заклёпки
+        data[i] = clamp(r + n, 0, 255);
+        data[i + 1] = clamp(g + n, 0, 255);
+        data[i + 2] = clamp(b + n, 0, 255);
+        data[i + 3] = 255;
+        painted++;
+      }
+    }
+    if (painted > 0) {
+      this.ctx.putImageData(this.imageData, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    }
+    return painted;
+  }
+
   /*----- PNG-снимок: передача гостю пиксель-в-пиксель -----*/
 
   toPNG() {
