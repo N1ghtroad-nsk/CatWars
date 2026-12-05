@@ -253,10 +253,12 @@ class Game {
     this.planes.push({
       kind: 'supply', w: -1, dir,
       x: dir > 0 ? -220 : WORLD_W + 220,
-      y: rand(130, 230), vx: dir * 175, t: 0, done: 0,
+      y: rand(130, 230), vx: dir * 430, t: 0, done: 0, // быстро: не висит над картой
       drops: [dropX],
     });
     Sfx.planeHum(true);
+    this.toast('Самолёт припасов в пути — сейчас сбросит ящик');
+    this.pushEvent({ k: 'supply' }); // гостю тоже сказать
   }
 
   /* ящик с патронами: падает, ложится на землю, подобран котом касанием */
@@ -283,6 +285,8 @@ class Game {
             this.crateCamT = 1.6; // камера задержится на ящике, чтобы найти его
             this.spawnParticles('dirt', cr.x, cr.y + 10, 4);
             Sfx.bounce();
+            this.toast('Ящик с патронами приземлился!');
+            this.pushEvent({ k: 'crateLand' });
             break;
           }
         }
@@ -1224,16 +1228,20 @@ class Game {
     } else if (bombs.length) {
       bombs.sort((a, b) => (a.dropIdx || 0) - (b.dropIdx || 0));
       f = bombs[0];
-    } else if (this.planes.length) {
-      f = this.planes[0];
     } else {
-      // иначе за последним ЛЕТЯЩИМ снарядом; лежащая мина камеру не удерживает
-      for (let i = this.projectiles.length - 1; i >= 0; i--) {
-        const q = this.projectiles[i];
-        if (WEAPONS[q.w].mine && q.st === 2) continue;
-        f = q; break;
+      // самолёт-развозку камера НЕ ведёт: иначе она на секунды уводила бы
+      // камеру от кота, и игра выглядела замершей; следим только за авиаударом
+      const airPlanes = this.planes.filter(pl => pl.kind !== 'supply');
+      if (airPlanes.length) { f = airPlanes[0]; }
+      else {
+        // иначе за последним ЛЕТЯЩИМ снарядом; лежащая мина камеру не удерживает
+        for (let i = this.projectiles.length - 1; i >= 0; i--) {
+          const q = this.projectiles[i];
+          if (WEAPONS[q.w].mine && q.st === 2) continue;
+          f = q; break;
+        }
+        f = f || this.activeCat();
       }
-      f = f || this.activeCat();
     }
     if (!f) return;
     const tx = clamp(f.x - VIEW_W / 2, 0, WORLD_W - VIEW_W);
@@ -1451,6 +1459,10 @@ class Game {
         Sfx.meow(1.35, 0.16, 0.14);
       } else if (e.k === 'mg') {
         Sfx.mgShot();
+      } else if (e.k === 'supply') {
+        this.toast('Самолёт припасов в пути — сейчас сбросит ящик');
+      } else if (e.k === 'crateLand') {
+        this.toast('Ящик с патронами приземлился!');
       } else if (e.k === 'crate') { // ящик подобран: эффекты и тост гостю
         this.spawnParticles('puff', e.x, e.y, 8);
         Sfx.win();
