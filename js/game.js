@@ -14,24 +14,30 @@ const SLIDE_FRICTION = 6;      // трение о землю (1/сек): ине�
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
 
+/* ammo — заряды на кота: чем мощнее оружие, тем меньше зарядов;
+   Infinity = не кончается (рыба). Тратятся при выстреле (балка — при
+   установке), за матч не восполняются. Дельты уходят гостю в снапшоте
+   (поле am); рыбу не шлём — Infinity в JSON превратилась бы в null. */
 const WEAPONS = [
-  { key: 'fish',     name: 'Рыба',          icon: '🐟', hint: 'быстро и прямо',        minV: 380, maxV: 950, grav: 1.0,  wind: 1.0,  radius: 50,  dmg: 34, fuse: 0,   bounce: 0,    ai: 1 },
-  { key: 'yarn',     name: 'Клубок',        icon: '🧶', hint: 'отскакивает, фьюз',     minV: 300, maxV: 800, grav: 1.0,  wind: 0.55, radius: 85,  dmg: 55, fuse: 2.6, bounce: 0.55, ai: 1 },
-  { key: 'milk',     name: 'Молоко',        icon: '🥛', hint: 'лечит, не калечит',     minV: 340, maxV: 860, grav: 0.85, wind: 0.35, radius: 75,  dmg: 0,   fuse: 0,   bounce: 0,    heal: 30, ai: 1 },
-  { key: 'rock',     name: 'Тяжёлый корм',  icon: '🪨', hint: 'тяжёлый прямой удар',   minV: 300, maxV: 760, grav: 1.25, wind: 0.6,  radius: 62,  dmg: 62, fuse: 0,   bounce: 0,    ai: 1 },
-  { key: 'pot',      name: 'Горшок земли',  icon: '🏺', hint: 'огромная воронка',      minV: 320, maxV: 820, grav: 1.0,  wind: 0.8,  radius: 105, dmg: 18, fuse: 0,   bounce: 0,    ai: 1 },
-  { key: 'mouse',    name: 'Заводная мышь', icon: '🐭', hint: 'бежит по земле и взрывается', minV: 260, maxV: 700, grav: 1.0, wind: 0.4, radius: 60, dmg: 40, fuse: 10.0, bounce: 0, runner: 1 },
-  { key: 'mint',     name: 'Мятный шарик',  icon: '🍬', hint: 'тянет котов, потом взрыв', minV: 300, maxV: 780, grav: 1.0, wind: 0.6, radius: 90, dmg: 48, fuse: 0, bounce: 0, field: 'pull', fieldR: 240, fieldT: 2.2 },
-  { key: 'mine',     name: 'Мина-«Овсянка»',icon: '💣', hint: 'отскакивает и ждёт кота', minV: 280, maxV: 760, grav: 1.0, wind: 0.5,  radius: 80,  dmg: 58, fuse: 0,   bounce: 0.45, mine: 1, triggerR: 78 },
+  { key: 'fish',     name: 'Рыба',          icon: '🐟', hint: 'быстро и прямо',        minV: 380, maxV: 950, grav: 1.0,  wind: 1.0,  radius: 50,  dmg: 34, fuse: 0,   bounce: 0,    ai: 1, ammo: Infinity },
+  { key: 'yarn',     name: 'Клубок',        icon: '🧶', hint: 'отскакивает, фьюз',     minV: 300, maxV: 800, grav: 1.0,  wind: 0.55, radius: 85,  dmg: 55, fuse: 2.6, bounce: 0.55, ai: 1, ammo: 3 },
+  { key: 'milk',     name: 'Молоко',        icon: '🥛', hint: 'лечит, не калечит',     minV: 340, maxV: 860, grav: 0.85, wind: 0.35, radius: 75,  dmg: 0,   fuse: 0,   bounce: 0,    heal: 30, ai: 1, ammo: 4 },
+  { key: 'rock',     name: 'Тяжёлый корм',  icon: '🪨', hint: 'тяжёлый прямой удар',   minV: 300, maxV: 760, grav: 1.25, wind: 0.6,  radius: 62,  dmg: 62, fuse: 0,   bounce: 0,    ai: 1, ammo: 2 },
+  { key: 'pot',      name: 'Горшок земли',  icon: '🏺', hint: 'огромная воронка',      minV: 320, maxV: 820, grav: 1.0,  wind: 0.8,  radius: 105, dmg: 18, fuse: 0,   bounce: 0,    ai: 1, ammo: 2 },
+  { key: 'mouse',    name: 'Заводная мышь', icon: '🐭', hint: 'бежит по земле и взрывается', minV: 260, maxV: 700, grav: 1.0, wind: 0.4, radius: 60, dmg: 40, fuse: 10.0, bounce: 0, runner: 1, ammo: 3 },
+  { key: 'mint',     name: 'Мятный шарик',  icon: '🍬', hint: 'тянет котов, потом взрыв', minV: 300, maxV: 780, grav: 1.0, wind: 0.6, radius: 90, dmg: 48, fuse: 0, bounce: 0, field: 'pull', fieldR: 240, fieldT: 2.2, ammo: 3 },
+  { key: 'mine',     name: 'Мина-«Овсянка»',icon: '💣', hint: 'отскакивает и ждёт кота', minV: 280, maxV: 760, grav: 1.0, wind: 0.5,  radius: 80,  dmg: 58, fuse: 0,   bounce: 0.45, mine: 1, triggerR: 78, ammo: 3 },
   { key: 'mg',       name: 'Мяу-пулемёт',   icon: '🔫', hint: 'очередь из 20 пуль',     minV: 200, maxV: 400, grav: 0,    wind: 0,    radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,
-    burst: { count: 20, rate: 0.045, spread: 0.09, speed: 1250, dmg: 5, grav: 0.25 } },
+    burst: { count: 20, rate: 0.045, spread: 0.09, speed: 1250, dmg: 5, grav: 0.25 }, ammo: 2 },
   { key: 'air',      name: 'Авианалёт',     icon: '🛩️', hint: 'самолёт сбросит бомбы на цель', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
-    plane: 1, bombs: { count: 4, gap: 150, radius: 55, dmg: 36 } },
-  { key: 'cluster',  name: 'Кластер-рыбка', icon: '🐠', hint: 'дробицца на 3 рыбки',   minV: 320, maxV: 820, grav: 1.0,  wind: 0.7,  radius: 40,  dmg: 26, fuse: 0,   bounce: 0,    cluster: { n: 3, spread: 260, up: 260 }, ai: 1 },
-  { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов до урона', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0 },
-  { key: 'balloon',  name: 'Мыльный пузырь',icon: '🫧', hint: 'распихивает в стороны',  minV: 300, maxV: 800, grav: 0.8,  wind: 0.8,  radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,    field: 'push', fieldR: 150, fieldT: 1.3 },
-  { key: 'beam',     name: 'Балка',          icon: '🏗️', hint: 'A/D — поворот, клик — поставить', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, build: 1 },
+    plane: 1, bombs: { count: 4, gap: 150, radius: 55, dmg: 36 }, ammo: 1 },
+  { key: 'cluster',  name: 'Кластер-рыбка', icon: '🐠', hint: 'дробицца на 3 рыбки',   minV: 320, maxV: 820, grav: 1.0,  wind: 0.7,  radius: 40,  dmg: 26, fuse: 0,   bounce: 0,    cluster: { n: 3, spread: 260, up: 260 }, ai: 1, ammo: 3 },
+  { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов до урона', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0, ammo: 4 },
+  { key: 'balloon',  name: 'Мыльный пузырь',icon: '🫧', hint: 'распихивает в стороны',  minV: 300, maxV: 800, grav: 0.8,  wind: 0.8,  radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,    field: 'push', fieldR: 150, fieldT: 1.3, ammo: 5 },
+  { key: 'beam',     name: 'Балка',          icon: '🏗️', hint: 'A/D — поворот, клик — поставить', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, build: 1, ammo: 5 },
 ];
+/* индекс балки — для списания заряда в placeBeam */
+const BEAM_WI = WEAPONS.findIndex(w => w.build);
 
 
 
@@ -64,6 +70,7 @@ class Cat {
     this.hurtT = 0;         // мигание после урона
     this.lockT = 0;         // блокировка управления (отбросило взрывом)
     this.sleeping = false;  // валерьянка: спит до первого урона
+    this.ammo = WEAPONS.map(w => w.ammo); // заряды оружия на кота (рыба — Infinity)
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -108,7 +115,7 @@ class Game {
     // строительная балка: превью у курсора и поворот A/D
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
     // сеть
-    this.net = { pendingOps: [], pendingEvents: [], snapT: 0, guestDir: 0, guestJump: false };
+    this.net = { pendingOps: [], pendingEvents: [], pendingAmmo: [], snapT: 0, guestDir: 0, guestJump: false };
     // коллбэки (вешает main.js)
     this.onOver = null;
     this.onToast = null;
@@ -131,7 +138,7 @@ class Game {
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
     this.sprays = []; this.planes = [];
     Sfx.planeHum(false);
-    this.net.pendingOps = []; this.net.pendingEvents = [];
+    this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
     this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0;
     this.lastIdx = [-1, -1];
     this.selectedWeapon = 0;
@@ -287,11 +294,15 @@ class Game {
   placeBeam(wx, wy, ang) {
     if (!this.terrain) return false;
     if (this.state !== 'playing' || this.phase !== 'aim') return false;
+    const c = this.activeCat();
+    if (!c || !(c.ammo[BEAM_WI] > 0)) { this.toast('Балки кончились'); return false; }
     if (this.beamBlocked(wx, wy, ang)) {
       this.toast('Балка не встанет — кот на месте');
       return false;
     }
     this.terrain.paintBeam(wx, wy, ang, BEAM_LEN, BEAM_TH);
+    c.ammo[BEAM_WI]--;
+    this.net.pendingAmmo.push([c.team * CATS_PER_TEAM + c.idx, BEAM_WI, c.ammo[BEAM_WI]]);
     this.net.pendingOps.push(['beam', Math.round(wx), Math.round(wy), +ang.toFixed(3)]);
     this.spawnParticles('dirt', wx, wy, 5);
     Sfx.click();
@@ -308,6 +319,11 @@ class Game {
     weaponIdx = clamp(weaponIdx | 0, 0, WEAPONS.length - 1);
     const w = WEAPONS[weaponIdx];
     const pw = clamp(power, MIN_POWER, 100);
+
+    /* заряды: кончилось — не стреляем; любую ветку выстрела тратит 1 заряд */
+    if (!(c.ammo[weaponIdx] > 0)) { this.toast(w.name + ' — заряды кончились'); return false; }
+    c.ammo[weaponIdx]--;
+    if (c.ammo[weaponIdx] !== Infinity) this.net.pendingAmmo.push([c.team * CATS_PER_TEAM + c.idx, weaponIdx, c.ammo[weaponIdx]]);
 
     /* пулемёт: очередь пуль вместо снаряда */
     if (w.burst) {
@@ -993,12 +1009,15 @@ class Game {
     const me = this.activeCat();
     const target = this.cats.find(c => c.team === 0 && c.alive);
     if (!me || !me.alive || !target) return;
-    let wi = 2;
-    if (!(me.hp < 45 && Math.random() < 0.45)) {
+    /* молоко — только если ранен и заряд в наличии; иначе берём из ai-пула
+       с учётом зарядов (рыба бесконечна, пул пустым не останется) */
+    let wi = (me.hp < 45 && me.ammo[2] > 0 && Math.random() < 0.45) ? 2 : -1;
+    if (wi < 0) {
       const pool = [];
-      WEAPONS.forEach((w, i) => { if (w.ai && i !== 2) pool.push(i); });
-      wi = pick(pool);
+      WEAPONS.forEach((w, i) => { if (w.ai && i !== 2 && me.ammo[i] > 0) pool.push(i); });
+      if (pool.length) wi = pick(pool);
     }
+    if (wi < 0) { this.skipTurn(); return; }
     if (wi === 2) { // вылить молоко себе под лапы
       this.tryFire(1, -Math.PI / 2 + rand(-0.25, 0.25), rand(18, 32), 2);
       return;
@@ -1228,9 +1247,11 @@ class Game {
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done]),
       o: this.net.pendingOps,
       e: this.net.pendingEvents,
+      am: this.net.pendingAmmo,
     };
     this.net.pendingOps = [];
     this.net.pendingEvents = [];
+    this.net.pendingAmmo = [];
     return snap;
   }
 
@@ -1261,6 +1282,10 @@ class Game {
     const nNew = nBombs - (this._bombSeen || 0);
     for (let i = 0; i < nNew; i++) Sfx.whistle(0.85);
     this._bombSeen = nBombs;
+    for (const a of (m.am || [])) { // дельта зарядов оружия: [индекс кота, оружие, осталось]
+      const c = this.cats[a[0]];
+      if (c) c.ammo[a[1]] = a[2];
+    }
     for (const op of m.o) { // взрывы ландшафта + эффекты (op[3] — мелкая косяка пули, без грохота)
       if (op[0] === 'beam') {          // балка: гость крадит те же пиксели
         this.terrain.paintBeam(op[1], op[2], op[3], BEAM_LEN, BEAM_TH);

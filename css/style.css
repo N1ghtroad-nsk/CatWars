@@ -260,6 +260,10 @@ html, body {
   border: 1px solid #3a4361; border-radius: 4px;
   padding: 1px 5px;
 }
+/* заряды: счётчик у названия и затемнение исчерпанных */
+.witem .ct { font-size: 10px; font-weight: 700; color: #ffd479; margin-left: 3px; }
+.witem.out { opacity: .38; filter: grayscale(.9); cursor: not-allowed; }
+.witem.out:hover { background: rgba(30, 36, 56, .6); }
 
 #toast {
   position: absolute;

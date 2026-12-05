@@ -101,21 +101,38 @@ WEAPONS.forEach((w, i) => {
   b.title = w.hint;
   const keyHint = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
   b.innerHTML = '<span class="ic">' + w.icon + '</span>' +
-    '<span class="tx"><span class="nm">' + w.name + '</span><span class="hint">' + w.hint + '</span></span>' +
+    '<span class="tx"><span class="nm">' + w.name + ' <b class="ct"></b></span><span class="hint">' + w.hint + '</span></span>' +
     (keyHint ? '<span class="k">' + keyHint + '</span>' : '');
   b.addEventListener('click', () => selectWeapon(i));
   wdockList.appendChild(b);
 });
 $('wdock-cur').addEventListener('click', () => $('wdock').classList.toggle('open'));
 function selectWeapon(i) {
-  game.selectedWeapon = clamp(i, 0, WEAPONS.length - 1);
+  i = clamp(i, 0, WEAPONS.length - 1);
+  const c = game.cats.length ? game.activeCat() : null;
+  if (c && !(c.ammo[i] > 0)) { toast(WEAPONS[i].name + ' — заряды кончились'); return; }
+  game.selectedWeapon = i;
   Sfx.click();
   refreshWeaponBtns();
   updateBeamSpin();
 }
 function refreshWeaponBtns() {
+  const c = game.cats.length ? game.activeCat() : null;
+  // выбранное оружие кончилось — автопереход к следующему доступному
+  if (c && !(c.ammo[game.selectedWeapon] > 0)) {
+    for (let k = 1; k <= WEAPONS.length; k++) {
+      const j = (game.selectedWeapon + k) % WEAPONS.length;
+      if (c.ammo[j] > 0) { game.selectedWeapon = j; updateBeamSpin(); break; }
+    }
+  }
   const items = wdockList.children;
-  for (let i = 0; i < items.length; i++) items[i].classList.toggle('sel', i === game.selectedWeapon);
+  for (let i = 0; i < items.length; i++) {
+    items[i].classList.toggle('sel', i === game.selectedWeapon);
+    const n = c ? c.ammo[i] : WEAPONS[i].ammo;
+    const ct = items[i].querySelector('.ct');
+    if (ct) ct.textContent = n === Infinity ? '∞' : String(Math.max(0, n | 0));
+    items[i].classList.toggle('out', !(n > 0));
+  }
   const w = WEAPONS[game.selectedWeapon];
   $('wdock-icon').textContent = w.icon;
   $('wdock-name').textContent = w.name;
@@ -135,6 +152,7 @@ function updateHUD() {
     game.names.join('|'), game.mode, game.turnTeam, game.turnIdx, game.phase,
     Math.ceil(game.timer), game.wind.toFixed(1), game.selectedWeapon,
     game.cats.map(c => (c.alive ? '' : 'x') + c.hp).join(','),
+    game.cats.map(c => c.ammo.join('.')).join('|'),
   ].join('#');
   if (sig === hudSig) return;
   hudSig = sig;
