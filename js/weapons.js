@@ -49,5 +49,5 @@ const WEAPONS_DATA = [
   // пиксель на земле «горит» и оседает слоем земли, пиксель в воде сразу
   // становится слоем земли. ИИ не использует (нет флага ai)
   { key: 'lava',     name: 'Лавовый удар',    icon: '🌋', hint: 'лава: сгорает слоем земли; в воде — сразу', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
-    lava: 1, drops: { count: 3, gap: 110, turns: 3, dmg: 26 }, ammo: 2 },
+    lava: 1, drops: { count: 3, gap: 110, turns: 3, dmg: 26, knock: 420 }, ammo: 2 },
 ];

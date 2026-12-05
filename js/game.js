@@ -1120,6 +1120,14 @@ class Game {
           c.lavaCd = 0.9;
           const lw = WEAPONS.find(x => x.lava);
           this.damageCat(c, lw ? lw.drops.dmg : 26);
+          // лава выбрасывает кота из лужи: радиальный удар от центра +
+          // подброс (иначе кот стоит в огне и сгорает зря)
+          const knock = lw && lw.drops.knock ? lw.drops.knock : 420;
+          const ang = Math.atan2(c.y - (lv.y - 6), c.x - lv.x);
+          c.vx += Math.cos(ang) * knock;
+          c.vy += Math.sin(ang) * knock * 0.6 - knock * 0.55;
+          c.lockT = Math.max(c.lockT, 0.55);
+          c.onGround = false;
           if (this.activeCat() === c) this.endTurnAfterMine(); // лава прерывает ход
         }
       }
