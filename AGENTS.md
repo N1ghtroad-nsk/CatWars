@@ -11,6 +11,7 @@
 - Мультиплеер: `server.bat` — локальный PeerServer (`npm i -g peer`, порт 9000, путь `/catwars`) + открывает игру с `?peer=`. **Публичный 0.peerjs.com с этой машины недостижим** — сетевой тест только через локальный PeerServer.
 - Переопределение сигналинга: `?peer=ws://...`, localStorage `catz-peer`, поле `#inp-server` в меню. Квирк PeerJS: WS URL клиента = path + '/' + key, а PeerServer слушает path + '/peerjs' — см. `Net._opts` в `js/net.js`.
 - В фоновом шелле node не в PATH: полные пути `%ProgramFiles%\nodejs\node.exe` и `%APPDATA%\npm\node_modules\peer\dist\bin\peerjs.js` (npm-бин называется `peerjs`, не `peer`).
+- **«Сделай архив» — это дистрибутив для других игроков, а не снимок репозитория**: в него входят только файлы для запуска — `index.html`, `js/`, `css/`, `README.md`, `server.bat`; БЕЗ `AGENTS.md`, `check_syntax.py` и `.git`. Собирать из закоммиченного HEAD: `git archive --format=zip --prefix=Catz/ -o catz-ГГГГ-ММ-ДД.zip HEAD -- index.html js css README.md server.bat`. Игрок запускает, расковав: `index.html` (одиночка/хот-сит с `file://`) или `server.bat` (мультиплеер — нужен Node.js и `npm i -g peer`). Сам zip в репозиторий не коммитить.
 
 ## Архитектура (не выводится из имён файлов)
 - Никаких импортов: top-level `const`/`class` классических скриптов видны всем файлам через глобальную лексическую область. Порядок загрузки в `index.html`: peerjs CDN → util → terrain → net → weapons → game → render → main.
