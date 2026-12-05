@@ -472,6 +472,7 @@ class Game {
         c.alive = false;
         this.pushEvent({ k: 'die', team: c.team, idx: c.idx });
         this.checkWipe(c.team);
+        this.endTurnOnSettle(c);
         continue;
       }
       // свалился в океан — хлыб и на дно
@@ -481,6 +482,7 @@ class Game {
         Sfx.splash();
         this.pushEvent({ k: 'die', team: c.team, idx: c.idx, water: true, x: c.x | 0 });
         this.checkWipe(c.team);
+        this.endTurnOnSettle(c);
       }
     }
   }
@@ -860,7 +862,18 @@ class Game {
       Sfx.meow(0.65, 0.8, 0.4);
       this.pushEvent({ k: 'die', team: c.team, idx: c.idx });
       this.checkWipe(c.team);
+      this.endTurnOnSettle(c);
     }
+  }
+
+  /* смерть активного кота (утоп, падение, урон) не должна вешать ход:
+     переводим фазу в flight — waitT передаст ход после затихания,
+     как это делает сработавшая мина */
+  endTurnOnSettle(c) {
+    if (c && c !== this.activeCat()) return;
+    if (this.phase !== 'aim' || this.pendingOver >= 0) return;
+    this.phase = 'flight'; this.waitT = 0;
+    this.aim.charging = false; this.aim.power = 0;
   }
 
   endMatch(winner) {
