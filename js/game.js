@@ -29,7 +29,7 @@ const WEAPONS = [
     plane: 1, bombs: { count: 4, gap: 150, radius: 55, dmg: 36 } },
   { key: 'cluster',  name: 'Кластер-рыбка', icon: '🐠', hint: 'дробицца на 3 рыбки',   minV: 320, maxV: 820, grav: 1.0,  wind: 0.7,  radius: 40,  dmg: 26, fuse: 0,   bounce: 0,    cluster: { n: 3, spread: 260, up: 260 }, ai: 1 },
   { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов до урона', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0 },
-  { key: 'balloon',  name: 'Мыльный пузырь',icon: '🫧', hint: 'поднимает котов вверх',  minV: 300, maxV: 800, grav: 0.8,  wind: 0.8,  radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,    field: 'lift', fieldR: 150, fieldT: 1.3 },
+  { key: 'balloon',  name: 'Мыльный пузырь',icon: '🫧', hint: 'распихивает в стороны',  minV: 300, maxV: 800, grav: 0.8,  wind: 0.8,  radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,    field: 'push', fieldR: 150, fieldT: 1.3 },
   { key: 'beam',     name: 'Балка',          icon: '🏗️', hint: 'A/D — поворот, клик — поставить', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, build: 1 },
 ];
 
@@ -625,7 +625,7 @@ class Game {
         continue;
       }
 
-      /* поле: мятный шарик тянет, пузырь поднимает */
+      /* поле: мятный шарик тянет, пузырь распихивает */
       if (w.field && p.st === 3) {
         for (const c of this.cats) {
           if (!c.alive) continue;
@@ -638,9 +638,28 @@ class Game {
             c.vy += Math.sin(a) * 1500 * k * dt;
             if (d > 26) c.onGround = false;
           } else {
-            c.vy = Math.max(-380, c.vy - 1600 * k * dt);
-            c.vx += Math.sin(this.time * 7 + c.idx) * 40 * dt;
-            c.onGround = false;
+            /* пузырь: радиально расталкивает котов от центра, без урона.
+               При активации — ударный импульс (вчеловечески: трение и
+               лерп управления гасят одну лишь силу, кот «прилипает» к
+               земле), дальше поле до распирает слабым толчком. В самом
+               центре угол берём случайный */
+            if (!p.kicked) {
+              p.kicked = true;
+              for (const c2 of this.cats) {
+                if (!c2.alive) continue;
+                const d2 = dist(p.x, p.y, c2.x, c2.y);
+                if (d2 > w.fieldR) continue;
+                const k2 = 1 - (d2 / w.fieldR) * 0.5;
+                const a2 = d2 < 1 ? rand(TAU) : Math.atan2(c2.y - p.y, c2.x - p.x);
+                c2.vx += Math.cos(a2) * 420 * k2;
+                c2.vy += Math.sin(a2) * 300 * k2 - 240 * k2;
+                c2.onGround = false;
+              }
+            }
+            const a = d < 1 ? rand(TAU) : Math.atan2(c.y - p.y, c.x - p.x);
+            c.vx += Math.cos(a) * 1400 * k * dt;
+            c.vy += Math.sin(a) * 900 * k * dt - 130 * k * dt;
+            if (d > 20) c.onGround = false;
           }
         }
         if (((this.time * 20) | 0) % 3 === 0) this.spawnParticles('puff', p.x + rand(-24, 24), p.y + rand(-24, 24), 1);
