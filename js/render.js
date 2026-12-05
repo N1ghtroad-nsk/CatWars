@@ -2,12 +2,19 @@
 
 /* ============================ Рендер (render.js) ============================ */
 
+/* hex-цвет -> rgba-строка с заданной альфой (для градиентов частиц) */
+function hexA(hex, a) {
+  const n = parseInt(hex.slice(1), 16);
+  return 'rgba(' + ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',' + Math.max(0, a).toFixed(3) + ')';
+}
+
 Game.prototype.render = function () {
   const ctx = this.ctx;
   ctx.save();
   this.drawSky(ctx);
   this.drawSun(ctx);
   this.drawClouds(ctx);
+  this.drawBirds(ctx);
   this.drawHills(ctx);
   this.drawOceanBack(ctx);
   if (this.terrain) {
@@ -18,12 +25,14 @@ Game.prototype.render = function () {
     this.drawBridge(ctx);
     this.drawCats(ctx);
     this.drawProjectiles(ctx);
+    this.drawZaps(ctx);
     this.drawAimUI(ctx);
     this.drawBeamPreview(ctx);
     this.drawParticles(ctx);
     this.drawFloaters(ctx);
     ctx.restore();
   }
+  this.drawRain(ctx);
   this.drawWindStreaks(ctx);
   ctx.restore();
 };
@@ -68,6 +77,99 @@ Game.prototype.drawClouds = function (ctx) {
 Game.prototype.drawHills = function (ctx) {
   this._hillLayer(ctx, 0.22, VIEW_H * 0.60, 90, 0.0021, '#41386b');
   this._hillLayer(ctx, 0.40, VIEW_H * 0.72, 60, 0.0033, '#544577');
+};
+
+/* птичьи стайки: простой «V» с машущими крыльями; живут в экранном
+   пространстве (дальний фон — от прокрутки карты почти не зависят) */
+Game.prototype.drawBirds = function (ctx) {
+  ctx.strokeStyle = 'rgba(42,44,64,0.5)';
+  ctx.lineWidth = 1.6;
+  ctx.lineCap = 'round';
+  for (const b of this.birds) {
+    for (let i = 0; i < b.n; i++) {
+      const ox = (i % 3) * 17 - 17 + (i > 2 ? 9 : 0);
+      const oy = ((i / 3) | 0) * 11 + (i % 2) * 6;
+      const x = b.x + ox;
+      const y = b.y + oy + Math.sin(this.time * 1.4 + b.ph + i) * 4;
+      if (x < -40 || x > VIEW_W + 40) continue;
+      const flap = Math.sin(this.time * 9 + b.ph + i * 1.3) * 3.6;
+      ctx.beginPath();
+      ctx.moveTo(x - 5, y - flap);
+      ctx.quadraticCurveTo(x, y + 2, x + 5, y - flap);
+      ctx.stroke();
+    }
+  }
+};
+
+/* дождь: затемнение неба + косые струи в экранном пространстве. Чисто
+   визуальный слой — на симуляцию и сеть не влияет; погоду хост передаёт
+   в start-сообщении (поле wx), чтобы у обеих сторон был один дождь */
+Game.prototype.drawRain = function (ctx) {
+  if (this.weather !== 'rain') return;
+  const t = this.time;
+  ctx.fillStyle = 'rgba(18,24,42,0.22)';
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.strokeStyle = 'rgba(190,215,240,0.32)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  for (let i = 0; i < 130; i++) {
+    const sp = 760 + (i % 7) * 90;
+    const x = ((i * 197.3 + t * (120 + (i % 5) * 34)) % (VIEW_W + 160)) - 80;
+    const y = ((i * 313.7 + t * sp) % (VIEW_H + 120)) - 60;
+    const len = 13 + (i % 4) * 4;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + this.wind * 3.2, y + len);
+  }
+  ctx.stroke();
+};
+
+/* молнии: зигзаг от туч до цели; форма детерминирована от seed — у хоста
+   и гостя одинаковая (seed едет в событии {k:'zap'}). Тает за 0.5 с */
+Game.prototype.drawZaps = function (ctx) {
+  for (const z of this.zaps) {
+    const k = Math.max(0, 1 - z.t / 0.5);
+    const rnd = mulberry32(z.seed);
+    const segs = 9, TOP = 560;
+    const pts = [[z.x, z.y - TOP]];
+    for (let i = 1; i <= segs; i++) {
+      const tt = i / segs;
+      const jx = i === segs ? 0 : (rnd() - 0.5) * 95 * (1 - tt * 0.65);
+      pts.push([z.x + jx, z.y - TOP + TOP * tt]);
+    }
+    ctx.save();
+    ctx.globalAlpha = k;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    // свечение
+    ctx.strokeStyle = 'rgba(150,200,255,0.35)';
+    ctx.lineWidth = 8;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const q of pts) ctx.lineTo(q[0], q[1]);
+    ctx.stroke();
+    // ядро
+    ctx.strokeStyle = 'rgba(255,255,255,0.95)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const q of pts) ctx.lineTo(q[0], q[1]);
+    ctx.stroke();
+    // пара коротких веток от середины разряда
+    for (let b = 0; b < 2; b++) {
+      const bi = 3 + b * 3;
+      if (bi >= pts.length) continue;
+      const bx = pts[bi][0], by = pts[bi][1];
+      const dirn = rnd() < 0.5 ? 1 : -1;
+      ctx.strokeStyle = 'rgba(220,240,255,' + (0.7 * k).toFixed(3) + ')';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(bx, by);
+      ctx.lineTo(bx + dirn * (26 + rnd() * 30), by + 24 + rnd() * 30);
+      ctx.lineTo(bx + dirn * (34 + rnd() * 40), by + 60 + rnd() * 40);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
 };
 
 /* океан и подземье (задний план): плотная вода в проливах и тёмные пещеры.
@@ -205,6 +307,181 @@ Game.prototype.drawWindStreaks = function (ctx) {
   ctx.restore();
 };
 
+/* ============================ Косметика: шляпы ============================
+ * drawHatOn рисует шляпу на голове кота: голова в (hx, hy) радиусом 10 —
+ * те же координаты, что в drawCat (вызывается уже в translate/scale кота).
+ * kind — индекс в HATS; col — цвет команды (кепка/бант). Превью в меню
+ * (main.js) зовёт ту же функцию — шляпа в выборе и на коте идентична.
+ * Индекс шляпы команды едет в start-сообщении (hats), гость повторяет. */
+
+const HATS = [
+  { name: 'Без шляпы' },
+  { name: 'Цилиндр' },
+  { name: 'Кепка' },
+  { name: 'Шлем викинга' },
+  { name: 'Корона' },
+  { name: 'Нимб' },
+  { name: 'Рожки' },
+  { name: 'Колпак' },
+  { name: 'Каска' },
+  { name: 'Шляпа-вертолёт' },
+  { name: 'Ушанка' },
+  { name: 'Бант' },
+];
+
+function drawHatOn(ctx, kind, t, hx, hy, col) {
+  if (!kind) return;
+  col = col || '#e05555';
+  ctx.save();
+  switch (kind | 0) {
+    case 1: { // цилиндр
+      ctx.fillStyle = '#23252e';
+      ctx.beginPath(); ctx.ellipse(hx, hy - 10, 12.5, 3.2, 0, 0, TAU); ctx.fill();
+      ctx.fillRect(hx - 7.5, hy - 25, 15, 15);
+      ctx.beginPath(); ctx.ellipse(hx, hy - 25, 7.5, 2.2, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = col;
+      ctx.fillRect(hx - 7.5, hy - 14.5, 15, 3.5);
+      break;
+    }
+    case 2: { // кепка
+      ctx.fillStyle = col;
+      ctx.beginPath(); ctx.arc(hx, hy - 8, 9.5, Math.PI, 0); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(hx + 8, hy - 8.5, 7, 2.4, -0.15, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(hx, hy - 17.5, 1.8, 0, TAU); ctx.fill();
+      break;
+    }
+    case 3: { // шлем викинга с рогами
+      ctx.fillStyle = '#f2eee4';
+      ctx.beginPath();
+      ctx.moveTo(hx - 9, hy - 10);
+      ctx.quadraticCurveTo(hx - 17, hy - 14, hx - 15, hy - 23);
+      ctx.quadraticCurveTo(hx - 12, hy - 16, hx - 5.5, hy - 12.5);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(hx + 9, hy - 10);
+      ctx.quadraticCurveTo(hx + 17, hy - 14, hx + 15, hy - 23);
+      ctx.quadraticCurveTo(hx + 12, hy - 16, hx + 5.5, hy - 12.5);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#8f97a6';
+      ctx.beginPath(); ctx.arc(hx, hy - 6, 10.5, Math.PI, 0); ctx.fill();
+      ctx.fillRect(hx - 10.5, hy - 7, 21, 3.4);
+      ctx.fillStyle = '#6e7686';
+      ctx.fillRect(hx - 1.5, hy - 6, 3, 7);
+      break;
+    }
+    case 4: { // корона
+      ctx.fillStyle = '#ffcf4d';
+      ctx.beginPath();
+      ctx.moveTo(hx - 8, hy - 9);
+      ctx.lineTo(hx - 8, hy - 18);
+      ctx.lineTo(hx - 4, hy - 13);
+      ctx.lineTo(hx, hy - 19.5);
+      ctx.lineTo(hx + 4, hy - 13);
+      ctx.lineTo(hx + 8, hy - 18);
+      ctx.lineTo(hx + 8, hy - 9);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e05555';
+      ctx.beginPath(); ctx.arc(hx, hy - 11.5, 1.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#4d8fe0';
+      ctx.beginPath(); ctx.arc(hx - 5, hy - 11, 1.2, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(hx + 5, hy - 11, 1.2, 0, TAU); ctx.fill();
+      break;
+    }
+    case 5: { // нимб: парит над головой и покачивается
+      const bob = Math.sin(t * 2.5) * 1.6;
+      ctx.strokeStyle = 'rgba(255,240,180,0.4)';
+      ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.ellipse(hx, hy - 21 + bob, 8, 2.6, 0, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,220,120,0.95)';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath(); ctx.ellipse(hx, hy - 21 + bob, 8, 2.6, 0, 0, TAU); ctx.stroke();
+      break;
+    }
+    case 6: { // рожки
+      ctx.fillStyle = '#d43d3d';
+      ctx.beginPath();
+      ctx.moveTo(hx - 8.5, hy - 7.5);
+      ctx.quadraticCurveTo(hx - 12.5, hy - 15, hx - 7, hy - 19);
+      ctx.quadraticCurveTo(hx - 6, hy - 13, hx - 3, hy - 9.5);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(hx + 8.5, hy - 7.5);
+      ctx.quadraticCurveTo(hx + 12.5, hy - 15, hx + 7, hy - 19);
+      ctx.quadraticCurveTo(hx + 6, hy - 13, hx + 3, hy - 9.5);
+      ctx.closePath(); ctx.fill();
+      break;
+    }
+    case 7: { // колпак с помпоном
+      ctx.fillStyle = '#7db4ff';
+      ctx.beginPath();
+      ctx.moveTo(hx - 7, hy - 9.5);
+      ctx.lineTo(hx + 2, hy - 26);
+      ctx.lineTo(hx + 7, hy - 8.5);
+      ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#ffd479';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(hx - 4.8, hy - 13.5); ctx.lineTo(hx + 4.6, hy - 12.8);
+      ctx.moveTo(hx - 2.4, hy - 18.5); ctx.lineTo(hx + 2.8, hy - 17.8);
+      ctx.stroke();
+      ctx.fillStyle = '#ff8fb3';
+      ctx.beginPath(); ctx.arc(hx + 2, hy - 27, 3, 0, TAU); ctx.fill();
+      break;
+    }
+    case 8: { // строительная каска
+      ctx.fillStyle = '#ffcf3d';
+      ctx.beginPath(); ctx.arc(hx, hy - 8, 9.5, Math.PI, 0); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(hx, hy - 8, 12.5, 2.6, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#e0a81e';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(hx, hy - 17.4); ctx.lineTo(hx, hy - 8); ctx.stroke();
+      break;
+    }
+    case 9: { // шляпа-вертолёт: лопасти «крутятся» сжатием по горизонтали
+      ctx.fillStyle = '#66bb6a';
+      ctx.beginPath(); ctx.arc(hx, hy - 9, 8.5, Math.PI, 0); ctx.fill();
+      ctx.strokeStyle = '#43804a';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.moveTo(hx, hy - 17); ctx.lineTo(hx, hy - 22); ctx.stroke();
+      ctx.save();
+      ctx.translate(hx, hy - 22);
+      ctx.scale(Math.cos(t * 9), 1);
+      ctx.fillStyle = '#e05555';
+      ctx.beginPath(); ctx.ellipse(0, 0, 9, 2, 0, 0, TAU); ctx.fill();
+      ctx.restore();
+      ctx.fillStyle = '#ffcf3d';
+      ctx.beginPath(); ctx.arc(hx, hy - 22, 1.6, 0, TAU); ctx.fill();
+      break;
+    }
+    case 10: { // ушанка
+      ctx.fillStyle = '#8a5d3b';
+      ctx.beginPath(); ctx.arc(hx, hy - 7, 10.5, Math.PI, 0); ctx.fill();
+      ctx.fillStyle = '#d9c6b0';
+      ctx.beginPath(); ctx.ellipse(hx, hy - 8, 11, 3, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#8a5d3b';
+      ctx.beginPath(); ctx.ellipse(hx - 10, hy - 2.5, 3.4, 5.5, 0.2, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(hx + 10, hy - 2.5, 3.4, 5.5, -0.2, 0, TAU); ctx.fill();
+      break;
+    }
+    case 11: { // бант на боку головы
+      const bx = hx - 6, by = hy - 13;
+      ctx.fillStyle = '#ff8fb3';
+      ctx.beginPath();
+      ctx.moveTo(bx, by); ctx.lineTo(bx - 8, by - 5); ctx.lineTo(bx - 7, by + 4);
+      ctx.closePath(); ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(bx, by); ctx.lineTo(bx + 1, by - 9); ctx.lineTo(bx + 6.5, by - 2);
+      ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#e86d99';
+      ctx.beginPath(); ctx.arc(bx, by, 2.2, 0, TAU); ctx.fill();
+      break;
+    }
+    default: break;
+  }
+  ctx.restore();
+}
+
 Game.prototype.drawCats = function (ctx) {
   for (const c of this.cats) {
     if (!c.alive) continue;
@@ -229,7 +506,14 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.save();
   ctx.translate(c.x, c.y);
   if (c.hurtT > 0 && ((t * 18) | 0) % 2 === 0) ctx.globalAlpha = 0.5;
-  ctx.scale(c.face, 1);
+  /* squash & stretch: при приземлении кот приседает (pivot — лапки),
+     в быстром падении — вытягивается; анимация делает бой живым */
+  let sqx = 1, sqy = 1;
+  if (c.squashT > 0) { const q = c.squashT / 0.18; sqy = 1 - 0.26 * q; sqx = 1 + 0.2 * q; }
+  else if (!c.onGround && c.vy > 420) { const q = clamp((c.vy - 420) / 700, 0, 1); sqy = 1 + 0.1 * q; sqx = 1 - 0.07 * q; }
+  ctx.translate(0, 14);
+  ctx.scale(c.face * sqx, sqy);
+  ctx.translate(0, -14);
 
   // хвост
   const tw = Math.sin(c.tailT * 2.4) * 7;
@@ -276,15 +560,20 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.lineTo(hx + 1, hy + 15);
   ctx.closePath(); ctx.fill();
 
-  // глаза (спящий кот спит с закрытыми глазами)
+  // Шляпа (косметика): та же функция, что и в превью меню
+  drawHatOn(ctx, c.hat, t, hx, hy, teamCol);
+
+  // глаза (спящий кот спит с закрытыми глазами; в панике/от боли — распахнуты)
+  const shock = !!(c.panic || c.hurtT > 0);
   if (c.blink > 0 || c.sleeping) {
     ctx.strokeStyle = '#33261a'; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(hx - 6, hy - 1); ctx.lineTo(hx - 2, hy - 1); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(hx + 3, hy - 1); ctx.lineTo(hx + 7, hy - 1); ctx.stroke();
   } else {
+    const er = shock ? 2.9 : 2.1;
     ctx.fillStyle = '#2e2418';
-    ctx.beginPath(); ctx.ellipse(hx - 4, hy - 1.5, 2.1, 2.8, 0, 0, TAU); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(hx + 5, hy - 1.5, 2.1, 2.8, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(hx - 4, hy - 1.5, er, er + 0.7, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(hx + 5, hy - 1.5, er, er + 0.7, 0, 0, TAU); ctx.fill();
     ctx.fillStyle = '#fff';
     ctx.beginPath(); ctx.arc(hx - 3.4, hy - 2.6, 0.8, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.arc(hx + 5.6, hy - 2.6, 0.8, 0, TAU); ctx.fill();
@@ -293,6 +582,17 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.fillStyle = '#e8899a';
   ctx.beginPath();
   ctx.moveTo(hx + 8.5, hy + 1.5); ctx.lineTo(hx + 11, hy + 2.6); ctx.lineTo(hx + 8.5, hy + 3.8); ctx.closePath(); ctx.fill();
+  // открытый рот, когда испуган или подбит
+  if (shock && !c.sleeping) {
+    ctx.fillStyle = '#5a2a33';
+    ctx.beginPath(); ctx.ellipse(hx + 6, hy + 5.6, 2.2, 2.7, 0, 0, TAU); ctx.fill();
+  }
+  // капля пота у покалеченного кота (hp ≤ 35)
+  if (c.hp > 0 && c.hp <= 35) {
+    const sk = (t * 1.3) % 1;
+    ctx.fillStyle = 'rgba(150,205,255,' + (0.85 - sk * 0.55).toFixed(2) + ')';
+    ctx.beginPath(); ctx.ellipse(hx + 11, hy - 9 + sk * 6, 1.5, 2.2, 0, 0, TAU); ctx.fill();
+  }
   // усы
   ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1;
   ctx.beginPath();
@@ -338,15 +638,37 @@ Game.prototype.drawProjectiles = function (ctx) {
     /* квадратик с обратным отсчётом над зарядами с задержкой */
     if (p.fuse !== undefined && p.fuse > 0) this.drawFuseBadge(ctx, p);
 
-    /* кольцо поля мятного шарика / пузыря */
+    /* кольцо поля мятного шарика / пузыря / воронка чёрной дыры */
     if (w.field && p.st === 3) {
       const pr = 0.5 + 0.5 * Math.sin(this.time * 6);
-      ctx.strokeStyle = w.field === 'pull'
-        ? 'rgba(140,240,190,' + (0.16 + 0.14 * pr).toFixed(3) + ')'
-        : 'rgba(190,225,255,' + (0.16 + 0.14 * pr).toFixed(3) + ')';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(0, 0, w.fieldR * (0.92 + 0.06 * pr), 0, TAU); ctx.stroke();
-      ctx.beginPath(); ctx.arc(0, 0, w.fieldR * (0.55 + 0.05 * pr), 0, TAU); ctx.stroke();
+      if (w.field === 'suck') {
+        // чёрная дыра: тёмное ядро со свиноющим аккреционным диском
+        const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 34);
+        g.addColorStop(0, 'rgba(5,3,12,0.95)');
+        g.addColorStop(0.55, 'rgba(34,14,56,0.8)');
+        g.addColorStop(1, 'rgba(70,24,100,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.arc(0, 0, 34, 0, TAU); ctx.fill();
+        ctx.strokeStyle = 'rgba(190,140,255,0.55)';
+        ctx.lineWidth = 2;
+        for (let s = 0; s < 3; s++) {
+          const a0 = this.time * 3.6 + s * (TAU / 3);
+          ctx.beginPath();
+          ctx.arc(0, 0, 13 + s * 7, a0, a0 + 1.7);
+          ctx.stroke();
+        }
+        ctx.strokeStyle = 'rgba(160,110,240,' + (0.14 + 0.12 * pr).toFixed(3) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, 0, w.fieldR * (0.92 + 0.06 * pr), 0, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, w.fieldR * (0.55 + 0.05 * pr), 0, TAU); ctx.stroke();
+      } else {
+        ctx.strokeStyle = w.field === 'pull'
+          ? 'rgba(140,240,190,' + (0.16 + 0.14 * pr).toFixed(3) + ')'
+          : 'rgba(190,225,255,' + (0.16 + 0.14 * pr).toFixed(3) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, 0, w.fieldR * (0.92 + 0.06 * pr), 0, TAU); ctx.stroke();
+        ctx.beginPath(); ctx.arc(0, 0, w.fieldR * (0.55 + 0.05 * pr), 0, TAU); ctx.stroke();
+      }
     }
 
     if (p.kind === 'bullet') {
@@ -443,7 +765,7 @@ Game.prototype.drawProjectiles = function (ctx) {
     const tilt = clamp((p.vy || 0) / 700, -0.6, 0.6);
     ctx.rotate(tilt);
     if (p.kind === 'mouse' && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
-    const sizes = { milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20 };
+    const sizes = { milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20, blackhole: 24 };
     ctx.font = (sizes[p.kind] || 21) + 'px serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -927,9 +1249,9 @@ Game.prototype.drawAimUI = function (ctx) {
   const power = this.aim.charging ? this.aim.power : 50;
   const a = this.aim.angle;
 
-  /* авиаудар и лавовый удар: прицел в точке клика по карте (следует за
-     курсором даже при прокрутке) */
-  if (w.plane || w.lava) {
+  /* авиаудар, лава, молния и телепорт: прицел в точке клика по карте
+     (следует за курсором даже при прокрутке) */
+  if (w.plane || w.lava || w.zap || w.teleport) {
     const tgt = this.airTarget || this.worldFromScreen(this.aim.screen);
     if (!tgt) return;
     ctx.strokeStyle = this.aim.charging ? 'rgba(255,212,121,0.9)' : 'rgba(255,255,255,0.5)';
@@ -1007,15 +1329,45 @@ Game.prototype.drawParticles = function (ctx) {
     if (p.kind === 'flash') {
       const r = Math.max(1, p.size * (0.5 + k * 0.9));
       const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
-      g.addColorStop(0, 'rgba(255,246,200,' + (0.9 * alpha).toFixed(3) + ')');
-      g.addColorStop(0.5, 'rgba(255,180,80,' + (0.5 * alpha).toFixed(3) + ')');
-      g.addColorStop(1, 'rgba(255,140,60,0)');
+      if (p.color === '#fff3c0') { // обычный взрыв: тёплая вспышка
+        g.addColorStop(0, 'rgba(255,246,200,' + (0.9 * alpha).toFixed(3) + ')');
+        g.addColorStop(0.5, 'rgba(255,180,80,' + (0.5 * alpha).toFixed(3) + ')');
+        g.addColorStop(1, 'rgba(255,140,60,0)');
+      } else { // молния/телепорт: холодный оттенок
+        g.addColorStop(0, 'rgba(255,255,255,' + (0.9 * alpha).toFixed(3) + ')');
+        g.addColorStop(0.5, hexA(p.color, 0.55 * alpha));
+        g.addColorStop(1, hexA(p.color, 0));
+      }
       ctx.fillStyle = g;
       ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
     } else if (p.kind === 'smoke') {
       ctx.globalAlpha = 0.35 * alpha;
       ctx.fillStyle = p.color;
       ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, TAU); ctx.fill();
+    } else if (p.kind === 'ring') {
+      // ударная волна: расходящееся тонкое кольцо
+      const r = Math.max(1, p.size * (0.3 + k * 1.15));
+      ctx.globalAlpha = (1 - k) * 0.5;
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1 + 3 * (1 - k);
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.stroke();
+    } else if (p.kind === 'spark') {
+      // электрическая искра: короткий светящийся штрих по скорости
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = p.color;
+      ctx.lineWidth = Math.max(1, p.size * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(p.x - p.vx * 0.016, p.y - p.vy * 0.016);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    } else if (p.kind === 'confetti') {
+      ctx.globalAlpha = k > 0.75 ? (1 - k) / 0.25 : 1;
+      ctx.save();
+      ctx.translate(p.x, p.y);
+      ctx.rotate(p.life * 6 + p.size);
+      ctx.fillStyle = p.color;
+      ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+      ctx.restore();
     } else if (p.kind === 'soul') {
       ctx.globalAlpha = Math.min(1, alpha * 1.6);
       this.drawGhost(ctx, p.x, p.y, p.size);

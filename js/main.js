@@ -18,7 +18,7 @@ const els = {
   inpName: $('inp-name'), inpCode: $('inp-code'), inpServer: $('inp-server'),
   joinBox: $('join-box'), joinStatus: $('join-status'),
   roomCode: $('room-code'), lobbyStatus: $('lobby-status'),
-  goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'),
+  goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'), goStats: $('go-stats'),
   btnRematch: $('btn-rematch'),
 };
 
@@ -31,6 +31,62 @@ els.inpName.addEventListener('change', () => {
   try { localStorage.setItem('catz-name', els.inpName.value.trim() || 'Барсик'); } catch (e) {}
 });
 const myName = () => (els.inpName.value.trim() || 'Барсик').slice(0, 16);
+
+/* ---------- косметика: выбор шляпы ----------
+ * шляпа всякой команды — на всех трёх котов; хранится в localStorage,
+ * в мультиплеер уезжает в hello/start (hats). Превью рисуется той же
+ * drawHatOn, что и игра — выбор совпадает с тем, что на коте */
+let myHat = 0;
+try { myHat = clamp(parseInt(localStorage.getItem('catz-hat'), 10) || 0, 0, HATS.length - 1); } catch (e) {}
+
+function drawHatPreview(cv, kind) {
+  const c2 = cv.getContext('2d');
+  const hx = 28, hy = 36;
+  c2.save();
+  // голова и ушки (упрощённый кот team 0)
+  c2.fillStyle = '#e8a24c';
+  c2.beginPath(); c2.arc(hx, hy, 13, 0, TAU); c2.fill();
+  c2.beginPath();
+  c2.moveTo(hx - 12, hy - 4); c2.lineTo(hx - 13, hy - 19); c2.lineTo(hx - 1, hy - 10); c2.closePath(); c2.fill();
+  c2.beginPath();
+  c2.moveTo(hx + 3, hy - 10); c2.lineTo(hx + 9, hy - 19); c2.lineTo(hx + 12, hy - 5); c2.closePath(); c2.fill();
+  // глаза и нос
+  c2.fillStyle = '#2e2418';
+  c2.beginPath(); c2.ellipse(hx - 5, hy - 2, 2.2, 3, 0, 0, TAU); c2.fill();
+  c2.beginPath(); c2.ellipse(hx + 5, hy - 2, 2.2, 3, 0, 0, TAU); c2.fill();
+  c2.fillStyle = '#e8899a';
+  c2.beginPath();
+  c2.moveTo(hx + 9, hy + 2); c2.lineTo(hx + 12.5, hy + 3.5); c2.lineTo(hx + 9, hy + 5); c2.closePath(); c2.fill();
+  // шляпа — с небольшим увеличением под размер превью
+  c2.translate(hx, hy); c2.scale(1.25, 1.25); c2.translate(-hx, -hy);
+  drawHatOn(c2, kind, 0.8, hx, hy, '#e05555');
+  c2.restore();
+}
+
+function buildHatPicker() {
+  const box = $('hat-picker');
+  box.innerHTML = '';
+  HATS.forEach((h, i) => {
+    const b = document.createElement('button');
+    b.className = 'hat-item' + (i === myHat ? ' sel' : '');
+    b.title = h.name;
+    const cv = document.createElement('canvas');
+    cv.width = 56; cv.height = 56;
+    drawHatPreview(cv, i);
+    b.appendChild(cv);
+    const nm = document.createElement('span');
+    nm.textContent = h.name;
+    b.appendChild(nm);
+    b.addEventListener('click', () => {
+      myHat = i;
+      try { localStorage.setItem('catz-hat', String(i)); } catch (e) {}
+      Sfx.click();
+      Array.prototype.forEach.call(box.children, (el, j) => el.classList.toggle('sel', j === myHat));
+    });
+    box.appendChild(b);
+  });
+}
+buildHatPicker();
 
 /* ---------- сервер мультиплеера ---------- */
 try {
@@ -263,6 +319,13 @@ game.onOver = winner => {
   els.goSub.textContent = winner === 0
     ? 'Мяучание торжествует! 😸'
     : (game.mode === 'ai' ? 'Дворовые-боты сыграли нагло… Реванш?' : 'Было весело! Кошек не жаль. Реванш?');
+  // статистика боя: урон/фраги/выстрелы по командам
+  const s = game.stats;
+  els.goStats.innerHTML = s
+    ? 'Урон: 🔴 ' + Math.round(s.dmg[0]) + ' · 🔵 ' + Math.round(s.dmg[1]) +
+      '<br>Фраги: 🔴 ' + s.kills[0] + ' · 🔵 ' + s.kills[1] +
+      '<br>Выстрелов: 🔴 ' + s.shots[0] + ' · 🔵 ' + s.shots[1]
+    : '';
   els.goStatus.textContent = '';
   if (game.mode === 'guest') els.btnRematch.disabled = false;
   setTimeout(() => showScreen('gameover'), 900);
@@ -286,7 +349,9 @@ $('btn-hotseat').addEventListener('click', () => { Sfx.click(); startLocal('hots
 function startLocal(mode) {
   Net.reset();
   const names = mode === 'hotseat' ? [myName(), 'Игрок 2'] : [myName(), ''];
-  game.startMatch({ mode, names });
+  // своя шляпа — себе; сопернику (бот/игрок 2) — случайная для настроения
+  const hats = [myHat, (Math.random() * HATS.length) | 0];
+  game.startMatch({ mode, names, hats });
   hudSig = '';
   showScreen('hud');
   toast(mode === 'ai' ? 'Цель — разгромить команду бота!' : 'Игрок 1 и Игрок 2 делят клавиатуру!');
@@ -299,6 +364,10 @@ function backToMenu() {
   Net.reset();
   game.state = 'menu';
   game.terrain = null;
+  game.weather = 'clear'; // дождь прошлой партии в меню не продолжаем
+  Sfx.rain(false);
+  Sfx.holeHum(false);
+  Sfx.planeHum(false);
   showScreen('menu');
 }
 
@@ -446,8 +515,8 @@ window.addEventListener('pointermove', e => {
   if (!game.terrain || game.state !== 'playing') return;
   game.aim.screen = { x: e.clientX, y: e.clientY };
   game.beamAt = clampAimPoint(toWorld(e));   // превью балки следует за курсором
-  // авиаудар/лава: прицел тянется курсором
-  if (game.aim.charging && (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava)) game.airTarget = clampAimPoint(toWorld(e));
+  // авиаудар/лава/молния/телепорт: прицел тянется курсором
+  if (game.aim.charging && (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava || WEAPONS[game.selectedWeapon].zap || WEAPONS[game.selectedWeapon].teleport)) game.airTarget = clampAimPoint(toWorld(e));
   /* лазерная указка: точка едет за курсором (хост двигает сам, гость шлёт
      координаты хосту — дросселим ~20 Гц, чтобы не забивать канал) */
   if (game.phase === 'pointer' && game.pointer && (game.mode !== 'ai' || game.turnTeam === 0)) {
@@ -521,7 +590,7 @@ canvas.addEventListener('pointerdown', e => {
     }
     return;
   }
-  if (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava) game.airTarget = clampAimPoint(toWorld(e));
+  if (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava || WEAPONS[game.selectedWeapon].zap || WEAPONS[game.selectedWeapon].teleport) game.airTarget = clampAimPoint(toWorld(e));
   game.aim.charging = true;
   game.aim.power = 0;
   game.aim.chargeDir = 1;
@@ -554,6 +623,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 /* ============================ Сеть: сценарии ============================ */
 
 let guestName = 'Соперник';
+let guestHat = 0; // шляпа гостя (прилетает в hello до старта матча)
 
 function netLost() {
   if (game.state !== 'menu') showScreen('connlost');
@@ -569,7 +639,10 @@ $('btn-host').addEventListener('click', () => {
   els.lobbyStatus.classList.remove('err');
 
   Net.onMessage = m => {
-    if (m && m.s === 'hello') guestName = String(m.name || 'Соперник').slice(0, 16);
+    if (m && m.s === 'hello') {
+      guestName = String(m.name || 'Соперник').slice(0, 16);
+      guestHat = clamp(m.hat | 0, 0, HATS.length - 1);
+    }
     game.handleNetMsg(m);
   };
   Net.onClose = netLost;
@@ -579,7 +652,8 @@ $('btn-host').addEventListener('click', () => {
     setTimeout(() => {
       if (!Net.connected) return; // пользователь вышел из лобби — reset() уже рвёт связь
       const names = [myName(), guestName];
-      game.startMatch({ mode: 'host', names });
+      // шляпы обеих сторон уезжают гостю в start-сообщении (sendStart)
+      game.startMatch({ mode: 'host', names, hats: [myHat, guestHat] });
       game.sendStart(); // уровень уезжает гостю PNG-снапшотом
       hudSig = '';
       showScreen('hud');
@@ -625,7 +699,11 @@ function doJoin() {
         // таблица баланса от хоста: действует только на эту партию
         // (локальный weapons.js не переписываем)
         if (m.wp) { setWeaponsTable(m.wp); buildWeaponDock(); }
-        game.startMatch({ mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'], terrain });
+        // шляпы и погода — тоже от хоста (иначе у сторон разные коты/дождь)
+        game.startMatch({
+          mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'], terrain,
+          hats: m.hats, weather: m.wx ? 'rain' : 'clear',
+        });
         hudSig = '';
         showScreen('hud');
         toast('Подключился! Ты за команду «' + TEAM_NAMES[1] + '» 🔵');
@@ -638,7 +716,7 @@ function doJoin() {
     game.handleNetMsg(m);
   };
   Net.onOpen = () => {
-    Net.send({ s: 'hello', name: myName() });
+    Net.send({ s: 'hello', name: myName(), hat: myHat });
     setJoinStatus('Соединение установлено, ждём старта…');
   };
   Net.onClose = netLost;

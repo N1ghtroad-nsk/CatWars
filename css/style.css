@@ -43,6 +43,8 @@ html, body {
   padding: 34px 44px;
   max-width: 560px;
   width: calc(100% - 40px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   text-align: center;
   box-shadow: 0 18px 60px rgba(0,0,0,.55);
 }
@@ -300,4 +302,39 @@ html, body {
   padding: 8px 18px;
   font-size: 15px; font-weight: 600;
   z-index: 15;
+}
+
+/* ---------- косметика: выбор шляпы в меню ---------- */
+#hat-picker {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+}
+.hat-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 2px 5px;
+  background: #10141f;
+  border: 1px solid #2c3550;
+  border-radius: 10px;
+  cursor: pointer;
+  color: #9aa5c0;
+  font-size: 9.5px;
+  font-family: inherit;
+  line-height: 1.15;
+  transition: transform .08s, border-color .15s;
+}
+.hat-item:hover { border-color: #5b7fd4; transform: translateY(-1px); }
+.hat-item.sel { border-color: #ffd479; color: #ffe9b0; background: rgba(60, 48, 20, .5); }
+.hat-item canvas { width: 44px; height: 44px; }
+
+/* ---------- статистика боя на финальном экране ---------- */
+.go-stats {
+  color: #9aa5c0;
+  font-size: 14px;
+  line-height: 1.7;
+  margin-bottom: 14px;
 }

@@ -234,6 +234,111 @@ const Sfx = {
     }
   },
 
+  // Молния: электрический треск + раскат грома
+  zap() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    // треск разряда: шум через верхний фильтр
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'highpass'; f.frequency.value = 1800;
+    src.connect(f);
+    this._env(f, t0, 0.005, 0.45, 0.22);
+    src.start(t0); src.stop(t0 + 0.28);
+    // раскат грома: низкий гулкий шум
+    const src2 = this.ctx.createBufferSource();
+    src2.buffer = this._noise();
+    src2.playbackRate.value = 0.35;
+    const f2 = this.ctx.createBiquadFilter();
+    f2.type = 'lowpass';
+    f2.frequency.setValueAtTime(420, t0);
+    f2.frequency.exponentialRampToValueAtTime(80, t0 + 0.9);
+    src2.connect(f2);
+    this._env(f2, t0 + 0.03, 0.02, 0.5, 1.0);
+    src2.start(t0 + 0.03); src2.stop(t0 + 1.15);
+    // тонкий «пила-разряд» сверху
+    const o = this.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(2400, t0);
+    o.frequency.exponentialRampToValueAtTime(200, t0 + 0.18);
+    this._env(o, t0, 0.005, 0.1, 0.2);
+    o.start(t0); o.stop(t0 + 0.25);
+  },
+
+  // Телепорт: восходящий свист с мерцанием
+  teleport() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    for (let i = 0; i < 3; i++) {
+      const o = this.ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(300 + i * 130, t0);
+      o.frequency.exponentialRampToValueAtTime(1500 + i * 320, t0 + 0.26);
+      this._env(o, t0 + i * 0.03, 0.01, 0.11, 0.3);
+      o.start(t0 + i * 0.03); o.stop(t0 + 0.38);
+    }
+  },
+
+  // Гул чёрной дыры: тянется, пока воронка активна (on = запустить, off = затухание)
+  _hole: null,
+  holeHum(on) {
+    if (!this.ensure()) return;
+    if (on && !this._hole) {
+      const t0 = this.ctx.currentTime;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.17, t0 + 0.4);
+      g.connect(this.master);
+      const o = this.ctx.createOscillator();
+      o.type = 'sine'; o.frequency.value = 46;
+      const o2 = this.ctx.createOscillator();
+      o2.type = 'sine'; o2.frequency.value = 93;
+      const g2 = this.ctx.createGain(); g2.gain.value = 0.4;
+      o.connect(g); o2.connect(g2); g2.connect(g);
+      // вибрато «завихрения»
+      const lfo = this.ctx.createOscillator();
+      lfo.type = 'sine'; lfo.frequency.value = 5.5;
+      const lfoG = this.ctx.createGain(); lfoG.gain.value = 0.06;
+      lfo.connect(lfoG); lfoG.connect(g.gain);
+      o.start(t0); o2.start(t0); lfo.start(t0);
+      this._hole = { g: g, nodes: [o, o2, lfo] };
+    } else if (!on && this._hole) {
+      const t0 = this.ctx.currentTime;
+      const h = this._hole; this._hole = null;
+      h.g.gain.cancelScheduledValues(t0);
+      h.g.gain.setValueAtTime(Math.max(0.0002, h.g.gain.value), t0);
+      h.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.35);
+      for (const n of h.nodes) { try { n.stop(t0 + 0.4); } catch (e) {} }
+    }
+  },
+
+  // Дождь: тихий фоновый шелест на всю погоду (loop)
+  _rain: null,
+  rain(on) {
+    if (!this.ensure()) return;
+    if (on && !this._rain) {
+      const t0 = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this._noise(); src.loop = true;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 850;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.05, t0 + 1.4);
+      src.connect(f); f.connect(g); g.connect(this.master);
+      src.start(t0);
+      this._rain = { src: src, g: g };
+    } else if (!on && this._rain) {
+      const t0 = this.ctx.currentTime;
+      const r = this._rain; this._rain = null;
+      r.g.gain.cancelScheduledValues(t0);
+      r.g.gain.setValueAtTime(Math.max(0.0002, r.g.gain.value), t0);
+      r.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.8);
+      try { r.src.stop(t0 + 0.9); } catch (e) {}
+    }
+  },
+
   // Свист бомбы: характерный нисходящий тон, громкий и пронзительный
   whistle(dur = 0.85) {
     if (!this.ensure() || this.muted) return;

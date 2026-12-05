@@ -17,6 +17,7 @@ const SLIDE_FRICTION = 6;      // трение о землю (1/сек): ине�
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
 const MIMIC_CHANCE = 0.24;        // шанс, что ящик развозки — ящик-мимик (едва заметный зуб на верхнем крае)
+const WEATHER_RAIN_CHANCE = 0.3;  // шанс дождя на матч (передаётся гостю в start-сообщении)
 
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
@@ -91,6 +92,9 @@ class Cat {
     this.lockT = 0;         // блокировка управления (отбросило взрывом)
     this.sleeping = false;  // валерьянка: спит до первого урона
     this.ammo = ammoArr || WEAPONS.map(w => w.ammo); // заряды: общий пул команды
+    this.hat = 0;           // косметика: шляпа команды (0 — без шляпы), рисуется render.drawHatOn
+    this.squashT = 0;       // приседание при приземлении (squash & stretch, визуал)
+    this.lastHitBy = -1;    // команда, нанесшая последний урон (статистика фрагов)
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -165,6 +169,15 @@ class Game {
     for (let i = 0; i < 8; i++) {
       this.clouds.push({ x: rand(WORLD_W + 400) - 200, y: rand(50, 320), s: rand(0.6, 1.7), v: rand(4, 14) });
     }
+    // косметика и погода (едут в start-сообщении; гость повторяет)
+    this.hats = [0, 0];        // шляпы команд: hats[team] — индекс в HATS (render.js)
+    this.weather = 'clear';    // 'clear' | 'rain'
+    // визуальные эффекты вне снапшотов: разряды молний, птичьи стайки
+    this.zaps = [];            // {x, y, t, seed} — молнии (форма из seed, тает за 0.5 с)
+    this.birds = [];           // стайки: {x, y, v, n, ph}
+    this.birdT = rand(4, 10);
+    // статистика матча: урон/фраги/выстрелы по командам (экран конца матча)
+    this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0] };
   }
 
   /* ---------- матч ---------- */
@@ -174,6 +187,14 @@ class Game {
     this.mode = opts.mode || 'ai';
     this.seed = opts.seed !== undefined ? opts.seed : (Math.random() * 1e9) | 0;
     if (opts.names) this.names = opts.names.slice();
+    // косметика и погода: гость получает от хоста, иначе — свои/случайные
+    if (opts.hats) this.hats = opts.hats.slice();
+    this.weather = opts.weather !== undefined ? opts.weather
+      : (Math.random() < WEATHER_RAIN_CHANCE ? 'rain' : 'clear');
+    Sfx.rain(this.weather === 'rain');
+    Sfx.holeHum(false);
+    this.zaps = [];
+    this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0] };
     // гость передаёт уже декодированный PNG-ландшафт хоста; иначе генерим из seed
     this.terrain = opts.terrain || new Terrain(WORLD_W, WORLD_H, this.seed);
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
@@ -227,7 +248,9 @@ class Game {
         } else {
           name = rolled[i - 1];
         }
-        this.cats.push(new Cat(t, i, x, y, name, this.teamAmmo[t]));
+        const cat = new Cat(t, i, x, y, name, this.teamAmmo[t]);
+        cat.hat = this.hats[t] | 0; // шляпа — на всю команду
+        this.cats.push(cat);
       }
     }
   }
@@ -278,12 +301,14 @@ class Game {
   sendStart() {
     if (this.mode !== 'host' || !this.terrain) return;
     const seed = this.seed, names = this.names;
+    // косметика и погода тоже уезжают с хоста (иначе у сторон разные шляпы/дождь)
+    const hats = this.hats, wx = this.weather === 'rain' ? 1 : 0;
     // таблица баланса уезжает с хоста: JSON round-trip превращает Infinity
     // в null, гость восстановит Infinity в normalizeWeapons
     const wp = JSON.parse(JSON.stringify(WEAPONS));
     this.terrain.toPNG().then(
-      png => Net.send({ s: 'start', seed, names, png, wp }),
-      () => Net.send({ s: 'start', seed, names, wp })
+      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx }),
+      () => Net.send({ s: 'start', seed, names, wp, hats, wx })
     );
   }
 
@@ -591,6 +616,7 @@ class Game {
     if (!(c.ammo[weaponIdx] > 0)) { this.toast(w.name + ' — заряды кончились'); return false; }
     c.ammo[weaponIdx]--;
     if (c.ammo[weaponIdx] !== Infinity) this.net.pendingAmmo.push([c.team * CATS_PER_TEAM + c.idx, weaponIdx, c.ammo[weaponIdx]]);
+    this.stats.shots[team]++;
 
     /* пулемёт: очередь пуль вместо снаряда */
     if (w.burst) {
@@ -617,7 +643,7 @@ class Game {
       }
       this.airTarget = null;
       this.planes.push({
-        w: weaponIdx, dir, done: 0, drops, t: 0,
+        w: weaponIdx, dir, done: 0, drops, t: 0, owner: team,
         x: clamp(tgt.x - dir * 1200, -260, WORLD_W + 260),
         y: clamp(tgt.y - 340, 40, WORLD_H - 200),
         vx: dir * 430,
@@ -643,6 +669,31 @@ class Game {
       this.phase = 'pointer';
       this.aim.charging = false; this.aim.power = 0;
       Sfx.click();
+      return true;
+    }
+
+    /* молния: разряд бьёт с неба в цель (airTarget ставит main.js по клику
+       либо берём ближайшего врага); ландшафт цел, коты вокруг цели бьются
+       и оглушаются. Мгновенно — фаза flight уходит на затихание как обычно */
+    if (w.zap) {
+      const tgt = this.airTarget || this.fallbackAirTarget(team, c);
+      this.airTarget = null;
+      c.face = tgt.x >= c.x ? 1 : -1;
+      this.phase = 'flight'; this.waitT = 0;
+      this.aim.charging = false; this.aim.power = 0;
+      this.lightningStrike(tgt.x, tgt.y, w, team);
+      this.pushEvent({ k: 'shot', team });
+      return true;
+    }
+    /* телепорт: кот мгновенно переносится к точке на карте (цель — как у
+       авиаудара; без клика — на 300 px в сторону прицела) */
+    if (w.teleport) {
+      const tgt = this.airTarget || { x: c.x + Math.cos(angle) * 300, y: c.y - 4 + Math.sin(angle) * 300 };
+      this.airTarget = null;
+      this.phase = 'flight'; this.waitT = 0;
+      this.aim.charging = false; this.aim.power = 0;
+      this.teleportCat(c, tgt.x, tgt.y);
+      this.pushEvent({ k: 'shot', team });
       return true;
     }
 
@@ -673,6 +724,70 @@ class Game {
     return best ? { x: best.x, y: best.y } : { x: WORLD_W / 2, y: WORLD_H / 2 };
   }
 
+  /* ---------- молния ----------
+     Разряд бьёт с туч точно в цель: ландшафт цел, коты в радиусе получают
+     урон (спад к краю) и оглушение (lockT — управление постоит). Визуал
+     (молния из this.zaps) чисто локальный: гостю летит событие {k:'zap'},
+     форма разряда детерминирована от seed — у обеих сторон одинаковая.
+     Урон атрибутируется стрелявшей команде (статистика) */
+  lightningStrike(x, y, w, team) {
+    const seed = (Math.random() * 1e9) | 0;
+    this.zaps.push({ x, y, t: 0, seed });
+    for (const c of this.cats) {
+      if (!c.alive) continue;
+      const d = dist(x, y, c.x, c.y);
+      const reach = w.radius + c.r;
+      if (d >= reach) continue;
+      const f = 1 - clamp(d / reach, 0, 1) * 0.55;
+      if (w.dmg > 0) this.damageCat(c, Math.round(w.dmg * f), team);
+      // током бьёт: коротко оглушает и подбрасывает
+      c.lockT = Math.max(c.lockT, w.stun || 0.6);
+      c.vx += rand(-150, 150);
+      c.vy -= 190;
+      c.onGround = false;
+    }
+    // электрические искры и озарение вокруг цели (и у гостя тоже — из события)
+    this.spawnZapFx(x, y);
+    this.shake = Math.min(20, this.shake + 8);
+    Sfx.zap();
+    this.pushEvent({ k: 'zap', x: x | 0, y: y | 0, seed });
+  }
+
+  /* искры и вспышка в месте удара молнии: вызывает симулятор при выстреле
+     и гость из события {k:'zap'} — картинка у обеих сторон одинаковая */
+  spawnZapFx(x, y) {
+    for (let i = 0; i < 18; i++) {
+      const a = rand(TAU), sp = rand(80, 380);
+      this.particles.push({
+        kind: 'spark', x: x + rand(-8, 8), y: y + rand(-8, 8),
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 60,
+        life: 0, max: rand(0.25, 0.6), size: rand(2, 4),
+        color: pick(['#dff2ff', '#9fd0ff', '#ffffff', '#cfe6ff']),
+      });
+    }
+    this.particles.push({ kind: 'flash', x, y, vx: 0, vy: 0, life: 0, max: 0.22, size: 70, color: '#dff0ff' });
+  }
+
+  /* ---------- телепорт ----------
+     Мгновенный перенос кота к точке: пух на местах «до» и «после», кот
+     теряет инерцию и на мгновение теряет управление. Гостю летит событие
+     {k:'tp'} — applySnapshot снапит позицию кота сразу (без лерпа-«выезда») */
+  teleportCat(c, x, y) {
+    const tx = clamp(x, c.r + 2, WORLD_W - c.r - 2);
+    const ty = clamp(y, 30, WORLD_H - 60);
+    this.spawnParticles('puff', c.x, c.y, 10);
+    this.particles.push({ kind: 'flash', x: c.x, y: c.y, vx: 0, vy: 0, life: 0, max: 0.25, size: 46, color: '#b7e6ff' });
+    c.x = tx; c.y = ty; c.tx = tx; c.ty = ty;
+    c.vx = 0; c.vy = 0;
+    c.lockT = 0.3;
+    c.onGround = false;
+    this.spawnParticles('puff', tx, ty, 10);
+    this.particles.push({ kind: 'flash', x: tx, y: ty, vx: 0, vy: 0, life: 0, max: 0.25, size: 46, color: '#b7e6ff' });
+    this.addFloater(tx, ty - 44, 'МЯУ!?', '#b7e6ff');
+    Sfx.teleport();
+    this.pushEvent({ k: 'tp', team: c.team, idx: c.idx, x: tx | 0, y: ty | 0 });
+  }
+
   /* точка падения траектории (для авиаудара и прицела) */
   simImpact(cat, angle, power) {
     const v = lerp(300, 900, clamp(power, 0, 100) / 100);
@@ -697,6 +812,12 @@ class Game {
       cl.x += cl.v * dt;
       if (cl.x > WORLD_W + 250) cl.x = -250;
     }
+    this.updateBirds(dt);
+    // разряды молний тают (визуал живёт 0.5 с; едет по сети событием, не снапшотом)
+    for (let i = this.zaps.length - 1; i >= 0; i--) {
+      this.zaps[i].t += dt;
+      if (this.zaps[i].t > 0.5) this.zaps.splice(i, 1);
+    }
     if (this.state === 'playing') {
       // поворот балки крутится и у гостя (превью локальное)
       if (WEAPONS[this.selectedWeapon].build && this.beamSpin) {
@@ -719,6 +840,26 @@ class Game {
     this.shake = Math.max(0, this.shake - dt * 34);
     this.shakeX = rand(-1, 1) * this.shake;
     this.shakeY = rand(-1, 1) * this.shake;
+  }
+
+  /* птичьи стайки — фоновый колорит неба: летят поперёк ЭКРАНА (дальний
+     план, от прокрутки карты не зависят); чисто визуальные, по сети не едут */
+  updateBirds(dt) {
+    this.birdT -= dt;
+    if (this.birdT <= 0) {
+      this.birdT = rand(12, 26);
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      this.birds.push({
+        x: dir > 0 ? -160 : VIEW_W + 160,
+        y: rand(60, 300), v: dir * rand(55, 105),
+        n: 3 + ((Math.random() * 4) | 0), ph: rand(TAU),
+      });
+    }
+    for (let i = this.birds.length - 1; i >= 0; i--) {
+      const b = this.birds[i];
+      b.x += b.v * dt;
+      if (b.x < -320 || b.x > VIEW_W + 320) this.birds.splice(i, 1);
+    }
   }
 
   updateSim(dt) {
@@ -845,6 +986,7 @@ class Game {
       }
       c.hurtT = Math.max(0, c.hurtT - dt);
       c.lockT = Math.max(0, c.lockT - dt);
+      c.squashT = Math.max(0, c.squashT - dt);
       c.blinkT -= dt;
       if (c.blinkT <= 0) { c.blink = 0.13; c.blinkT = rand(2.5, 6); }
       c.blink = Math.max(0, c.blink - dt);
@@ -880,6 +1022,8 @@ class Game {
         const gy = this.terrain.groundY(c.x, ny + c.r - 8, 26 + c.vy * dt);
         if (gy !== null && gy <= ny + c.r + 2) {
           if (!wasGround && c.vy > 820) this.damageCat(c, Math.round((c.vy - 820) * 0.055));
+          // приземление с разгона — приседание (squash & stretch, визуал)
+          if (!wasGround && c.vy > 300) c.squashT = 0.18;
           ny = gy - c.r - 1;
           c.vy = 0; c.onGround = true;
           if (!wasGround) c.lockT = 0;
@@ -985,7 +1129,7 @@ class Game {
           this.pushEvent({ k: 'mimicTrap', x: p.x | 0, y: p.y | 0, nm });
           boom = true;
         }
-        if (boom) { this.explode(p.x, p.y, w); dead = true; }
+        if (boom) { this.explode(p.x, p.y, w, undefined, p.owner); dead = true; }
         if (dead) this.projectiles.splice(i, 1);
         continue;
       }
@@ -1027,7 +1171,7 @@ class Game {
           this.pushEvent({ k: 'mimicTrap', x: p.x | 0, y: p.y | 0, nm: 'супер-жук' });
           boom = true;
         }
-        if (boom) { this.explode(p.x, p.y, w); dead = true; }
+        if (boom) { this.explode(p.x, p.y, w, undefined, p.owner); dead = true; }
         else if (oob) { // улетел за мир — пропал без взрыва
           this.spawnParticles('puff', clamp(p.x, 0, WORLD_W), clamp(p.y, 0, WORLD_H), 4);
           dead = true;
@@ -1045,7 +1189,7 @@ class Game {
             if (c.alive && dist(p.x, p.y, c.x, c.y) < w.triggerR) { boom = true; break; }
           }
         }
-        if (boom) { this.explode(p.x, p.y, w); dead = true; this.endTurnAfterMine(); }
+        if (boom) { this.explode(p.x, p.y, w, undefined, p.owner); dead = true; this.endTurnAfterMine(); }
         if (dead) this.projectiles.splice(i, 1);
         continue;
       }
@@ -1063,17 +1207,18 @@ class Game {
         continue;
       }
 
-      /* поле: мятный шарик тянет, пузырь распихивает */
+      /* поле: мятный шарик тянет, пузырь распихивает, чёрная дыра засасывает */
       if (w.field && p.st === 3) {
         for (const c of this.cats) {
           if (!c.alive) continue;
           const d = dist(p.x, p.y, c.x, c.y);
           if (d > w.fieldR) continue;
           const k = 1 - (d / w.fieldR) * 0.5;
-          if (w.field === 'pull') {
+          if (w.field === 'pull' || w.field === 'suck') {
             const a = Math.atan2(p.y - c.y, p.x - c.x);
-            c.vx += Math.cos(a) * 1500 * k * dt;
-            c.vy += Math.sin(a) * 1500 * k * dt;
+            const s = w.field === 'suck' ? 2300 : 1500;
+            c.vx += Math.cos(a) * s * k * dt;
+            c.vy += Math.sin(a) * s * k * dt * (w.field === 'suck' ? 0.8 : 1);
             if (d > 26) c.onGround = false;
           } else {
             /* пузырь: радиально расталкивает котов от центра, без урона.
@@ -1100,10 +1245,24 @@ class Game {
             if (d > 20) c.onGround = false;
           }
         }
+        /* чёрная дыра тащит к центру и ящики припасов (считает только
+           симулятор; гостю позиции едут снапшотом) */
+        if (w.field === 'suck') {
+          for (const cr of this.crates) {
+            if (!cr.landed) continue;
+            const d = dist(p.x, p.y, cr.x, cr.y);
+            if (d > w.fieldR || d < 24) continue;
+            const a = Math.atan2(p.y - cr.y, p.x - cr.x);
+            cr.x += Math.cos(a) * 70 * dt;
+            cr.y += Math.sin(a) * 70 * dt;
+            cr.tx = cr.x; cr.ty = cr.y;
+          }
+        }
         if (((this.time * 20) | 0) % 3 === 0) this.spawnParticles('puff', p.x + rand(-24, 24), p.y + rand(-24, 24), 1);
         p.fuse -= dt;
         if (p.fuse <= 0) {
-          if (w.dmg > 0) this.explode(p.x, p.y, w);
+          Sfx.holeHum(false);
+          if (w.dmg > 0) this.explode(p.x, p.y, w, undefined, p.owner);
           else { this.spawnParticles('puff', p.x, p.y, 12); Sfx.splash(); }
           dead = true;
         }
@@ -1138,7 +1297,7 @@ class Game {
       /* общий фьюз (клубок) */
       if (w.fuse > 0 && p.fuse > 0) {
         p.fuse -= dt;
-        if (p.fuse <= 0) { this.explode(p.x, p.y, w); this.projectiles.splice(i, 1); continue; }
+        if (p.fuse <= 0) { this.explode(p.x, p.y, w, undefined, p.owner); this.projectiles.splice(i, 1); continue; }
       }
 
       const speed = Math.hypot(p.vx, p.vy);
@@ -1386,12 +1545,27 @@ class Game {
     }
   }
 
-  /* мятный шарик / пузырь якорятся и включают поле */
+  /* мятный шарик / пузырь / чёрная дыра якорятся и включают поле */
   armField(p, w) {
     p.st = 3;
     p.vx = 0; p.vy = 0;
     p.fuse = w.fieldT;
     this.spawnParticles('puff', p.x, p.y, 5);
+    /* чёрная дыра: ударный подсасывающий импульс (как у пузыря, но внутрь) —
+       иначе одна лишь сила гасится трением и кота не сдвинуть с места */
+    if (w.field === 'suck') {
+      for (const c of this.cats) {
+        if (!c.alive) continue;
+        const d = dist(p.x, p.y, c.x, c.y);
+        if (d > w.fieldR || d < 6) continue;
+        const k = 1 - (d / w.fieldR) * 0.5;
+        const a = Math.atan2(p.y - c.y, p.x - c.x);
+        c.vx += Math.cos(a) * 300 * k;
+        c.vy += Math.sin(a) * 220 * k - 120 * k;
+        c.onGround = false;
+      }
+      Sfx.holeHum(true);
+    }
   }
 
   updateSprays(dt) {
@@ -1435,7 +1609,7 @@ class Game {
           this.lavaBlobs.push({ x: pl.x, y: pl.y + 16, vy: 40, seed: (Math.random() * 1e9) | 0 });
           Sfx.whistle(0.6);
         } else {
-          this.projectiles.push({ kind: 'bomb', w: pl.w, x: pl.x, y: pl.y + 16, vx: pl.vx * 0.3, vy: 40, fuse: 0, owner: 0, t: 0, st: 0, dropIdx: pl.done });
+          this.projectiles.push({ kind: 'bomb', w: pl.w, x: pl.x, y: pl.y + 16, vx: pl.vx * 0.3, vy: 40, fuse: 0, owner: pl.owner | 0, t: 0, st: 0, dropIdx: pl.done });
           Sfx.whistle(0.85);
         }
         pl.done++;
@@ -1477,7 +1651,7 @@ class Game {
       this.spawnParticles('dirt', cr.x, cr.y + 4, 5);
       Sfx.bounce();
     } else if (w) {
-      this.impactProjectile({ kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 }, null);
+      this.impactProjectile({ kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: -1, t: 0, st: 0 }, null);
     }
     if (this.phase === 'supply') this.supplyEndT = this.supplyEndT > 0 ? Math.min(this.supplyEndT, 0.9) : 0.9;
   }
@@ -1489,7 +1663,7 @@ class Game {
     if (w.key === 'milk') { this.milkSplash(p.x, p.y, w); return; }
     if (w.key === 'valerian') { this.gasSplash(p.x, p.y, w); return; }
     if (w.plane) { // бомба самолёта
-      this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }), knockAng);
+      this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }), knockAng, p.owner);
       return;
     }
     if (w.cluster && !p.small) { // дробится на 3 мелких кластера
@@ -1505,10 +1679,12 @@ class Game {
       Sfx.bounce();
       return;
     }
-    this.explode(p.x, p.y, w, knockAng);
+    this.explode(p.x, p.y, w, knockAng, p.owner);
   }
 
-  explode(x, y, w, knockAng) {
+  /* взрыв: грызёт ландшафт, бьёт котов (урон атрибутируется команде owner —
+     статистика; -1/undefined — без атрибуции: ящики, лава, обвалы) */
+  explode(x, y, w, knockAng, owner) {
     this.terrain.explode(x, y, w.radius);
     this.net.pendingOps.push([x | 0, y | 0, w.radius | 0]);
     for (const c of this.cats) {
@@ -1522,7 +1698,7 @@ class Game {
            обрывается (базука: 50 в центре, ~6 на краю) */
         const t = clamp(d / reach, 0, 1);
         const f = w.falloff ? Math.max(0.12, Math.pow(1 - t, w.falloff)) : 1 - t * 0.55;
-        if (w.dmg > 0) this.damageCat(c, Math.round(w.dmg * f));
+        if (w.dmg > 0) this.damageCat(c, Math.round(w.dmg * f), owner);
         /* откидка от центра взрыва; если центр САНАП в кот (прямое попадание),
            atan2(0,0) не определён — берём направление полёта снаряда */
         const ang = d > 1 ? Math.atan2(c.y - y, c.x - x) : (knockAng === undefined ? 0 : knockAng);
@@ -1592,9 +1768,16 @@ class Game {
     this.pushEvent({ k: 'gas', x: x | 0, y: y | 0, r: w.radius });
   }
 
-  damageCat(c, dmg) {
+  /* урон коту: byTeam — команда-автор (статистика урона/фрагов; -1 — без
+     авторства: среда, ящики, лава). Урон считается только по реально
+     списанному hp, чтобы перегруз не раздувал счёт */
+  damageCat(c, dmg, byTeam) {
     if (!c.alive || dmg <= 0) return;
     if (c.sleeping) c.sleeping = false;   // урон будит
+    if (byTeam !== undefined && byTeam >= 0 && byTeam < 2) {
+      this.stats.dmg[byTeam] += Math.min(dmg, c.hp);
+      c.lastHitBy = byTeam;
+    }
     c.hp -= dmg;
     c.hurtT = 0.45;
     this.addFloater(c.x, c.y - 36, '-' + dmg, '#ff8f8f');
@@ -1602,6 +1785,7 @@ class Game {
     Sfx.hurt();
     if (c.hp <= 0) {
       c.hp = 0; c.alive = false;
+      if (c.lastHitBy >= 0) this.stats.kills[c.lastHitBy]++;
       this.spawnDeathFx(c);
       Sfx.meow(0.65, 0.8, 0.4);
       this.pushEvent({ k: 'die', team: c.team, idx: c.idx });
@@ -1626,7 +1810,12 @@ class Game {
     this.phase = 'over';
     this.aim.charging = false;
     Sfx.planeHum(false);
+    Sfx.holeHum(false);
     Sfx.win();
+    // конфетти, если победила команда локального игрока (чисто у него на экране)
+    if (this.localTeam() === winner) {
+      this.spawnConfetti(this.cam.x - 100, this.cam.x + VIEW_W + 100, this.cam.y);
+    }
     if (this.mode === 'host') Net.send({ s: 'over', winner });
     // матч могла закрыть и симуляция гостя (его выстрел добил последнего кота)
     else if (this.mode === 'guest' && this.guestHasToken) Net.send({ s: 'over', winner });
@@ -1743,10 +1932,16 @@ class Game {
       if (val >= 0 && me.ammo[val] > 0 && !target.sleeping && Math.random() < 0.45) wi = val;
       else if (bal >= 0 && me.ammo[bal] > 0 && Math.random() < 0.3) wi = bal;
     }
+    /* молния: баллистика не нужна — tryFire сам возьмёт ближайшего врага
+       целью (fallbackAirTarget); берём с вероятностью, если заряд есть */
+    if (wi < 0 && Math.random() < 0.5) {
+      const zwi = WEAPONS.findIndex(w2 => w2.zap);
+      if (zwi >= 0 && me.ammo[zwi] > 0) wi = zwi;
+    }
     if (wi < 0) {
       const pool = [], wts = [];
       WEAPONS.forEach((w, i) => {
-        if (!w.ai || i === MILK_WI || !(me.ammo[i] > 0)) return;
+        if (!w.ai || i === MILK_WI || w.zap || !(me.ammo[i] > 0)) return;
         if ((w.plane || w.lava) && dTar < 320) return;
         let wt = w.ammo === Infinity ? 1 : 3;
         if (i === this.aiLastW) wt *= 0.3; // не одно и то же подряд
@@ -1761,6 +1956,10 @@ class Game {
       return;
     }
     const w = WEAPONS[wi];
+    if (w.zap) { // молния: угол не важен — целью станет ближайший враг
+      this.tryFire(1, rand(-Math.PI, -0.2), 50, wi);
+      return;
+    }
     let best = null, bestD = 1e9;
     for (let angDeg = -176; angDeg <= -6; angDeg += 4) {
       for (let pw = 22; pw <= 100; pw += 8) {
@@ -1808,6 +2007,7 @@ class Game {
       if (c.blinkT <= 0) { c.blink = 0.13; c.blinkT = rand(2.5, 6); }
       c.blink = Math.max(0, c.blink - dt);
       c.hurtT = Math.max(0, c.hurtT - dt);
+      c.squashT = Math.max(0, c.squashT - dt);
     }
     for (const p of this.projectiles) { // экстраполяция между снапшотами
       if (p.st) continue; // приземлившиеся/якоренные стоят
@@ -1830,9 +2030,10 @@ class Game {
   updateCamera(dt) {
     if (this.state === 'menu' || !this.terrain) return;
     if (this.holdT > 0 || this.camFree) return; // камера стоит на месте взрыва
-    /* авиаудар/лава: камера следует за прицелом, а не за котом —
+    /* авиаудар/лава/молния/телепорт: камера следует за прицелом, а не за котом —
        пропорциональная прокрутка карты за мышью: скорость ∝ отклонению курсора от центра */
-    if ((WEAPONS[this.selectedWeapon].plane || WEAPONS[this.selectedWeapon].lava) && this.phase === 'aim' && this.canLocalControl()) {
+    const wAim = WEAPONS[this.selectedWeapon];
+    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport) && this.phase === 'aim' && this.canLocalControl()) {
       const s = this.cursorNorm();
       if (s) {
         const dz = 0.06;
@@ -1851,7 +2052,7 @@ class Game {
        Если камера вне окна (прилетели с полёта/взрыва) — сначала плавно
        тянем её к окну, прокрутку за мышью в этот кадр не применяем */
     const wSel = WEAPONS[this.selectedWeapon];
-    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava) {
+    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport) {
       const s = this.cursorNorm();
       const c = this.activeCat();
       if (s && c && c.alive) {
@@ -1937,6 +2138,8 @@ class Game {
 
   spawnExplosionFx(x, y, r) {
     this.particles.push({ kind: 'flash', x, y, vx: 0, vy: 0, life: 0, max: 0.18, size: r * 1.15, color: '#fff3c0' });
+    // ударная волна: расходящееся кольцо (визуал, по земле не бьёт)
+    this.particles.push({ kind: 'ring', x, y, vx: 0, vy: 0, life: 0, max: 0.35, size: r, color: '#ffffff' });
     for (let i = 0; i < 20; i++) {
       const a = rand(TAU), sp = rand(60, 340) * (r / 60);
       this.particles.push({
@@ -1978,6 +2181,21 @@ class Game {
     this.spawnParticles('fur', cat.x, cat.y, 14);
     this.particles.push({ kind: 'soul', x: cat.x, y: cat.y - 10, vx: 0, vy: -55, life: 0, max: 1.6, size: 22, color: '#ffffff' });
     this.addFloater(cat.x, cat.y - 52, cat.name + ' — в котский раж!', '#ffb0b0');
+  }
+
+  /* конфетти победы: сыплется сверху по всему кадру (локально, у победившей
+     стороны — endMatch решает, кому показывать) */
+  spawnConfetti(x0, x1, yTop) {
+    for (let i = 0; i < 90; i++) {
+      this.particles.push({
+        // спавним чуть выше кадра и роняем быстро — иначе успевают
+        // истлеть, не попадя в экран
+        kind: 'confetti', x: rand(x0, x1), y: yTop - rand(10, 220),
+        vx: rand(-40, 40), vy: rand(150, 300),
+        life: 0, max: rand(2.4, 3.8), size: rand(4, 7),
+        color: pick(['#ff6b6b', '#ffd479', '#6fdc6f', '#7db4ff', '#e88ec7', '#ffffff', '#ffb35c']),
+      });
+    }
   }
 
   /* кот утонул: брызги у поверхности и светлая душа */
@@ -2028,6 +2246,11 @@ class Game {
       if (p.life >= p.max) { this.particles.splice(i, 1); continue; }
       if (p.kind === 'fire') { p.vy += 300 * dt; p.vx *= 1 - 1.5 * dt; }
       else if (p.kind === 'smoke') { p.vy -= 20 * dt; p.size += 14 * dt; }
+      else if (p.kind === 'spark') { p.vy += 500 * dt; p.vx *= 1 - 2 * dt; }
+      else if (p.kind === 'confetti') {
+        p.vy = Math.min(240, p.vy + 160 * dt);
+        p.x += Math.sin(p.life * 5 + p.size * 3) * 36 * dt; // конфетти порхает
+      }
       else if (p.kind === 'dirt' || p.kind === 'drop' || p.kind === 'fur') {
         p.vy += 800 * dt;
         if (this.terrain && this.terrain.isSolid(p.x, p.y + p.size)) {
@@ -2203,6 +2426,17 @@ class Game {
         Sfx.hurt();
       } else if (e.k === 'mimicTrap') { // мимик подорвал мышь/жука (сам взрыв придёт событием boom)
         this.toast('Ящик-мимик детонировал: ' + e.nm + '!');
+      } else if (e.k === 'tp') { // телепорт: позицию снапим СРАЗУ (lerp «выезжал» бы через карту)
+        const c = this.catAt(e.team, e.idx);
+        if (c) { c.x = e.x; c.y = e.y; c.tx = e.x; c.ty = e.y; c.vx = 0; c.vy = 0; }
+        this.spawnParticles('puff', e.x, e.y, 10);
+        this.particles.push({ kind: 'flash', x: e.x, y: e.y, vx: 0, vy: 0, life: 0, max: 0.25, size: 46, color: '#b7e6ff' });
+        Sfx.teleport();
+      } else if (e.k === 'zap') { // молния: разряд у обеих сторон одинаковой формы (seed)
+        this.zaps.push({ x: e.x, y: e.y, t: 0, seed: e.seed });
+        this.spawnZapFx(e.x, e.y);
+        this.shake = Math.min(20, this.shake + 8);
+        Sfx.zap();
       }
     }
   }

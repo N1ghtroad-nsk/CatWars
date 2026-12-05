@@ -321,9 +321,14 @@ class Terrain {
           if (data[i] > 0) { removed++; changed[(y - y0) * cw + (x - x0)] = 1; }
           data[i] = 0;
         } else if (d <= edge) {
-          // рваный край
+          // рваный край + обугливание: пиксели кромки кратера темнеют
+          // (копоть), чтобы взрыв оставлял след, а не только дыру
           const keep = ((d - radius) / 5) * 255;
-          if (data[i] > keep) data[i] = keep | 0;
+          const ii = (y * w + x) << 2;
+          if (data[ii + 3] > keep) {
+            data[ii] *= 0.78; data[ii + 1] *= 0.72; data[ii + 2] *= 0.70;
+            data[ii + 3] = keep | 0;
+          }
         }
       }
     }
