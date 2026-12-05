@@ -283,6 +283,7 @@ class Game {
     this.net.pendingOps.push(['beam', Math.round(wx), Math.round(wy), +ang.toFixed(3)]);
     this.spawnParticles('dirt', wx, wy, 5);
     Sfx.click();
+    this.endTurnOnSettle(this.activeCat());   // построил — ход противнику
     return true;
   }
 
@@ -907,9 +908,9 @@ class Game {
     }
   }
 
-  /* смерть активного кота (утоп, падение, урон) не должна вешать ход:
-     переводим фазу в flight — waitT передаст ход после затихания,
-     как это делает сработавшая мина */
+  /* событие, завершающее ход (смерть активного кота: утоп, падение,
+     урон; или установка балки), не должно вешать ход: переводим фазу
+     в flight — waitT передаст ход после затихания, как сработавшая мина */
   endTurnOnSettle(c) {
     if (c && c !== this.activeCat()) return;
     if (this.phase !== 'aim' || this.pendingOver >= 0) return;
