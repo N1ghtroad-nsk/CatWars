@@ -56,6 +56,7 @@ const WEAPONS_DATA = [
   { key: 'bug',      name: 'Супер-жук',       icon: '🪲', hint: 'бежит; клик — взлёт; A/D поворот', minV: 260, maxV: 700, grav: 1.0, wind: 0.4, radius: 72, dmg: 48, fuse: 0, bounce: 0,
     runner: 1, bug: 1, fly: { speed: 520, turn: 2.6, fuse: 20 }, ammo: 2 },
   // базука: дальнобойная ракета — баллистическая дуга, урон как у рыбы,
-  // но летит значительно дальше (maxV 1500 против 950 у рыбы)
-  { key: 'bazooka',  name: 'Базука',          icon: '🚀', hint: 'дальний баллистический выстрел', minV: 500, maxV: 1500, grav: 1.0, wind: 0.6, radius: 50, dmg: 34, fuse: 0, bounce: 0, ammo: 3 },
+  // но летит значительно дальше (maxV 1500 против 950 у рыбы).
+  // Флаг bazooka — под векторную отрисовку render.drawRocket (нос по движению)
+  { key: 'bazooka',  name: 'Базука',          icon: '🚀', hint: 'дальний баллистический выстрел', minV: 500, maxV: 1500, grav: 1.0, wind: 0.6, radius: 50, dmg: 34, fuse: 0, bounce: 0, bazooka: 1, ammo: 3 },
 ];
