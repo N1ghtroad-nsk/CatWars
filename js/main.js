@@ -400,8 +400,8 @@ canvas.addEventListener('pointermove', e => {
   if (!game.terrain || game.state !== 'playing') return;
   game.aim.screen = { x: e.clientX, y: e.clientY };
   game.beamAt = clampAimPoint(toWorld(e));   // превью балки следует за курсором
-  // авиаудар: прицел тянется курсором
-  if (game.aim.charging && WEAPONS[game.selectedWeapon].plane) game.airTarget = clampAimPoint(toWorld(e));
+  // авиаудар/лава: прицел тянется курсором
+  if (game.aim.charging && (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava)) game.airTarget = clampAimPoint(toWorld(e));
   /* лазерная указка: точка едет за курсором (хост двигает сам, гость шлёт
      координаты хосту — дросселим ~20 Гц, чтобы не забивать канал) */
   if (game.phase === 'pointer' && game.pointer && (game.mode !== 'ai' || game.turnTeam === 0)) {
@@ -463,7 +463,7 @@ canvas.addEventListener('pointerdown', e => {
     }
     return;
   }
-  if (WEAPONS[game.selectedWeapon].plane) game.airTarget = clampAimPoint(toWorld(e));
+  if (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava) game.airTarget = clampAimPoint(toWorld(e));
   game.aim.charging = true;
   game.aim.power = 0;
   game.aim.chargeDir = 1;

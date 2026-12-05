@@ -1477,9 +1477,9 @@ class Game {
 
   updateCamera(dt) {
     if (this.state === 'menu' || !this.terrain) return;
-    /* авиаудар: камера следует за прицелом, а не за котом —
+    /* авиаудар/лава: камера следует за прицелом, а не за котом —
        пропорциональная прокрутка карты за мышью: скорость ∝ отклонению курсора от центра */
-    if (WEAPONS[this.selectedWeapon].plane && this.phase === 'aim' && this.canLocalControl()) {
+    if ((WEAPONS[this.selectedWeapon].plane || WEAPONS[this.selectedWeapon].lava) && this.phase === 'aim' && this.canLocalControl()) {
       const s = this.cursorNorm();
       if (s) {
         const dz = 0.06;
@@ -1505,6 +1505,8 @@ class Game {
     } else if (bombs.length) {
       bombs.sort((a, b) => (a.dropIdx || 0) - (b.dropIdx || 0));
       f = bombs[0];
+    } else if (this.lavaBlobs.length) {
+      f = this.lavaBlobs[0]; // падающие сгустки лавы
     } else {
       // самолёт-развозку камера ведёт только во время её фазы (до сброса);
       // в других фазах она бы уводила камеру от кота

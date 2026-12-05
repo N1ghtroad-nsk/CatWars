@@ -696,8 +696,9 @@ Game.prototype.drawAimUI = function (ctx) {
   const power = this.aim.charging ? this.aim.power : 50;
   const a = this.aim.angle;
 
-  /* авиаудар: прицел в точке клика по карте (следует за курсором даже при прокрутке) */
-  if (w.plane) {
+  /* авиаудар и лавовый удар: прицел в точке клика по карте (следует за
+     курсором даже при прокрутке) */
+  if (w.plane || w.lava) {
     const tgt = this.airTarget || this.worldFromScreen(this.aim.screen);
     if (!tgt) return;
     ctx.strokeStyle = this.aim.charging ? 'rgba(255,212,121,0.9)' : 'rgba(255,255,255,0.5)';
