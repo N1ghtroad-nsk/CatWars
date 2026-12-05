@@ -409,6 +409,8 @@ Game.prototype.drawProjectiles = function (ctx) {
   }
   /* самолёты авиаудара */
   for (const pl of this.planes) this.drawPlane(ctx, pl);
+  /* ящики развозки припасов */
+  for (const cr of this.crates) this.drawCrate(ctx, cr);
 };
 
 /* маленький квадратик с остатком фьюза: мышь, мина, клубок, поля */
@@ -542,14 +544,49 @@ Game.prototype.drawPlane = function (ctx, pl) {
   ctx.fillStyle = '#39445c';
   ctx.beginPath(); ctx.arc(34, 0, 2.6, 0, TAU); ctx.fill();
 
-  // бомба в отсеке, пока не сброшена
-  if (pl.done < (pl.drops ? pl.drops.length : 4)) {
-    ctx.fillStyle = '#3a3f4d';
-    ctx.beginPath(); ctx.ellipse(-4, 10, 5, 3, 0, 0, TAU); ctx.fill();
+  // груз в отсеке, пока не сброшен: бомба или ящик припасов
+  // (у гостя drops пуст — для развозки смотрим на done)
+  const hasLoad = pl.kind === 'supply' ? pl.done === 0 : pl.done < (pl.drops ? pl.drops.length : 4);
+  if (hasLoad) {
+    if (pl.kind === 'supply') {
+      ctx.fillStyle = '#a9743f';
+      ctx.fillRect(-12, 9, 16, 12);
+      ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 1.5;
+      ctx.strokeRect(-12, 9, 16, 12);
+      ctx.beginPath();
+      ctx.moveTo(-12, 9); ctx.lineTo(4, 21);
+      ctx.moveTo(4, 9); ctx.lineTo(-12, 21);
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = '#3a3f4d';
+      ctx.beginPath(); ctx.ellipse(-4, 10, 5, 3, 0, 0, TAU); ctx.fill();
+    }
   }
   ctx.restore();
 };
 
+/* ящик припасов: деревянный, с пульсирующим ореолом и покачиванием на земле */
+Game.prototype.drawCrate = function (ctx, cr) {
+  const bob = cr.landed ? Math.sin(this.time * 3 + cr.x * 0.01) * 2 : 0;
+  ctx.save();
+  ctx.translate(cr.x, cr.y + bob);
+  const g = 0.5 + 0.5 * Math.sin(this.time * 4);
+  ctx.fillStyle = 'rgba(255,212,121,' + (0.10 + 0.12 * g).toFixed(3) + ')';
+  ctx.beginPath(); ctx.arc(0, 0, 28 + g * 5, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#a9743f';
+  ctx.fillRect(-15, -12, 30, 24);
+  ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 2;
+  ctx.strokeRect(-15, -12, 30, 24);
+  ctx.lineWidth = 1.25;
+  ctx.beginPath();
+  ctx.moveTo(-15, -12); ctx.lineTo(15, 12);
+  ctx.moveTo(15, -12); ctx.lineTo(-15, 12);
+  ctx.stroke();
+  ctx.fillStyle = '#ffd479';
+  ctx.font = '13px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('★', 0, 0);
+  ctx.restore();
+};
 /* положение курсора в долях от центра экрана (-0.5..0.5) — для прокрутки под авиаудар */
 Game.prototype.cursorNorm = function () {
   if (!this.aim.screen) return null;
