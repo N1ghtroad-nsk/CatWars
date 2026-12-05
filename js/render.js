@@ -443,7 +443,7 @@ Game.prototype.drawProjectiles = function (ctx) {
     const tilt = clamp((p.vy || 0) / 700, -0.6, 0.6);
     ctx.rotate(tilt);
     if (p.kind === 'mouse' && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
-    const sizes = { fish: 21, milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20 };
+    const sizes = { milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20 };
     ctx.font = (sizes[p.kind] || 21) + 'px serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -845,22 +845,8 @@ Game.prototype.drawAimUI = function (ctx) {
     return;
   }
 
-  // пунктирная траектория (с учётом ветра)
-  const v = lerp(w.minV, w.maxV, power / 100);
-  let x = c.x + Math.cos(a) * 24, y = c.y - 4 + Math.sin(a) * 24;
-  let vx = Math.cos(a) * v, vy = Math.sin(a) * v;
-  const dt = 1 / 40;
-  ctx.fillStyle = this.aim.charging ? 'rgba(255,224,130,0.9)' : 'rgba(255,255,255,0.32)';
-  for (let i = 0; i < 90; i++) {
-    vx += this.wind * 30 * w.wind * dt;
-    vy += GRAV * w.grav * dt;
-    x += vx * dt; y += vy * dt;
-    if (this.terrain.isSolid(x, y)) break;
-    if (i % 5 === 0) {
-      ctx.beginPath(); ctx.arc(x, y, this.aim.charging ? 3.4 : 2.3, 0, TAU); ctx.fill();
-    }
-    if (x < -100 || x > WORLD_W + 100 || y > WORLD_H) break;
-  }
+  /* подсказки траектории нет сознательно: только стрелка орудия (её длина =
+     мощность), точки-траектории и полоска силы убраны по желанию игрока */
 
   // стрелка орудия
   const len = 34 + power * 0.9;
@@ -876,17 +862,6 @@ Game.prototype.drawAimUI = function (ctx) {
   ctx.translate(ax, ay); ctx.rotate(a);
   ctx.beginPath(); ctx.moveTo(11, 0); ctx.lineTo(-4, -6.5); ctx.lineTo(-4, 6.5); ctx.closePath(); ctx.fill();
   ctx.restore();
-
-  // полоска силы
-  if (this.aim.charging) {
-    const bw = 56, bh = 7;
-    const bx = c.x - bw / 2, by = c.y - 56;
-    ctx.fillStyle = 'rgba(10,12,20,0.75)';
-    ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
-    const f = this.aim.power / 100;
-    ctx.fillStyle = f > 0.75 ? '#ff8f5c' : f > 0.4 ? '#ffd479' : '#9fd479';
-    ctx.fillRect(bx, by, bw * f, bh);
-  }
 };
 
 Game.prototype.drawParticles = function (ctx) {

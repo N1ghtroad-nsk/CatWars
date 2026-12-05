@@ -35,13 +35,16 @@ function normalizeWeapons(data) {
   return data;
 }
 let WEAPONS = normalizeWeapons(typeof WEAPONS_DATA !== 'undefined' ? WEAPONS_DATA : null);
-/* индекс балки — для списания заряда в placeBeam; обновляется при подмене таблицы */
+/* индексы по флагам, а не по позициям: позиция оружия в таблице может
+   сдвинуться; обновляются при подмене таблицы хоста */
 let BEAM_WI = WEAPONS.findIndex(w => w.build);
+let MILK_WI = WEAPONS.findIndex(w => w.heal);
 
 /* гость: подменяет таблицу хостовой на время партии (локальный файл не трогаем) */
 function setWeaponsTable(data) {
   WEAPONS = normalizeWeapons(data);
   BEAM_WI = WEAPONS.findIndex(w => w.build);
+  MILK_WI = WEAPONS.findIndex(w => w.heal);
 }
 
 
@@ -75,7 +78,7 @@ class Cat {
     this.hurtT = 0;         // мигание после урона
     this.lockT = 0;         // блокировка управления (отбросило взрывом)
     this.sleeping = false;  // валерьянка: спит до первого урона
-    this.ammo = WEAPONS.map(w => w.ammo); // заряды оружия на кота (рыба — Infinity)
+    this.ammo = WEAPONS.map(w => w.ammo); // заряды оружия на кота (конечные)
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -365,7 +368,7 @@ class Game {
   }
 
   /* припасы: +1 заряд оружию из ящика (содержимое определено при сбросе;
-     рыба и балка в ящики не попадают). За фазу припасов падает не больше
+     балка-стройка в ящики не попадает). За фазу припасов падает не больше
      одного ящика. */
   takeCrate(cat, cr, byName) {
     const got = [];
@@ -1356,7 +1359,7 @@ class Game {
       this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }));
       return;
     }
-    if (w.cluster && !p.small) { // дробится на рыбок
+    if (w.cluster && !p.small) { // дробится на 3 мелких кластера
       const cn = w.cluster;
       for (let k = 0; k < cn.n; k++) {
         this.projectiles.push({
@@ -1495,16 +1498,16 @@ class Game {
     const target = this.cats.find(c => c.team === 0 && c.alive);
     if (!me || !me.alive || !target) return;
     /* молоко — только если ранен и заряд в наличии; иначе берём из ai-пула
-       с учётом зарядов (рыба бесконечна, пул пустым не останется) */
-    let wi = (me.hp < 45 && me.ammo[2] > 0 && Math.random() < 0.45) ? 2 : -1;
+       с учётом зарядов (если зарядов нет — пропускаем ход) */
+    let wi = (me.hp < 45 && me.ammo[MILK_WI] > 0 && Math.random() < 0.45) ? MILK_WI : -1;
     if (wi < 0) {
       const pool = [];
-      WEAPONS.forEach((w, i) => { if (w.ai && i !== 2 && me.ammo[i] > 0) pool.push(i); });
+      WEAPONS.forEach((w, i) => { if (w.ai && i !== MILK_WI && me.ammo[i] > 0) pool.push(i); });
       if (pool.length) wi = pick(pool);
     }
     if (wi < 0) { this.skipTurn(); return; }
-    if (wi === 2) { // вылить молоко себе под лапы
-      this.tryFire(1, -Math.PI / 2 + rand(-0.25, 0.25), rand(18, 32), 2);
+    if (wi === MILK_WI) { // вылить молоко себе под лапы
+      this.tryFire(1, -Math.PI / 2 + rand(-0.25, 0.25), rand(18, 32), MILK_WI);
       return;
     }
     const w = WEAPONS[wi];
