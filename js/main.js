@@ -186,6 +186,7 @@ function updateHUD() {
   // ход
   const active = game.activeCat();
   let tn = active ? active.name : '—';
+  if (game.phase === 'supply') tn = 'Развозка припасов…';
   if (game.mode === 'ai' && game.turnTeam === 1 && game.phase === 'aim') tn += ' думает…';
   if (game.mode === 'guest' && game.turnTeam === 1 && game.phase === 'aim') tn += ' (ты)';
   if (game.mode === 'host' && game.turnTeam === 0 && game.phase === 'aim') tn += ' (ты)';

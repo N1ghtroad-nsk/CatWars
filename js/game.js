@@ -100,6 +100,8 @@ class Game {
     this.turnCount = 0; // ходов с прошлой развозки
     this.crateWait = 2; // ходов до следующей развозки (1-3)
     this.crateCamT = 0; // камера задерживается на ящике после его приземления
+    this.supplyPhaseT = 0; // фаза припасов: сколько длится
+    this.supplyEndT = 0;   // фаза припасов: отсчёт до начала хода (ящик упал)
     this.wind = 0;
     this.turnTeam = 0; this.turnIdx = 0;
     this.timer = TURN_TIME;
@@ -144,6 +146,7 @@ class Game {
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
     this.sprays = []; this.planes = [];
     this.crates = []; this.turnCount = 0; this.crateWait = this._rollCrateWait(); this.crateCamT = 0;
+    this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
     this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0;
@@ -233,9 +236,25 @@ class Game {
     );
   }
 
-  /* ---------- развозка припасов: самолёт с ящиками ---------- */
+  /* ---------- развозка припасов: фаза между ходами ---------- */
 
   _rollCrateWait() { return 1 + ((Math.random() * 3) | 0); } // раз в 1-3 хода
+
+  /* передача хода: раз в 1-3 хода между ходами включается фаза припасов —
+     самолёт летит и сбрасывает ящик (камера следит за самолётом, потом за
+     ящиком); ход начинается, когда ящик упал. Коты в это время не ходят
+     и таймер не тикает: applyCatControl/tryFire/таймер закрыты фазой aim. */
+  passTurn() {
+    this.turnCount++;
+    if (this.turnCount >= this.crateWait) {
+      this.turnCount = 0; this.crateWait = this._rollCrateWait();
+      this.phase = 'supply';
+      this.supplyPhaseT = 0; this.supplyEndT = 0;
+      this.spawnSupplyPlane();
+    } else {
+      this.nextTurn(false);
+    }
+  }
 
   spawnSupplyPlane() {
     const dir = Math.random() < 0.5 ? 1 : -1;
@@ -253,7 +272,7 @@ class Game {
     this.planes.push({
       kind: 'supply', w: -1, dir,
       x: dir > 0 ? -220 : WORLD_W + 220,
-      y: rand(130, 230), vx: dir * 430, t: 0, done: 0, // быстро: не висит над картой
+      y: rand(130, 230), vx: dir * 560, t: 0, done: 0, // прям быстро: фаза припасов короткая
       drops: [dropX],
     });
     Sfx.planeHum(true);
@@ -278,6 +297,7 @@ class Game {
             Sfx.splash();
             this.crates.splice(i, 1);
             cr.gone = true;
+            if (this.phase === 'supply') this.supplyEndT = 1.0;
             break;
           }
           if (this.terrain.isSolid(cr.x, cr.y + 12) || this.terrain.isSolid(cr.x, cr.y + 6)) {
@@ -287,11 +307,15 @@ class Game {
             Sfx.bounce();
             this.toast('Ящик с патронами приземлился!');
             this.pushEvent({ k: 'crateLand' });
+            if (this.phase === 'supply') this.supplyEndT = 1.3;
             break;
           }
         }
         if (cr.gone) continue;
-        if (cr.y > WORLD_H + 200) this.crates.splice(i, 1);
+        if (cr.y > WORLD_H + 200) {
+          this.crates.splice(i, 1);
+          if (this.phase === 'supply') this.supplyEndT = 1.0;
+        }
         continue;
       }
       // подбор: любой живой кот, дотронувшийся до ящика
@@ -303,22 +327,23 @@ class Game {
     }
   }
 
-  /* припасы: +2 заряда трём случайным конечным оружию (рыба бесконечна — не участвует) */
+  /* припасы: +1 заряд одному случайному конечному оружию (рыба бесконечна —
+     не участвует). За фазу припасов падает не больше одного ящика. */
   takeCrate(cat, cr) {
     const pool = [];
     for (let i = 0; i < WEAPONS.length; i++) if (WEAPONS[i].ammo !== Infinity) pool.push(i);
     const got = [];
-    for (let k = 0; k < 3 && pool.length; k++) {
-      got.push(pool.splice((Math.random() * pool.length) | 0, 1)[0]);
-    }
-    for (const wi of got) {
-      cat.ammo[wi] = (cat.ammo[wi] | 0) + 2;
+    if (pool.length) {
+      const wi = pool.splice((Math.random() * pool.length) | 0, 1)[0];
+      got.push(wi);
+      cat.ammo[wi] = (cat.ammo[wi] | 0) + 1;
       this.net.pendingAmmo.push([cat.team * CATS_PER_TEAM + cat.idx, wi, cat.ammo[wi]]);
     }
-    this.toast(cat.name + ': ящик! ' + got.map(i => WEAPONS[i].name + ' +2').join(', '));
+    this.toast(cat.name + ': ящик! ' + (got.length ? WEAPONS[got[0]].name + ' +1' : 'пусто'));
     this.spawnParticles('puff', cr.x, cr.y, 8);
     Sfx.win();
     this.pushEvent({ k: 'crate', x: cr.x | 0, y: cr.y | 0, nm: cat.name, got });
+    if (this.phase === 'supply') this.supplyEndT = 0.9; // кот подобрал — ход можно начинать
   }
 
   /* ---------- ходы ---------- */
@@ -343,14 +368,6 @@ class Game {
     this.net.guestJump = false; // без призрачных прыжков от прошлого хода
     if (this.mode === 'ai' && team === 1) this.aiT = rand(1.0, 1.9);
     this.pushEvent({ k: 'turn', team, idx });
-    // раз в 1-3 хода над картой пролетает самолёт-развозка
-    if (!first) {
-      this.turnCount++;
-      if (this.turnCount >= this.crateWait) {
-        this.turnCount = 0; this.crateWait = this._rollCrateWait();
-        this.spawnSupplyPlane();
-      }
-    }
     // спящий кот просыпается, и его ход на этом завершается
     const act = this.activeCat();
     if (act && act.sleeping) {
@@ -363,7 +380,7 @@ class Game {
   skipTurn() {
     if (this.state === 'playing' && this.phase === 'aim') {
       this.toast(this.activeCat().name + ' пропускает ход');
-      this.nextTurn(false);
+      this.passTurn();
     }
   }
 
@@ -548,6 +565,17 @@ class Game {
     if (this.phase === 'aim') {
       this.timer -= dt;
       if (this.timer <= 0) { this.timer = 0; this.skipTurn(); }
+    }
+    // фаза припасов: самолёт и ящик живут своей жизнью (updatePlanes/updateCrates
+    // крутятся всегда); ход начинается, когда ящик упал и выдержана пауза
+    if (this.phase === 'supply') {
+      this.supplyPhaseT += dt;
+      if (this.supplyEndT > 0) {
+        this.supplyEndT -= dt;
+        if (this.supplyEndT <= 0) this.nextTurn(false);
+      } else if (this.supplyPhaseT > 12) {
+        this.nextTurn(false); // страховка: ящик почему-то не приземлился
+      }
     }
     // зарядка силы
     this.updateCharge(dt);
@@ -889,7 +917,7 @@ class Game {
     if (this.phase === 'flight' && !liveShots &&
         this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0) {
       this.waitT += dt;
-      if (this.waitT > 0.85) this.nextTurn(false);
+      if (this.waitT > 0.85) this.passTurn();
     }
   }
 
@@ -1229,9 +1257,9 @@ class Game {
       bombs.sort((a, b) => (a.dropIdx || 0) - (b.dropIdx || 0));
       f = bombs[0];
     } else {
-      // самолёт-развозку камера НЕ ведёт: иначе она на секунды уводила бы
-      // камеру от кота, и игра выглядела замершей; следим только за авиаударом
-      const airPlanes = this.planes.filter(pl => pl.kind !== 'supply');
+      // самолёт-развозку камера ведёт только во время её фазы (до сброса);
+      // в других фазах она бы уводила камеру от кота
+      const airPlanes = this.planes.filter(pl => pl.kind !== 'supply' || this.phase === 'supply');
       if (airPlanes.length) { f = airPlanes[0]; }
       else {
         // иначе за последним ЛЕТЯЩИМ снарядом; лежащая мина камеру не удерживает
@@ -1466,7 +1494,7 @@ class Game {
       } else if (e.k === 'crate') { // ящик подобран: эффекты и тост гостю
         this.spawnParticles('puff', e.x, e.y, 8);
         Sfx.win();
-        const names = e.got.map(i => (WEAPONS[i] ? WEAPONS[i].name : 'оружие ' + i) + ' +2').join(', ');
+        const names = e.got.map(i => (WEAPONS[i] ? WEAPONS[i].name : 'оружие ' + i) + ' +1').join(', ');
         this.toast(e.nm + ': ящик! ' + names);
       }
     }
