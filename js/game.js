@@ -124,6 +124,7 @@ class Game {
     this.selectedWeapon = 0;
     // строительная балка: превью у курсора и поворот A/D
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
+    this.bugSteer = 0;   // поворот супер-жука в полёте (A/D)
     // лазерная указка: точка-приманка (живёт фазу 'pointer')
     this.pointer = null;
     this.pointerAt = null; // цель сброса точки, ставит main.js/handleNetMsg
@@ -158,6 +159,7 @@ class Game {
     this.lastIdx = [-1, -1];
     this.selectedWeapon = 0;
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
+    this.bugSteer = 0;   // поворот супер-жука в полёте (A/D)
     this.pointer = null; this.pointerAt = null;
     this.aim.charging = false; this.aim.power = 0;
     this.spawnCats();
@@ -543,7 +545,7 @@ class Game {
       kind: w.key, w: weaponIdx,
       x: c.x + Math.cos(angle) * 24, y: c.y - 4 + Math.sin(angle) * 24,
       vx: Math.cos(angle) * v, vy: Math.sin(angle) * v,
-      fuse: (w.runner || w.mine || w.cuke) ? 0 : w.fuse, owner: team, ownerIdx: c.idx, t: 0, st: 0,
+      fuse: w.bug ? w.fly.fuse : ((w.runner || w.mine || w.cuke) ? 0 : w.fuse), owner: team, ownerIdx: c.idx, t: 0, st: 0,
     });
     c.face = Math.cos(angle) >= 0 ? 1 : -1;
     this.phase = 'flight';
@@ -842,7 +844,8 @@ class Game {
         if (gy2 === null || gy2 - p.y > 44) p.st = 0; // свалилась с обрыва
         else p.y = gy2 - 5;
         // по дороге подбирает ящики припасов — везёт заряд хозяину
-        for (let ci = this.crates.length - 1; ci >= 0; ci--) {
+        // (супер-жук ящики не таскает — он летучий)
+        if (!w.bug) for (let ci = this.crates.length - 1; ci >= 0; ci--) {
           const cr = this.crates[ci];
           if (cr.landed && dist(p.x, p.y, cr.x, cr.y) < 30) {
             this.crates.splice(ci, 1);
@@ -856,6 +859,37 @@ class Game {
         p.fuse -= dt;
         if (p.fuse <= 0) boom = true;
         if (boom) { this.explode(p.x, p.y, w); dead = true; }
+        if (dead) this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      /* супер-жук в полёте: постоянная скорость по курсу, A/D поворачивают;
+         взрывается о землю/воду или когда кончится фьюз (от броска) */
+      if (w.bug && p.st === 2) {
+        const fw = w.fly;
+        let steer = 0;
+        if (this.mode === 'host') steer = p.owner === 0 ? this.bugSteer : this.net.guestDir;
+        else if (this.mode === 'ai') steer = p.owner === 0 ? this.bugSteer : 0;
+        else steer = this.bugSteer; // hotseat: клавиши текущей стороны
+        p.ang += steer * fw.turn * dt;
+        p.vx = Math.cos(p.ang) * fw.speed;
+        p.vy = Math.sin(p.ang) * fw.speed;
+        const steps = clamp(Math.ceil(fw.speed * dt / 7), 1, 26);
+        const sdt = dt / steps;
+        let boom = false, oob = false;
+        for (let s = 0; s < steps && !boom && !oob; s++) {
+          p.x += p.vx * sdt; p.y += p.vy * sdt;
+          if (this.terrain.isSolid(p.x, p.y)) boom = true;
+          else if (p.y > OCEAN_Y + 6 && this._inWater(p.x, p.y)) boom = true;
+          else if (p.x < -60 || p.x > WORLD_W + 60 || p.y < -260 || p.y > WORLD_H + 60) oob = true;
+        }
+        p.fuse -= dt;
+        if (p.fuse <= 0) boom = true;
+        if (boom) { this.explode(p.x, p.y, w); dead = true; }
+        else if (oob) { // улетел за мир — пропал без взрыва
+          this.spawnParticles('puff', clamp(p.x, 0, WORLD_W), clamp(p.y, 0, WORLD_H), 4);
+          dead = true;
+        }
         if (dead) this.projectiles.splice(i, 1);
         continue;
       }
@@ -1045,9 +1079,35 @@ class Game {
     p.vx = p.face * 170; p.vy = 0;
     const gy = this.terrain.groundY(p.x, p.y, 30);
     if (gy !== null) p.y = gy - 5;
-    p.fuse = w.fuse;
+    if (!w.bug) p.fuse = w.fuse; // у жука фьюз от броска и не сбрасывается
     this.spawnParticles('puff', p.x, p.y, 3);
     Sfx.bounce();
+  }
+
+  /* супер-жук в полёте (для поворота A/D) */
+  bugFlying() {
+    return this.projectiles.some(p => WEAPONS[p.w].bug && p.st === 2);
+  }
+
+  /* управляющий бегущий жук для «второго клика» (фаза полёта снаряда) */
+  bugRunner() {
+    if (this.state !== 'playing' || this.phase !== 'flight') return null;
+    const team = this.mode === 'guest' ? 1 : this.mode === 'host' ? 0 : this.turnTeam;
+    return this.projectiles.find(p => WEAPONS[p.w].bug && p.st === 1 && p.owner === team) || null;
+  }
+
+  /* второй клик: жук взлетает — постоянная скорость под лёгким вверх
+     углом; фьюз от броска продолжает тикать (20 с на всё дело) */
+  launchBug(p) {
+    const w = WEAPONS[p.w];
+    p.st = 2;
+    p.ang = p.face >= 0 ? -0.42 : Math.PI + 0.42;
+    p.vx = Math.cos(p.ang) * w.fly.speed;
+    p.vy = Math.sin(p.ang) * w.fly.speed;
+    this.spawnParticles('puff', p.x, p.y, 4);
+    Sfx.whistle(0.5);
+    this.toast('Супер-жук в полёте — A/D поворот');
+    this.pushEvent({ k: 'bugFly' });
   }
 
   /* мина вонзилась в землю */
@@ -1767,6 +1827,8 @@ class Game {
         this.toast('Самолёт припасов в пути — сейчас сбросит ящик');
       } else if (e.k === 'crateLand') {
         this.toast('Ящик с патронами приземлился!');
+      } else if (e.k === 'bugFly') {
+        this.toast('Супер-жук в полёте — A/D поворот');
       } else if (e.k === 'crate') { // ящик подобран: эффекты и тост гостю
         this.spawnParticles('puff', e.x, e.y, 8);
         Sfx.win();
@@ -1790,6 +1852,12 @@ class Game {
         }
         else if (m.k === 'build') this.placeBeam(m.bx | 0, m.by | 0, m.ba || 0);
         else if (m.k === 'mv') this.net.guestDir = clamp(m.d | 0, -1, 1);
+        else if (m.k === 'fly') { // второй клик гостя: его бегущий жук взлетает
+          if (this.phase === 'flight') {
+            const p = this.projectiles.find(q => WEAPONS[q.w].bug && q.st === 1 && q.owner === 1);
+            if (p) this.launchBug(p);
+          }
+        }
         else if (m.k === 'jump') this.net.guestJump = true;
         else if (m.k === 'skip') { if (this.phase === 'aim' && this.turnTeam === 1) this.skipTurn(); }
       } else if (m.s === 'rematch-ask') {

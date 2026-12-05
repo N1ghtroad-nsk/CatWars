@@ -408,14 +408,31 @@ Game.prototype.drawProjectiles = function (ctx) {
       continue;
     }
     if (p.kind === 'mouse') { this.drawMouse(ctx, p); ctx.restore(); continue; }
+    if (w.bug && p.st === 2) {
+      // супер-жук в полёте: корпус по вектору скорости, при полёте
+      // влево перевёрнутый — стоит ровно; штрихи скорости позади
+      const ang = Math.atan2(p.vy || 0, p.vx || 1);
+      ctx.rotate(ang);
+      if (Math.cos(ang) < 0) ctx.scale(1, -1);
+      ctx.strokeStyle = 'rgba(255,220,120,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-14, -4); ctx.lineTo(-27, -4);
+      ctx.moveTo(-14, 4); ctx.lineTo(-25, 4);
+      ctx.stroke();
+      ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('🪲', 0, 1);
+      ctx.restore();
+      continue;
+    }
     const tilt = clamp((p.vy || 0) / 700, -0.6, 0.6);
     ctx.rotate(tilt);
-    if (p.kind === 'mouse' && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
-    const sizes = { fish: 21, milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20 };
+    if ((p.kind === 'mouse' || p.kind === 'bug') && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
+    const sizes = { fish: 21, milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20, bug: 20 };
     ctx.font = (sizes[p.kind] || 21) + 'px serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if (p.kind === 'mouse' && p.face === -1) ctx.scale(-1, 1);
+    if ((p.kind === 'mouse' || p.kind === 'bug') && p.face === -1) ctx.scale(-1, 1);
     ctx.fillText(w.icon, 0, 1);
     ctx.restore();
   }

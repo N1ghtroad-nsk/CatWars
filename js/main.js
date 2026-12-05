@@ -325,6 +325,17 @@ function updateBeamSpin() {
   game.beamSpin = s;
 }
 
+/* поворот супер-жука в полёте с A/D (0 — не поворачивает); кот в фазе
+   полёта снаряда сам не ходит, конфликта нет */
+function updateBugSteer() {
+  let s = 0;
+  if (game.bugFlying()) {
+    if (keysDown.has('KeyA')) s -= 1;
+    if (keysDown.has('KeyD')) s += 1;
+  }
+  game.bugSteer = s;
+}
+
 function sendGuestMv(d) {
   if (game.mode === 'guest' && Net.connected) Net.send({ s: 'i', k: 'mv', d });
 }
@@ -338,6 +349,7 @@ window.addEventListener('keydown', e => {
   const isNew = !e.repeat;
   keysDown.add(c);
   updateBeamSpin();
+  updateBugSteer();
 
   const nd = keyDirFromKeys();
   if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
@@ -362,6 +374,7 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => {
   keysDown.delete(e.code);
   updateBeamSpin();
+  updateBugSteer();
   const nd = keyDirFromKeys();
   if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
 });
@@ -369,6 +382,7 @@ window.addEventListener('keyup', e => {
 window.addEventListener('blur', () => {
   keysDown.clear();
   updateBeamSpin();
+  updateBugSteer();
   game.keyDir = 0;
   game.aim.charging = false;
 });
@@ -430,6 +444,15 @@ canvas.addEventListener('pointerdown', e => {
      кому не нужен весь хвост таймера) */
   if (game.phase === 'pointer') {
     if ((game.mode !== 'ai' || game.turnTeam === 0) && game.pointer) game.pointer.t = 0;
+    return;
+  }
+  /* супер-жук: второй клик, пока жук бежит, — взлёт */
+  if (game.phase === 'flight' && game.bugRunner()) {
+    if (game.mode === 'guest') {
+      if (Net.connected) Net.send({ s: 'i', k: 'fly' });
+    } else {
+      game.launchBug(game.bugRunner());
+    }
     return;
   }
   if (game.phase !== 'aim') return;
