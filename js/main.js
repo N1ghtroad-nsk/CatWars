@@ -373,12 +373,10 @@ window.addEventListener('keydown', e => {
   updateBugSteer();
 
   const nd = keyDirFromKeys();
-  if (nd !== 0) game.camFree = false;
   if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
 
   if (isNew && (c === 'KeyW' || c === 'ArrowUp' || c === 'Space')) {
     game.keyJump = true;
-    game.camFree = false;
     if (game.mode === 'guest' && Net.connected && game.canLocalControl()) Net.send({ s: 'i', k: 'jump' });
   }
   if (isNew && /^Digit[0-9]$/.test(c)) selectWeapon(c === 'Digit0' ? 9 : +c.slice(5) - 1);
@@ -461,7 +459,6 @@ canvas.addEventListener('pointerdown', e => {
   Sfx.ensure();
   if (e.button !== undefined && e.button !== 0) return;
   if (!game.terrain || game.state !== 'playing') return;
-  game.camFree = false; // клик — камера возвращается к коту
   // фаза припасов: кликать некуда
   if (game.phase === 'supply') return;
   /* лазерная указка: фаза точки — клик гасит точку досрочно (для тех,

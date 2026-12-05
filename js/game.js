@@ -115,7 +115,7 @@ class Game {
     this.overDelay = 0;
     this.waitT = 0;
     this.holdT = 0;      // задержка камеры между ходами
-    this.camFree = false; // камера свободна: стоит на месте взрыва до ввода игрока
+    this.camFree = false; // камера заморожена на месте взрыва (включается в settle)
     this.aiT = 0;
     this.time = 0;
     this.seed = 1;
@@ -268,6 +268,9 @@ class Game {
      и таймер не тикает: applyCatControl/tryFire/таймер закрыты фазой aim. */
   passTurn() {
     this.turnCount++;
+    // переход хода: камера больше не держит место взрыва — новый ход
+    // начинается с камеры на активном коте (или за самолётом развозки)
+    this.camFree = false;
     // огурцы стареют с ходами: черствеют и исчезают, пока лежат
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
@@ -284,7 +287,6 @@ class Game {
       this.turnCount = 0; this.crateWait = this._rollCrateWait();
       this.phase = 'supply';
       this.supplyPhaseT = 0; this.supplyEndT = 0;
-      this.camFree = false; // самолёт развозки — новый исполнитель действия
       this.spawnSupplyPlane();
     } else {
       this.nextTurn(false);
@@ -386,7 +388,8 @@ class Game {
   mouseTakeCrate(p, cr) {
     let cat = p.ownerIdx !== undefined ? this.catAt(p.owner, p.ownerIdx) : null;
     if (!cat || !cat.alive) cat = this.cats.find(c => c.team === p.owner && c.alive);
-    if (cat) this.takeCrate(cat, cr, 'Заводная мышь');
+    const nm = WEAPONS[p.w].bug ? 'Супер-жук' : 'Заводная мышь';
+    if (cat) this.takeCrate(cat, cr, nm);
     else this.spawnParticles('puff', cr.x, cr.y, 8);
   }
 
@@ -459,7 +462,6 @@ class Game {
   /* авторитет — хост (и одиночная игра): красим пиксели и рассылаем
      операцию гостю; гость шлёт координаты вводом {k:'build'} */
   placeBeam(wx, wy, ang) {
-    this.camFree = false;
     if (!this.terrain) return false;
     if (this.state !== 'playing' || this.phase !== 'aim') return false;
     const c = this.activeCat();
@@ -481,7 +483,6 @@ class Game {
   /* ---------- выстрел ---------- */
 
   tryFire(team, angle, power, weaponIdx) {
-    this.camFree = false; // выстрел — камера уже не свободна
     if (this.state !== 'playing' || this.phase !== 'aim' || this.turnTeam !== team) return false;
     const c = this.activeCat();
     if (!c || !c.alive || c.lockT > 0) return false;
@@ -709,7 +710,6 @@ class Game {
       else { dir = this.net.guestDir; jump = this.net.guestJump; }
     }
     if (c.lockT > 0) { dir = 0; jump = false; }
-    if (dir !== 0 || jump) this.camFree = false; // тронул управление — камера возвращается
     c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, (c.onGround ? 10 : 3) * dt);
     if (dir !== 0) c.face = dir;
     // буфер нажатия + coyote time: на склоне кот часто «микро-в воздухе»,
@@ -853,8 +853,8 @@ class Game {
         if (gy2 === null || gy2 - p.y > 44) p.st = 0; // свалилась с обрыва
         else p.y = gy2 - 5;
         // по дороге подбирает ящики припасов — везёт заряд хозяину
-        // (супер-жук ящики не таскает — он летучий)
-        if (!w.bug) for (let ci = this.crates.length - 1; ci >= 0; ci--) {
+        // (жук таскает так же, как мышь)
+        for (let ci = this.crates.length - 1; ci >= 0; ci--) {
           const cr = this.crates[ci];
           if (cr.landed && dist(p.x, p.y, cr.x, cr.y) < 30) {
             this.crates.splice(ci, 1);
@@ -1077,8 +1077,8 @@ class Game {
     if (this.phase === 'flight' && !liveShots &&
         this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0) {
       // всё затихло: камера замирает СРАЗУ на месте последнего удара
-      // (иначе в окне settle она уезжала бы к коту), стоит holdT секунд
-      // и уже после перехода хода ждёт ввода игрока (camFree)
+      // (иначе в окне settle она уезжала бы к коту), стоит holdT секунд;
+      // по истечении passTurn сбрасывает camFree — камера едет к новому коту
       this.camFree = true;
       this.waitT += dt;
       if (this.waitT > 0.85) {
