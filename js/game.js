@@ -8,6 +8,9 @@ const TURN_TIME = 45;
 const GRAV = 900;
 const WALK_SPEED = 150;
 const JUMP_VY = -430;
+const COYOTE_T = 0.12;         // льгота прыжка после схода с края/склона (сек)
+const JUMP_BUF_T = 0.15;       // буфер нажатия: прыжок чуть раньше приземления тоже засчитается
+const SLIDE_FRICTION = 6;      // трение о землю (1/сек): инерция откидки гасится, а не уводит через уровень
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
 
@@ -56,6 +59,8 @@ class Cat {
     this.hp = 100; this.alive = true;
     this.face = team === 0 ? 1 : -1;
     this.onGround = false;
+    this.coyoteT = 0;       // сколько ещё можно прыгнуть после схода с земли
+    this.jumpBufT = 0;      // буфер «запомненного» нажатия прыжка
     this.hurtT = 0;         // мигание после урона
     this.lockT = 0;         // блокировка управления (отбросило взрывом)
     this.sleeping = false;  // валерьянка: спит до первого урона
@@ -466,7 +471,13 @@ class Game {
     if (c.lockT > 0) { dir = 0; jump = false; }
     c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, (c.onGround ? 10 : 3) * dt);
     if (dir !== 0) c.face = dir;
-    if (jump && c.onGround) { c.vy = JUMP_VY; c.onGround = false; Sfx.meow(1.6, 0.13, 0.10); }
+    // буфер нажатия + coyote time: на склоне кот часто «микро-в воздухе»,
+    // и прежнее «if (jump && c.onGround)» съедало нажатие — прыжок срывался
+    if (jump) c.jumpBufT = JUMP_BUF_T;
+    if (c.jumpBufT > 0 && (c.onGround || c.coyoteT > 0)) {
+      c.vy = JUMP_VY; c.onGround = false; c.coyoteT = 0; c.jumpBufT = 0;
+      Sfx.meow(1.6, 0.13, 0.10);
+    }
     this.keyJump = false; this.net.guestJump = false;
   }
 
@@ -510,11 +521,31 @@ class Game {
           ny = gy - c.r - 1;
           c.vy = 0; c.onGround = true;
           if (!wasGround) c.lockT = 0;
+        } else if (wasGround && c.vy < 300) {
+          // Прилипание к склону: кот был на земле и падает медленно —
+          // примагнитиваем к поверхности. Без этого на крутых склонах кот
+          // микро-подпрыгивает (посадка сбрасывает vy, удержать наклон не
+          // выходит) и нажатия прыжка съедались воздухом
+          const gy2 = this.terrain.groundY(c.x, ny + c.r, 18);
+          if (gy2 !== null) { ny = gy2 - c.r - 1; c.vy = 0; c.onGround = true; }
         }
       } else if (this.terrain.isSolid(c.x, ny - c.r - 2)) {
         c.vy = 0; ny = c.y;
       }
       c.y = ny;
+
+      // coyote time и буфер прыжка: убываем у всех котов, чтобы старый
+      // буфер не переезжал на следующий ход
+      c.coyoteT = c.onGround ? COYOTE_T : Math.max(0, c.coyoteT - dt);
+      c.jumpBufT = Math.max(0, c.jumpBufT - dt);
+
+      // трение о землю: гасит инерцию (откидка взрыва, перенос пузырём).
+      // Вне фазы прицела vx кота никто не затухает — без трения его уводило
+      // скольжением через весь уровень до самой стены
+      if (c.onGround && !(this.phase === 'aim' && this.activeCat() === c)) {
+        c.vx *= Math.max(0, 1 - SLIDE_FRICTION * dt);
+        if (Math.abs(c.vx) < 5) c.vx = 0;
+      }
 
       // упал за карту
       if (c.y > WORLD_H + 80) {
