@@ -424,6 +424,69 @@ class Terrain {
     return painted;
   }
 
+  /*----- лавовый удар: пиксельная лава -----*/
+
+  /* уровень воды в колонке x: первая вода маски сверху вниз (локальная
+     поверхность плавает относительно OCEAN_Y); -1 — колонка сухая */
+  waterTop(x) {
+    const { w, waterMask: mask, h } = this;
+    if (!mask) return -1;
+    for (let y = Math.max(0, OCEAN_Y - 80); y < Math.min(h, OCEAN_Y + 320); y++) {
+      if (mask[y * w + x]) return y;
+    }
+    return -1;
+  }
+
+  /* профиль лавового сгустка: детерминированная форма из seed — полуширина
+     и высоты колонок (небольшой слой 2-12 px). Используется отрисовкой
+     падающего сгустка, горящего пятна и осевшего слоя — из одного seed */
+  lavaProfile(seed) {
+    let s = (seed >>> 0) || 1;
+    const rnd = () => { s = (s * 1103515245 + 12345) >>> 0; return s / 4294967296; };
+    const hw = 9 + ((rnd() * 6) | 0);
+    const heights = [];
+    for (let dx = -hw; dx <= hw; dx++) {
+      const t = Math.abs(dx) / hw;
+      heights.push(Math.max(2, Math.round((1 - t * t) * (5 + rnd() * 7))));
+    }
+    return { hw, heights };
+  }
+
+  /* остывшая лава: небольшой слой земли по рельефу. На суше слой ложится
+     на местную поверхность, в воде — на местный уровень воды (waterTop):
+     тонкая полоса суши над водой. Крадит пиксели грунта с зерном; маску
+     воды не трогаем (ноги кота над слоем — вне маски). Детерминирована:
+     гость крадит те же пиксели по операции от хоста */
+  deposit(cx, cy, seed, water) {
+    const { w, h, data } = this;
+    const prof = this.lavaProfile(seed);
+    const x0 = Math.max(0, cx - prof.hw), x1 = Math.min(w - 1, cx + prof.hw);
+    let y0 = h, y1 = 0;
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - cx;
+      const hgt = prof.heights[dx + prof.hw];
+      let surf;
+      if (water) {
+        const wt = this.waterTop(x);
+        surf = wt > 0 ? wt : cy;
+      } else {
+        const gy = this.groundY(x, cy - 90, 180);
+        surf = gy !== null ? gy : cy;
+      }
+      const top = surf - hgt + 1;
+      for (let y = top; y <= surf; y++) {
+        const i = (y * w + x) << 2;
+        const v = (x * 7 + y * 13) % 23;
+        let r, g, b;
+        if (y - top < 3) { r = 74 + v; g = 150 + v; b = 66 + (v >> 1); }   // травяная корка
+        else { r = 148 + v; g = 99 + v * 0.7; b = 60 + v * 0.5; }
+        data[i] = clamp(r, 0, 255); data[i + 1] = clamp(g, 0, 255); data[i + 2] = clamp(b, 0, 255); data[i + 3] = 255;
+      }
+      y0 = Math.min(y0, top); y1 = Math.max(y1, surf);
+    }
+    if (y1 >= y0 && x1 >= x0) this.ctx.putImageData(this.imageData, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+  }
+
   /*----- PNG-снимок: передача гостю пиксель-в-пиксель -----*/
 
   toPNG() {

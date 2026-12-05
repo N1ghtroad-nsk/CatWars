@@ -423,6 +423,9 @@ Game.prototype.drawProjectiles = function (ctx) {
   for (const pl of this.planes) this.drawPlane(ctx, pl);
   /* ящики развозки припасов */
   for (const cr of this.crates) this.drawCrate(ctx, cr);
+  /* падающие кучки лавы и горящие пятна */
+  for (const b of this.lavaBlobs) this.drawLavaBlob(ctx, b);
+  for (const lv of this.lavas) this.drawLavaPatch(ctx, lv);
   /* точка лазерной указки */
   if (this.pointer) this.drawPointer(ctx, this.pointer);
 };
@@ -600,6 +603,42 @@ Game.prototype.drawCrate = function (ctx, cr) {
   ctx.fillStyle = '#ffd479';
   ctx.font = '13px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText('★', 0, 0);
+  ctx.restore();
+};
+
+/* падающий сгусток лавы: кучка светящихся пикселей (форма из seed,
+   та же что у осевшего слоя) */
+Game.prototype.drawLavaBlob = function (ctx, b) {
+  const prof = this.terrain.lavaProfile(b.seed);
+  ctx.save();
+  for (let dx = -prof.hw; dx <= prof.hw; dx++) {
+    const hgt = prof.heights[dx + prof.hw];
+    const x = Math.round(b.x + dx), y = Math.round(b.y);
+    ctx.fillStyle = '#ff8c3a';
+    ctx.fillRect(x, y - hgt, 1, hgt);
+    ctx.fillStyle = '#ffd479';
+    ctx.fillRect(x, y - hgt, 1, Math.max(1, hgt >> 1));
+  }
+  ctx.restore();
+};
+
+/* горящее пятно лавы: светящиеся пиксели на поверхности + свечение */
+Game.prototype.drawLavaPatch = function (ctx, lv) {
+  const prof = this.terrain.lavaProfile(lv.seed);
+  const fl = 0.5 + 0.5 * Math.sin(this.time * 9 + lv.x);
+  ctx.save();
+  for (let dx = -prof.hw; dx <= prof.hw; dx++) {
+    const hgt = prof.heights[dx + prof.hw];
+    const x = Math.round(lv.x + dx);
+    const gy = this.terrain.groundY(x, lv.y - 90, 180);
+    const surf = gy !== null ? gy : lv.y;
+    ctx.fillStyle = 'rgba(255,110,40,' + (0.75 + 0.25 * fl).toFixed(3) + ')';
+    ctx.fillRect(x, surf - hgt + 1, 1, hgt);
+    ctx.fillStyle = 'rgba(255,220,120,' + (0.5 + 0.4 * fl).toFixed(3) + ')';
+    ctx.fillRect(x, surf - hgt + 1, 1, Math.max(1, hgt >> 1));
+  }
+  ctx.fillStyle = 'rgba(255,110,40,' + (0.16 + 0.10 * fl).toFixed(3) + ')';
+  ctx.beginPath(); ctx.ellipse(lv.x, lv.y + 2, prof.hw + 6, 8, 0, 0, TAU); ctx.fill();
   ctx.restore();
 };
 
