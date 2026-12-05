@@ -139,7 +139,9 @@ class Game {
     this.pointer = null;
     this.pointerAt = null; // цель сброса точки, ставит main.js/handleNetMsg
     // сеть
-    this.net = { pendingOps: [], pendingEvents: [], pendingAmmo: [], snapT: 0, guestDir: 0, guestJump: false };
+    this.net = { pendingOps: [], pendingEvents: [], pendingAmmo: [], snapT: 0, guestDir: 0, guestJump: false,
+      tokenToGuest: false, tkAt: 0 }; // жетон симуляции: у гостя ли он, и когда хост последний раз слышал гостя
+    this.guestHasToken = false;        // гость: жетон симуляции у меня ли
     // коллбэки (вешает main.js)
     this.onOver = null;
     this.onToast = null;
@@ -165,6 +167,7 @@ class Game {
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
+    this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
     this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false;
     this.lastIdx = [-1, -1];
     this.selectedWeapon = 0;
@@ -283,6 +286,9 @@ class Game {
      ящиком); ход начинается, когда ящик упал. Коты в это время не ходят
      и таймер не тикает: applyCatControl/tryFire/таймер закрыты фазой aim. */
   passTurn() {
+    /* гость с жетоном ход НЕ водит локально: turnCount/crateWait/развозка —
+       счёта хоста; гость возвращает жетон, хост считает следующий ход сам */
+    if (this.mode === 'guest' && this.guestHasToken) { this.returnToken(false); return; }
     this.turnCount++;
     // переход хода: камера больше не держит место взрыва — новый ход
     // начинается с камеры на активном коте (или за самолётом развозки)
@@ -412,6 +418,8 @@ class Game {
   /* ---------- ходы ---------- */
 
   nextTurn(first) {
+    // гость с жетоном следующий ход не считает — это делает хост (после 'ret')
+    if (this.mode === 'guest' && this.guestHasToken) return;
     let team = first ? 0 : 1 - this.turnTeam;
     if (!first && !this.cats.some(c => c.team === team && c.alive)) team = this.turnTeam;
     let idx = -1;
@@ -438,11 +446,21 @@ class Game {
       this.toast(act.name + ' просыпается — ход завершён');
       this.endTurnOnSettle(act);
     }
+    /* передача жетона симуляции гостю: ход команды 1 и он не закончился сразу
+       (спящий кот перевёл бы фазу в flight — тогда жетон остаётся у хоста).
+       Снапшот с tk:1 уносит гостю точные позиции и новый ход одной сообщением */
+    if (this.mode === 'host' && Net.connected && this.turnTeam === 1 && this.phase === 'aim') {
+      this.net.tokenToGuest = true;
+      this.net.tkAt = performance.now();
+      Net.send(this.buildSnapshot());
+    }
   }
 
   skipTurn() {
     if (this.state === 'playing' && this.phase === 'aim') {
       this.toast(this.activeCat().name + ' пропускает ход');
+      // гость с жетоном: хост сам водит ход (sk=1 — его тост со sk-пропуском)
+      if (this.mode === 'guest' && this.guestHasToken) { this.returnToken(true); return; }
       this.passTurn();
     }
   }
@@ -459,6 +477,33 @@ class Game {
 
   canLocalControl() {
     return this.state === 'playing' && this.phase === 'aim' && this.localTeam() === this.turnTeam;
+  }
+
+  /* ---------- жетон симуляции ----------
+     Мультиплеер без авторитарности: машину, ЧЕЙ ХОЙ, полностью симулирует
+     (коты, снаряды, физика, таймер); вторая сторона наблюдает снапшоты 20 Гц.
+     Хост — судья ходов: passTurn/nextTurn/развозка всегда на хосте, гость
+     по окончании своего хода возвращает жетон ({k:'ret'}), хост выдаёт его
+     обратно снапшотом с tk:1 при следующем ходе команды 1. */
+
+  isSim() {
+    if (this.mode === 'guest') return this.guestHasToken;
+    if (this.mode === 'host') return !this.net.tokenToGuest;
+    return true; // одиночка/хот-сит
+  }
+
+  /* гость вернул жетон: ход закончен, хост посчитает следующий */
+  returnToken(sk) {
+    this.guestHasToken = false;
+    if (Net.connected) Net.send({ s: 'i', k: 'ret', sk: sk ? 1 : 0 });
+  }
+
+  /* хост забрал жетон обратно (гость молчит > 4 с): продолжает симуляцию
+     с последнего снапшота гостя; гость по tk:0 вернётся в режим наблюдения */
+  reclaimToken() {
+    this.net.tokenToGuest = false;
+    this.net.tkAt = performance.now();
+    if (Net.connected) Net.send({ s: 'tk', on: 0 });
   }
 
   /* ---------- стройка: балка ---------- */
@@ -621,10 +666,14 @@ class Game {
       if (WEAPONS[this.selectedWeapon].build && this.beamSpin) {
         this.beamAng += this.beamSpin * BEAM_ROT * dt;
       }
-      if (this.mode === 'guest') {
-        this.updateGuest(dt);
-      } else {
+      /* жетон симуляции: полностью симулирует машина того, ЧЕЙ ХОЙ; вторая
+         сторона наблюдает — интерполирует/экстраполирует снапшоты */
+      if (this.isSim()) {
         this.updateSim(dt);
+      } else {
+        this.updateGuest(dt);
+        // сторож хоста: гость взял жетон, но молчит > 4 с по часам (вкладка зависла/умерла) — забираем обратно
+        if (this.mode === 'host' && Net.connected && performance.now() - this.net.tkAt > 4000) this.reclaimToken();
       }
     }
     this.updateParticles(dt);
@@ -694,8 +743,8 @@ class Game {
       this.overDelay += dt;
       if (this.overDelay > 1.1) this.endMatch(this.pendingOver);
     }
-    // хост рассылает снапшоты 20 Гц
-    if (this.mode === 'host' && Net.connected) {
+    // симулятор рассылает снапшоты 20 Гц (хост в свой ход, гость — в свой)
+    if ((this.mode === 'host' || this.mode === 'guest') && Net.connected) {
       this.net.snapT -= dt;
       if (this.net.snapT <= 0) {
         this.net.snapT = 0.05;
@@ -721,9 +770,13 @@ class Game {
     const t = this.turnTeam;
     if (this.mode === 'ai') { if (t === 0) { dir = this.keyDir; jump = this.keyJump; } }
     else if (this.mode === 'hotseat') { dir = this.keyDir; jump = this.keyJump; }
+    else if (this.mode === 'guest') {
+      // жетон у гостя — он симулирует свой ход, ввод локальный (без задержки сети)
+      dir = this.keyDir; jump = this.keyJump;
+    }
     else if (this.mode === 'host') {
       if (t === 0) { dir = this.keyDir; jump = this.keyJump; }
-      else { dir = this.net.guestDir; jump = this.net.guestJump; }
+      else { dir = this.net.guestDir; jump = this.net.guestJump; } // guestDir — запасной путь (жетон вернулся хосту)
     }
     if (c.lockT > 0) { dir = 0; jump = false; }
     c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, (c.onGround ? 10 : 3) * dt);
@@ -1501,6 +1554,8 @@ class Game {
     Sfx.planeHum(false);
     Sfx.win();
     if (this.mode === 'host') Net.send({ s: 'over', winner });
+    // матч могла закрыть и симуляция гостя (его выстрел добил последнего кота)
+    else if (this.mode === 'guest' && this.guestHasToken) Net.send({ s: 'over', winner });
     if (this.onOver) this.onOver(winner);
   }
 
@@ -1782,6 +1837,10 @@ class Game {
       e: this.net.pendingEvents,
       am: this.net.pendingAmmo,
     };
+    /* жетон симуляции шлёт только хост: tk:1 — «теперь симулирует гость»,
+       tk:0 — «симулирую я». В снапшотах гостя поля нет — жетон гостя хост
+       знает по {k:'ret'} и сторожу */
+    if (this.mode === 'host') snap.tk = this.net.tokenToGuest ? 1 : 0;
     this.net.pendingOps = [];
     this.net.pendingEvents = [];
     this.net.pendingAmmo = [];
@@ -1803,6 +1862,16 @@ class Game {
       if (!c) continue;
       c.tx = a[2]; c.ty = a[3];
       c.hp = a[4]; c.alive = !!a[5]; c.face = a[6]; c.sleeping = !!a[7];
+    }
+    /* жетон симуляции (только в снапшотах хоста): tk:1 — гость принимает
+       симуляцию и снапает котов в точные позиции (без лерпа), tk:0 — хост
+       забрал жетон обратно, гость уступает и возвращается к наблюдению */
+    if (this.mode === 'guest' && m.tk !== undefined) {
+      if (m.tk && !this.guestHasToken) {
+        for (const c of this.cats) { c.x = c.tx; c.y = c.ty; }
+        this.keyJump = false; // буфер нажатия прыжка — не переносим с чужого хода
+      }
+      this.guestHasToken = !!m.tk;
     }
     // производные снаряды (бомбы самолёта, пули) на госте получают свой kind по оружию
     this.projectiles = m.p.map(a => {
@@ -1897,6 +1966,7 @@ class Game {
   handleNetMsg(m) {
     if (!m || typeof m !== 'object') return;
     if (this.mode === 'host') {
+      this.net.tkAt = performance.now(); // любое сообщение гостя — сторож жетона обнуляется
       if (m.s === 'i') {
         if (m.k === 'fire') {
           if (m.tg && WEAPONS[m.w | 0] && WEAPONS[m.w | 0].pointer) this.pointerAt = { x: m.tg[0], y: m.tg[1] };
@@ -1916,11 +1986,25 @@ class Game {
         }
         else if (m.k === 'jump') this.net.guestJump = true;
         else if (m.k === 'skip') { if (this.phase === 'aim' && this.turnTeam === 1) this.skipTurn(); }
+        else if (m.k === 'ret') { // гость закончил свой ход — жетон вернулся
+          if (this.net.tokenToGuest) {
+            this.net.tokenToGuest = false;
+            this.net.tkAt = performance.now();
+            if (m.sk) this.skipTurn(); else this.passTurn();
+          }
+        }
+      } else if (m.s === 'f') {
+        // снапшоты гостя принимаем только пока смотрим его ход (жетон у гостя)
+        if (this.net.tokenToGuest) this.applySnapshot(m);
+      } else if (m.s === 'over') {
+        // матч закончился на симуляции гостя — принимаем счёт
+        if (this.state === 'playing') this.endMatch(m.winner);
       } else if (m.s === 'rematch-ask') {
         this.restartRematch();
       }
     } else if (this.mode === 'guest') {
       if (m.s === 'f') this.applySnapshot(m);
+      else if (m.s === 'tk') { if (!m.on) this.guestHasToken = false; } // хост забрал жетон (сторож)
       else if (m.s === 'over') this.endMatch(m.winner);
     }
   }

@@ -387,8 +387,9 @@ window.addEventListener('keydown', e => {
   if (isNew && c === 'KeyQ') selectWeapon((game.selectedWeapon + WEAPONS.length - 1) % WEAPONS.length);
   if (isNew && c === 'KeyE') selectWeapon((game.selectedWeapon + 1) % WEAPONS.length);
   if (isNew && c === 'Enter' && game.state === 'playing' && game.canLocalControl() && game.phase === 'aim') {
-    if (game.mode === 'guest') Net.send({ s: 'i', k: 'skip' });
-    else game.skipTurn();
+    // жетон у нас — пропускаем локально; иначе (гость без жетона) — просим хост
+    if (game.isSim()) game.skipTurn();
+    else if (game.mode === 'guest' && Net.connected) Net.send({ s: 'i', k: 'skip' });
   }
   if (isNew && c === 'KeyM') {
     const m = Sfx.toggleMute();
@@ -445,13 +446,15 @@ canvas.addEventListener('pointermove', e => {
      координаты хосту — дросселим ~20 Гц, чтобы не забивать канал) */
   if (game.phase === 'pointer' && game.pointer && (game.mode !== 'ai' || game.turnTeam === 0)) {
     const wpt = clampAimPoint(toWorld(e));
-    if (game.mode === 'guest') {
+    if (game.mode === 'guest' && !game.isSim()) {
+      // гость шлёт координаты, когда точку симулирует хост
       const now = performance.now();
       if (Net.connected && now - lastPtSend > 50) {
         lastPtSend = now;
         Net.send({ s: 'i', k: 'pt', x: Math.round(wpt.x), y: Math.round(wpt.y) });
       }
     } else {
+      // жетон у нас (или одиночка) — точка наша, курсор локальный
       game.pointer.tx = wpt.x; game.pointer.ty = wpt.y;
     }
   }
@@ -473,10 +476,10 @@ canvas.addEventListener('pointerdown', e => {
   }
   /* супер-жук: второй клик, пока жук бежит, — взлёт */
   if (game.phase === 'flight' && game.bugRunner()) {
-    if (game.mode === 'guest') {
-      if (Net.connected) Net.send({ s: 'i', k: 'fly' });
-    } else {
-      game.launchBug(game.bugRunner());
+    if (game.isSim()) {
+      game.launchBug(game.bugRunner()); // жетон у нас — взлетаем локально
+    } else if (game.mode === 'guest' && Net.connected) {
+      Net.send({ s: 'i', k: 'fly' });
     }
     return;
   }
@@ -486,12 +489,12 @@ canvas.addEventListener('pointerdown', e => {
   if (!c || !c.alive || c.lockT > 0) return;
   updateAimFromPointer(e);
   if (WEAPONS[game.selectedWeapon].build) {
-    // клик ставит балку: гость шлёт координаты, красит авторитет (хост)
+    // клик ставит балку: жетон у нас — красим локально, иначе координаты хосту
     game.beamAt = clampAimPoint(toWorld(e));
-    if (game.mode === 'guest') {
-      if (Net.connected) Net.send({ s: 'i', k: 'build', bx: Math.round(game.beamAt.x), by: Math.round(game.beamAt.y), ba: +game.beamAng.toFixed(3) });
-    } else {
+    if (game.isSim()) {
       game.placeBeam(game.beamAt.x, game.beamAt.y, game.beamAng);
+    } else if (game.mode === 'guest' && Net.connected) {
+      Net.send({ s: 'i', k: 'build', bx: Math.round(game.beamAt.x), by: Math.round(game.beamAt.y), ba: +game.beamAng.toFixed(3) });
     }
     return;
   }
@@ -499,15 +502,16 @@ canvas.addEventListener('pointerdown', e => {
      шлёт курсор в tg, хост родит там точку */
   if (WEAPONS[game.selectedWeapon].pointer) {
     const wpt = clampAimPoint(toWorld(e));
-    if (game.mode === 'guest') {
-      if (Net.connected) Net.send({
+    if (game.isSim()) {
+      // жетон у нас — точка родится и будет симулироваться локально
+      game.pointerAt = wpt;
+      game.tryFire(game.turnTeam, game.aim.angle, 50, game.selectedWeapon);
+    } else if (game.mode === 'guest' && Net.connected) {
+      Net.send({
         s: 'i', k: 'fire',
         a: +(game.aim.angle * 180 / Math.PI).toFixed(1), pw: 50,
         w: game.selectedWeapon, tg: [Math.round(wpt.x), Math.round(wpt.y)],
       });
-    } else {
-      game.pointerAt = wpt;
-      game.tryFire(game.turnTeam, game.aim.angle, 50, game.selectedWeapon);
     }
     return;
   }
@@ -525,7 +529,10 @@ window.addEventListener('pointerup', () => {
   game.aim.power = 0;
   if (!game.terrain || game.state !== 'playing' || game.phase !== 'aim' || !game.canLocalControl()) return;
   const angle = game.aim.angle;
-  if (game.mode === 'guest') {
+  if (game.isSim()) {
+    // жетон у нас — выстрел сразу в локальной симуляции, без ожидания хоста
+    game.tryFire(game.turnTeam, angle, Math.max(MIN_POWER, power), game.selectedWeapon);
+  } else if (game.mode === 'guest' && Net.connected) {
     Net.send({
       s: 'i', k: 'fire',
       a: +(angle * 180 / Math.PI).toFixed(1),
@@ -533,8 +540,6 @@ window.addEventListener('pointerup', () => {
       w: game.selectedWeapon,
       tg: game.airTarget ? [Math.round(game.airTarget.x), Math.round(game.airTarget.y)] : null,
     });
-  } else {
-    game.tryFire(game.turnTeam, angle, Math.max(MIN_POWER, power), game.selectedWeapon);
   }
 });
 
