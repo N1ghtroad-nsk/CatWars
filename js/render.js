@@ -455,6 +455,7 @@ Game.prototype.drawProjectiles = function (ctx) {
   for (const pl of this.planes) this.drawPlane(ctx, pl);
   /* ящики развозки припасов */
   for (const cr of this.crates) this.drawCrate(ctx, cr);
+  for (const fx of this.chestFx) this.drawChestFx(ctx, fx);
   /* падающие кучки лавы и горящие пятна */
   for (const b of this.lavaBlobs) this.drawLavaBlob(ctx, b);
   for (const lv of this.lavas) this.drawLavaPatch(ctx, lv);
@@ -686,14 +687,17 @@ Game.prototype.drawPlane = function (ctx, pl) {
   const hasLoad = pl.kind === 'supply' ? pl.done === 0 : pl.done < (pl.drops ? pl.drops.length : 4);
   if (hasLoad) {
     if (pl.kind === 'supply') {
+      // мини-сундук под фюзеляжем, пока не сброшен
       ctx.fillStyle = '#a9743f';
-      ctx.fillRect(-12, 9, 16, 12);
+      ctx.fillRect(-12, 11, 16, 10);
       ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 1.5;
-      ctx.strokeRect(-12, 9, 16, 12);
+      ctx.strokeRect(-12, 11, 16, 10);
+      ctx.fillStyle = '#b57e46'; // крышка-свод
       ctx.beginPath();
-      ctx.moveTo(-12, 9); ctx.lineTo(4, 21);
-      ctx.moveTo(4, 9); ctx.lineTo(-12, 21);
-      ctx.stroke();
+      ctx.moveTo(-12, 11); ctx.quadraticCurveTo(-4, 4, 4, 11);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#ffd479'; // замок
+      ctx.fillRect(-6, 12, 4, 5);
     } else {
       ctx.fillStyle = '#3a3f4d';
       ctx.beginPath(); ctx.ellipse(-4, 10, 5, 3, 0, 0, TAU); ctx.fill();
@@ -702,27 +706,134 @@ Game.prototype.drawPlane = function (ctx, pl) {
   ctx.restore();
 };
 
-/* ящик припасов: деревянный, с пульсирующим ореолом и покачиванием на земле */
+/* сундук припасов: деревянный с оковками и замком, с пульсирующим ореолом
+   и покачиванием на земле (в полёте покачивается). Содержимое скрыто до
+   подбора/подрыва — на замке не напишешь. У мимика из-под крышки едва
+   заметен торчащий зуб — подсказка бдительным: не подбирать (укус),
+   мышь/жук детонируют на нём */
 Game.prototype.drawCrate = function (ctx, cr) {
   const bob = cr.landed ? Math.sin(this.time * 3 + cr.x * 0.01) * 2 : 0;
   ctx.save();
   ctx.translate(cr.x, cr.y + bob);
   const g = 0.5 + 0.5 * Math.sin(this.time * 4);
-  ctx.fillStyle = 'rgba(255,212,121,' + (0.10 + 0.12 * g).toFixed(3) + ')';
-  ctx.beginPath(); ctx.arc(0, 0, 28 + g * 5, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,212,121,' + (0.08 + 0.10 * g).toFixed(3) + ')';
+  ctx.beginPath(); ctx.arc(0, 2, 26 + g * 5, 0, TAU); ctx.fill();
+  if (!cr.landed) ctx.rotate(Math.sin(cr.t * 6) * 0.06); // в полёте покачивается
+  this._chestBody(ctx);
+  this._chestLid(ctx, 0, false);
+  this._chestLock(ctx);
+  if (cr.mimic) { // едва заметный зуб из-под крышки
+    ctx.fillStyle = 'rgba(242,238,228,0.8)';
+    ctx.beginPath();
+    ctx.moveTo(4, -4); ctx.lineTo(6.5, 1); ctx.lineTo(9, -4);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+};
+
+/* корпус сундука: дерево, доски, оковки; полость с зубами рисуется до
+   корпуса (jaw — пасть мимика, видна только при открытой крышке) */
+Game.prototype._chestBody = function (ctx, jaw) {
+  if (jaw) { // пасть: тёмный зев и зубы верхнего края корпуса
+    ctx.fillStyle = '#4a1420';
+    ctx.fillRect(-13, -7, 26, 5);
+    ctx.fillStyle = '#f2eee4';
+    for (let x = -12; x <= 6; x += 6) {
+      ctx.beginPath();
+      ctx.moveTo(x, -7); ctx.lineTo(x + 3, -12); ctx.lineTo(x + 6, -7);
+      ctx.closePath(); ctx.fill();
+    }
+  } else {
+    ctx.fillStyle = '#3a2417';
+    ctx.fillRect(-13, -7, 26, 5);
+  }
   ctx.fillStyle = '#a9743f';
-  ctx.fillRect(-15, -12, 30, 24);
+  ctx.fillRect(-16, -4, 32, 18);
   ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 2;
-  ctx.strokeRect(-15, -12, 30, 24);
-  ctx.lineWidth = 1.25;
+  ctx.strokeRect(-16, -4, 32, 18);
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(-16, 5); ctx.lineTo(16, 5); ctx.stroke();
+  ctx.fillStyle = '#8f97a6'; // оковки
+  ctx.fillRect(-13, -4, 3, 18);
+  ctx.fillRect(10, -4, 3, 18);
+};
+
+/* крышка: свод с окованной кромкой; open 0..1 — приоткрыта/открыта (шарнир
+   у верхнего края корпуса); jaw — зубы на внутренней стороне крышки */
+Game.prototype._chestLid = function (ctx, open, jaw) {
+  ctx.save();
+  ctx.translate(0, -6 - open * 10);
+  ctx.rotate(-open * 0.3);
+  ctx.fillStyle = '#b57e46';
   ctx.beginPath();
-  ctx.moveTo(-15, -12); ctx.lineTo(15, 12);
-  ctx.moveTo(15, -12); ctx.lineTo(-15, 12);
-  ctx.stroke();
-  // содержимое скрыто до подбора или подрыва — на ящике только звезда
+  ctx.moveTo(-16, 0); ctx.quadraticCurveTo(0, -14, 16, 0);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = '#8f97a6';
+  ctx.fillRect(-16, -1, 32, 3);
+  if (jaw && open > 0.2) { // зубы нижней стороны крышки
+    ctx.fillStyle = '#f2eee4';
+    for (let x = -12; x <= 6; x += 6) {
+      ctx.beginPath();
+      ctx.moveTo(x, 2); ctx.lineTo(x + 3, 8); ctx.lineTo(x + 6, 2);
+      ctx.closePath(); ctx.fill();
+    }
+  }
+  ctx.restore();
+};
+
+/* замок на корпусе — вместо звезды: «внутри тайна» */
+Game.prototype._chestLock = function (ctx) {
   ctx.fillStyle = '#ffd479';
-  ctx.font = '13px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-  ctx.fillText('★', 0, 0);
+  ctx.fillRect(-4, -5, 8, 9);
+  ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 1;
+  ctx.strokeRect(-4, -5, 8, 9);
+  ctx.fillStyle = '#6e4623';
+  ctx.beginPath(); ctx.arc(0, -1, 1.6, 0, TAU); ctx.fill();
+  ctx.fillRect(-0.8, -1, 1.6, 4);
+};
+
+/* золотые искорки из открытого сундука (анимация подбора) */
+Game.prototype._chestSparkle = function (ctx, t) {
+  ctx.fillStyle = '#ffd479';
+  for (let i = 0; i < 3; i++) {
+    const ph = (t * 20 + i * 7) % 14;
+    ctx.globalAlpha = Math.max(0, 1 - ph / 14);
+    ctx.beginPath();
+    ctx.arc(-8 + i * 8 + Math.sin(t * 5 + i * 2) * 2, -8 - ph, 1.6, 0, TAU);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+};
+
+/* анимация смерти сундука: open — крышка открывается, сундук тает с
+   искорками; bite — зубастая крышка раскрывается, дрожит и ХЛОПАЕТ как
+   челюсть, потом сундук тает. Тикается в updateChestFx у обеих сторон */
+Game.prototype.drawChestFx = function (ctx, fx) {
+  const t = fx.t;
+  const bite = fx.kind === 'bite';
+  let open = 0, alpha = 1, dx = 0;
+  if (bite) {
+    if (t < 0.12) open = t / 0.12;                    // щёлк — раскрылась
+    else if (t < 0.45) open = 1 + Math.sin(t * 42) * 0.04; // дрожит, готовая укусить
+    else if (t < 0.55) { const k = (t - 0.45) / 0.10; open = 1 - k * k; } // ХЛОП
+    else {
+      open = 0;
+      if (t < 0.8) dx = Math.sin(t * 60) * 1.6 * (0.8 - t) / 0.35; // отдача
+    }
+    if (t > 0.75) alpha = Math.max(0, 1 - (t - 0.75) / 0.25);
+  } else {
+    const k = Math.min(1, t / 0.3);
+    open = k * k * (3 - 2 * k);                       // плавно открылся
+    if (t > 0.5) alpha = Math.max(0, 1 - (t - 0.5) / 0.3);
+  }
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.translate(fx.x + dx, fx.y);
+  this._chestBody(ctx, bite);
+  this._chestLid(ctx, open, bite);
+  if (!bite) this._chestLock(ctx);
+  if (!bite && open > 0.3) this._chestSparkle(ctx, t);
   ctx.restore();
 };
 

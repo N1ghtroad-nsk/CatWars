@@ -16,6 +16,7 @@ const JUMP_BUF_T = 0.15;       // буфер нажатия: прыжок чут
 const SLIDE_FRICTION = 6;      // трение о землю (1/сек): инерция откидки гасится, а не уводит через уровень
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
+const MIMIC_CHANCE = 0.24;        // шанс, что ящик развозки — ящик-мимик (едва заметный зуб на верхнем крае)
 
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
@@ -116,6 +117,7 @@ class Game {
     this.crates = [];   // сброшенные ящики с патронами
     this.lavaBlobs = []; // падающие кучки пикселей лавы
     this.lavas = [];     // горящие пятна лавы (оседают слоем земли)
+    this.chestFx = [];   // анимации смерти сундуков (open/bite) — крутятся и в меню
     this.turnCount = 0; // ходов с прошлой развозки
     this.crateWait = 2; // ходов до следующей развозки (1-3)
     this.crateCamT = 0; // камера задерживается на ящике после его приземления
@@ -177,6 +179,7 @@ class Game {
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
     this.sprays = []; this.planes = [];
     this.crates = []; this.lavaBlobs = []; this.lavas = []; this.turnCount = 0; this.crateWait = this._rollCrateWait(); this.crateCamT = 0;
+    this.chestFx = []; // анимации смерти сундуков (открыл/кусил) — чисто визуальные
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
@@ -398,7 +401,11 @@ class Game {
       for (const c of this.cats) {
         if (c.alive && dist(c.x, c.y, cr.x, cr.y) < 40) { taken = c; break; }
       }
-      if (taken) { this.takeCrate(taken, cr); this.crates.splice(i, 1); }
+      if (taken) {
+        if (cr.mimic) this.mimicBite(taken, cr); // мимик: укус вместо подбора
+        else this.takeCrate(taken, cr);
+        this.crates.splice(i, 1);
+      }
     }
   }
 
@@ -418,7 +425,20 @@ class Game {
     this.spawnParticles('puff', cr.x, cr.y, 8);
     Sfx.win();
     this.pushEvent({ k: 'crate', x: cr.x | 0, y: cr.y | 0, nm: who, got });
+    this.chestFx.push({ kind: 'open', x: cr.x, y: cr.y, t: 0 });
     if (this.phase === 'supply') this.supplyEndT = 0.9; // кот подобрал — ход можно начинать
+  }
+
+  /* ящик-мимик: кот потянулся за зубастым «призом» — укус на 25 и исчезновение
+     (ящик убирает вызвавший). Гостю летит событие для тоста и эффектов; hp
+     кота синхронизируется снапшотом как обычно. Укус будит спящего (damageCat) */
+  mimicBite(cat, cr) {
+    this.damageCat(cat, 25);
+    this.toast('Ящик-мимик! ' + cat.name + ' пойман за зуб: -25');
+    this.spawnParticles('fur', cr.x, cr.y, 6);
+    this.pushEvent({ k: 'mimicBite', x: cr.x | 0, y: cr.y | 0, team: cat.team, idx: cat.idx });
+    this.chestFx.push({ kind: 'bite', x: cr.x, y: cr.y, t: 0 });
+    if (this.phase === 'supply') this.supplyEndT = 0.9; // ящика больше нет — ход можно начинать
   }
 
   /* мышь дотронулась до ящика по дороге: привозит его хозяину (если
@@ -693,6 +713,7 @@ class Game {
       }
     }
     this.updateParticles(dt);
+    this.updateChestFx(dt);
     this.updateCamera(dt);
     this.crateCamT = Math.max(0, this.crateCamT - dt);
     this.shake = Math.max(0, this.shake - dt * 34);
@@ -942,12 +963,14 @@ class Game {
         if (gy2 === null || gy2 - p.y > 44) p.st = 0; // свалилась с обрыва
         else p.y = gy2 - 5;
         // по дороге подбирает ящики припасов — везёт заряд хозяину
-        // (жук таскает так же, как мышь)
+        // (жук таскает так же, как мышь); ящик-мимик детонирует бегуна
+        let mimicTrap = false;
         for (let ci = this.crates.length - 1; ci >= 0; ci--) {
           const cr = this.crates[ci];
           if (cr.landed && dist(p.x, p.y, cr.x, cr.y) < 30) {
             this.crates.splice(ci, 1);
-            this.mouseTakeCrate(p, cr);
+            if (cr.mimic) mimicTrap = true;
+            else this.mouseTakeCrate(p, cr);
           }
         }
         let boom = false;
@@ -956,6 +979,12 @@ class Game {
         }
         p.fuse -= dt;
         if (p.fuse <= 0) boom = true;
+        if (mimicTrap) {
+          const nm = WEAPONS[p.w].bug ? 'супер-жук' : 'заводная мышь';
+          this.toast('Ящик-мимик детонировал: ' + nm + '!');
+          this.pushEvent({ k: 'mimicTrap', x: p.x | 0, y: p.y | 0, nm });
+          boom = true;
+        }
         if (boom) { this.explode(p.x, p.y, w); dead = true; }
         if (dead) this.projectiles.splice(i, 1);
         continue;
@@ -974,15 +1003,17 @@ class Game {
         p.vy = Math.sin(p.ang) * fw.speed;
         const steps = clamp(Math.ceil(fw.speed * dt / 7), 1, 26);
         const sdt = dt / steps;
-        let boom = false, oob = false;
+        let boom = false, oob = false, mimicTrap = false;
         for (let s = 0; s < steps && !boom && !oob; s++) {
           p.x += p.vx * sdt; p.y += p.vy * sdt;
-          // летящий жук, как бегущий, подбирает ящики припасов по пути
+          // летящий жук, как бегущий, подбирает ящики припасов по пути;
+          // ящик-мимик детонирует жука
           for (let ci = this.crates.length - 1; ci >= 0; ci--) {
             const cr = this.crates[ci];
             if (cr.landed && dist(p.x, p.y, cr.x, cr.y) < 30) {
               this.crates.splice(ci, 1);
-              this.mouseTakeCrate(p, cr);
+              if (cr.mimic) { mimicTrap = true; boom = true; } // взрыв прямо на месте касания
+              else this.mouseTakeCrate(p, cr);
             }
           }
           if (this.terrain.isSolid(p.x, p.y)) boom = true;
@@ -991,6 +1022,11 @@ class Game {
         }
         p.fuse -= dt;
         if (p.fuse <= 0) boom = true;
+        if (mimicTrap) {
+          this.toast('Ящик-мимик детонировал: супер-жук!');
+          this.pushEvent({ k: 'mimicTrap', x: p.x | 0, y: p.y | 0, nm: 'супер-жук' });
+          boom = true;
+        }
         if (boom) { this.explode(p.x, p.y, w); dead = true; }
         else if (oob) { // улетел за мир — пропал без взрыва
           this.spawnParticles('puff', clamp(p.x, 0, WORLD_W), clamp(p.y, 0, WORLD_H), 4);
@@ -1119,7 +1155,16 @@ class Game {
           if (c.alive && dist(nx, ny, c.x, c.y) < c.r + 8) {
             if (w.field && !p.st) { this.armField(p, w); stop = true; }
             else if (w.cuke) { this.scareCat(c, p, w); dead = true; } // кот снёс огурец в полёте — тот же испуг
-            else { this.impactProjectile(p, c); dead = true; }
+            else {
+              /* прямое попадание: центр взрыва САНАП в центр кота. Иначе он
+                 остаётся на хитбоксе и притом на прежней позиции подшага
+                 (до обновления p.x/p.y) — на ~c.r+8..+7 px от центра, и с
+                 резким falloff «прямое» попадание считалось бы как t≈0.4
+                 (базука: 19 вместо 50) */
+              p.x = c.x; p.y = c.y;
+              this.impactProjectile(p, c);
+              dead = true;
+            }
             break;
           }
         }
@@ -1384,7 +1429,7 @@ class Game {
       while (pl.done < pl.drops.length && (pl.dir > 0 ? pl.x >= pl.drops[pl.done] : pl.x <= pl.drops[pl.done])) {
         if (pl.kind === 'supply') { // развозка: сбрасываем ящик, не бомбу
           if (this.crates.length >= 2) this.crates.shift(); // на карте не больше двух
-          this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20, w: this._rollCrateWeapon() });
+          this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20, w: this._rollCrateWeapon(), mimic: Math.random() < MIMIC_CHANCE });
           Sfx.whistle(0.5);
         } else if (WEAPONS[pl.w] && WEAPONS[pl.w].lava) { // кучка пикселей лавы
           this.lavaBlobs.push({ x: pl.x, y: pl.y + 16, vy: 40, seed: (Math.random() * 1e9) | 0 });
@@ -1439,10 +1484,12 @@ class Game {
 
   impactProjectile(p, hitCat) {
     const w = WEAPONS[p.w];
+    // направление полёта — для откидки при попадании в центр кота (atan2(0,0))
+    const knockAng = (p.vx || p.vy) ? Math.atan2(p.vy, p.vx) : undefined;
     if (w.key === 'milk') { this.milkSplash(p.x, p.y, w); return; }
     if (w.key === 'valerian') { this.gasSplash(p.x, p.y, w); return; }
     if (w.plane) { // бомба самолёта
-      this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }));
+      this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }), knockAng);
       return;
     }
     if (w.cluster && !p.small) { // дробится на 3 мелких кластера
@@ -1458,10 +1505,10 @@ class Game {
       Sfx.bounce();
       return;
     }
-    this.explode(p.x, p.y, w);
+    this.explode(p.x, p.y, w, knockAng);
   }
 
-  explode(x, y, w) {
+  explode(x, y, w, knockAng) {
     this.terrain.explode(x, y, w.radius);
     this.net.pendingOps.push([x | 0, y | 0, w.radius | 0]);
     for (const c of this.cats) {
@@ -1469,9 +1516,16 @@ class Game {
       const d = dist(x, y, c.x, c.y);
       const reach = w.radius + c.r;
       if (d < reach) {
-        const f = 1 - clamp(d / reach, 0, 1) * 0.55;
+        /* спад урона: по умолчанию линейный (1 в центре → 0.45 к краю);
+           у оружия с falloff: N — резкий спад (1−t)^N с нижним порогом 0.12:
+           прямое попадание в центр больно, к краю области поражения урон
+           обрывается (базука: 50 в центре, ~6 на краю) */
+        const t = clamp(d / reach, 0, 1);
+        const f = w.falloff ? Math.max(0.12, Math.pow(1 - t, w.falloff)) : 1 - t * 0.55;
         if (w.dmg > 0) this.damageCat(c, Math.round(w.dmg * f));
-        const ang = Math.atan2(c.y - y, c.x - x);
+        /* откидка от центра взрыва; если центр САНАП в кот (прямое попадание),
+           atan2(0,0) не определён — берём направление полёта снаряда */
+        const ang = d > 1 ? Math.atan2(c.y - y, c.x - x) : (knockAng === undefined ? 0 : knockAng);
         const kb = 560 * f;
         c.vx += Math.cos(ang) * kb;
         c.vy += Math.sin(ang) * kb - 200 * f;
@@ -1782,10 +1836,47 @@ class Game {
       const s = this.cursorNorm();
       if (s) {
         const dz = 0.06;
-        const ax = Math.abs(s.nx) > dz ? (Math.abs(s.nx) - dz) / (0.5 - dz) : 0;
-        const ay = Math.abs(s.ny) > dz ? (Math.abs(s.ny) - dz) / (0.5 - dz) : 0;
+        // ax/ay зажимает: курсор мог уйти за край canvas (слушатель на window)
+        const ax = Math.min(1, Math.abs(s.nx) > dz ? (Math.abs(s.nx) - dz) / (0.5 - dz) : 0);
+        const ay = Math.min(1, Math.abs(s.ny) > dz ? (Math.abs(s.ny) - dz) / (0.5 - dz) : 0);
         this.cam.x = clamp(this.cam.x + Math.sign(s.nx) * ax * 950 * dt, 0, WORLD_W - VIEW_W);
         this.cam.y = clamp(this.cam.y + Math.sign(s.ny) * ay * 700 * dt, 0, WORLD_H - VIEW_H);
+        return;
+      }
+    }
+    /* прицеливание обычным оружием: та же пропорциональная прокрутка за мышью,
+       но ЗАЖАТА — окно кадра всегда содержит кота и стрелку орудия (с
+       наконечником; у пулемёта — веер пуль) с запасом, так что стрелки не
+       уезжают за край. Балка исключена: её превью и так живёт у курсора.
+       Если камера вне окна (прилетели с полёта/взрыва) — сначала плавно
+       тянем её к окну, прокрутку за мышью в этот кадр не применяем */
+    const wSel = WEAPONS[this.selectedWeapon];
+    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava) {
+      const s = this.cursorNorm();
+      const c = this.activeCat();
+      if (s && c && c.alive) {
+        const dz = 0.06;
+        // ax/ay зажимает: курсор мог уйти за край canvas (слушатель на window)
+        const ax = Math.min(1, Math.abs(s.nx) > dz ? (Math.abs(s.nx) - dz) / (0.5 - dz) : 0);
+        const ay = Math.min(1, Math.abs(s.ny) > dz ? (Math.abs(s.ny) - dz) / (0.5 - dz) : 0);
+        const M = 30; // запас от стрелки до края кадра
+        const reach = wSel.burst ? 160 : 34 + (this.aim.charging ? this.aim.power : 50) * 0.9 + 14;
+        const a = this.aim.angle;
+        const ex = c.x + Math.cos(a) * reach, ey = c.y - 4 + Math.sin(a) * reach;
+        const loX = clamp(Math.max(c.x, ex) + M - VIEW_W, 0, WORLD_W - VIEW_W);
+        const hiX = clamp(Math.min(c.x, ex) - M, 0, WORLD_W - VIEW_W);
+        const loY = clamp(Math.max(c.y, ey) + M - VIEW_H, 0, WORLD_H - VIEW_H);
+        const hiY = clamp(Math.min(c.y, ey) - M, 0, WORLD_H - VIEW_H);
+        if (this.cam.x >= loX && this.cam.x <= hiX && this.cam.y >= loY && this.cam.y <= hiY) {
+          this.cam.x = clamp(this.cam.x + Math.sign(s.nx) * ax * 950 * dt, loX, hiX);
+          this.cam.y = clamp(this.cam.y + Math.sign(s.ny) * ay * 700 * dt, loY, hiY);
+        } else {
+          // камера вне окна стрелки (прилетели с полёта/взрыва): плавно
+          // к коту — прежняя цель следования; за мышью поедет внутри окна
+          const k = Math.min(1, dt * 6);
+          this.cam.x += (clamp(c.x - VIEW_W / 2, 0, WORLD_W - VIEW_W) - this.cam.x) * k;
+          this.cam.y += (clamp(c.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H) - this.cam.y) * k;
+        }
         return;
       }
     }
@@ -1914,6 +2005,22 @@ class Game {
     this.floaters.push({ x, y, text, color, life: 0, max: 1.3 });
   }
 
+  /* анимации смерти сундуков — чисто визуальные, крутятся у обеих сторон:
+     open — крышка открывается и сундук тает; bite — зубастая крышка хлопает
+     как челюсть (звук «хрум» и щепки в момент захлопывания) */
+  updateChestFx(dt) {
+    for (let i = this.chestFx.length - 1; i >= 0; i--) {
+      const fx = this.chestFx[i];
+      const prev = fx.t;
+      fx.t += dt;
+      if (fx.kind === 'bite' && prev < 0.55 && fx.t >= 0.55) {
+        this.spawnParticles('dirt', fx.x, fx.y - 6, 4);
+        Sfx.meow(1.5, 0.1, 0.12); // «хрум»
+      }
+      if (fx.t >= (fx.kind === 'bite' ? 1.0 : 0.8)) this.chestFx.splice(i, 1);
+    }
+  }
+
   updateParticles(dt) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
@@ -1958,7 +2065,7 @@ class Game {
          (второй клик — взлёт жука) и прочих фильтров по стороне */
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0, p.owner | 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
-      sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0]),
+      sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0, cr.mimic ? 1 : 0]),
       lb: this.lavas.map(l => [Math.round(l.x), Math.round(l.y), l.turns, l.seed]),
       pt: this.pointer ? [Math.round(this.pointer.x), Math.round(this.pointer.y), +this.pointer.t.toFixed(1), this.pointer.team, this.pointer.idx, this.pointer.w] : null,
       o: this.net.pendingOps,
@@ -2010,7 +2117,7 @@ class Game {
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
     // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру
     const prevCrates = this.crates;
-    this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2] }));
+    this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2], mimic: !!a[3] }));
     this.lavas = (m.lb || []).map(a => ({ x: a[0], y: a[1], turns: a[2], seed: a[3], t: 0 }));
     for (let i = 0; i < this.crates.length; i++) {
       if (this.crates[i].landed && !(prevCrates[i] && prevCrates[i].landed)) { this.crateCamT = 1.6; break; }
@@ -2082,11 +2189,20 @@ class Game {
         this.toast('Ящик с патронами приземлился!');
       } else if (e.k === 'bugFly') {
         this.toast('Супер-жук в полёте — A/D поворот');
-      } else if (e.k === 'crate') { // ящик подобран: эффекты и тост гостю
+      } else if (e.k === 'crate') { // ящик подобран: эффекты, тост и анимация сундука гостю
         this.spawnParticles('puff', e.x, e.y, 8);
         Sfx.win();
+        this.chestFx.push({ kind: 'open', x: e.x, y: e.y, t: 0 });
         const names = e.got.map(i => (WEAPONS[i] ? WEAPONS[i].name : 'оружие ' + i) + ' +1').join(', ');
         this.toast(e.nm + ': ящик! ' + names);
+      } else if (e.k === 'mimicBite') { // ящик-мимик укусил кота: тост и эффекты (hp едет снапшотом)
+        const c = this.catAt(e.team, e.idx);
+        this.toast('Ящик-мимик! ' + (c ? c.name : 'Кот') + ' пойман за зуб: -25');
+        this.spawnParticles('fur', e.x, e.y, 6);
+        this.chestFx.push({ kind: 'bite', x: e.x, y: e.y, t: 0 });
+        Sfx.hurt();
+      } else if (e.k === 'mimicTrap') { // мимик подорвал мышь/жука (сам взрыв придёт событием boom)
+        this.toast('Ящик-мимик детонировал: ' + e.nm + '!');
       }
     }
   }

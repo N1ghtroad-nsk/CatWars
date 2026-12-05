@@ -436,7 +436,13 @@ function clampAimPoint(w) {
 }
 
 let lastPtSend = 0;
-canvas.addEventListener('pointermove', e => {
+/* pointermove на window, а не на canvas: когда курсор над доком оружия
+   (правый край — именно туда целят в противника), док перехватывает
+   событие (pointer-events: auto, раскрывается по наведению) и на canvas
+   оно не приходит — aim.screen застывал, и прокрутка камеры за курсором
+   останавливалась. Здесь же — toWorld/aim.angle для дока не важны,
+   но и не вредны: прицел продолжает смотреть туда, где курсор */
+window.addEventListener('pointermove', e => {
   if (!game.terrain || game.state !== 'playing') return;
   game.aim.screen = { x: e.clientX, y: e.clientY };
   game.beamAt = clampAimPoint(toWorld(e));   // превью балки следует за курсором

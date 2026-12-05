@@ -26,7 +26,7 @@ const WEAPONS_DATA = [
   // дальнобойная ракета, баллистическая дуга, урон 34, летит значительно
   // дальше (maxV 1500 против 950 у рыбы). Флаг bazooka — под векторную
   // отрисовку render.drawRocket (нос по движению)
-  { key: 'bazooka',  name: 'Базука',          icon: '🚀', hint: 'дальний баллистический выстрел', minV: 500, maxV: 1500, grav: 1.0, wind: 0.6, radius: 50, dmg: 34, fuse: 0, bounce: 0, bazooka: 1, ammo: Infinity },
+  { key: 'bazooka',  name: 'Базука',          icon: '🚀', hint: 'дальнобойный выстрел: урон 50 в центре, к краю — резкий спад', minV: 500, maxV: 1500, grav: 1.0, wind: 0.6, radius: 50, dmg: 50, falloff: 2, fuse: 0, bounce: 0, bazooka: 1, ammo: Infinity },
   { key: 'fish',     name: 'Рыба',          icon: '🐟', hint: 'быстро и прямо',        minV: 380, maxV: 950, grav: 1.0,  wind: 1.0,  radius: 50,  dmg: 34, fuse: 0,   bounce: 0,    ai: 1, ammo: Infinity },
   { key: 'yarn',     name: 'Клубок',        icon: '🧶', hint: 'отскакивает, фьюз',     minV: 300, maxV: 800, grav: 1.0,  wind: 0.55, radius: 85,  dmg: 55, fuse: 2.6, bounce: 0.55, ai: 1, ammo: 3 },
   { key: 'milk',     name: 'Молоко',        icon: '🥛', hint: 'лечит, не калечит',     minV: 340, maxV: 860, grav: 0.85, wind: 0.35, radius: 75,  dmg: 0,   fuse: 0,   bounce: 0,    heal: 30, ai: 1, ammo: 4 },
