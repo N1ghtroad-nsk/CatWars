@@ -94,6 +94,7 @@ class Cat {
     this.ammo = ammoArr || WEAPONS.map(w => w.ammo); // заряды: общий пул команды
     this.hat = 0;           // косметика: шляпа команды (0 — без шляпы), рисуется render.drawHatOn
     this.squashT = 0;       // приседание при приземлении (squash & stretch, визуал)
+    this.stepT = 0;         // таймер пыли из-под лап (визуал)
     this.lastHitBy = -1;    // команда, нанесшая последний урон (статистика фрагов)
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
@@ -1053,6 +1054,20 @@ class Game {
         if (Math.abs(c.vx) < 5) c.vx = 0;
       }
 
+      // пыль из-под лап: бегущий по земле кот слегка поднимает пыльцу —
+      // мелочь для ощущения веса и скорости (чисто визуальная)
+      if (c.onGround && Math.abs(c.vx) > 70 && !c.sleeping) {
+        c.stepT -= dt;
+        if (c.stepT <= 0) {
+          c.stepT = 0.16;
+          this.particles.push({
+            kind: 'puff', x: c.x - c.face * 7, y: c.y + c.r - 2,
+            vx: -c.face * rand(14, 36), vy: rand(-26, -6),
+            life: 0, max: rand(0.3, 0.5), size: rand(2.5, 4.5), color: '#c9b28c',
+          });
+        }
+      } else c.stepT = 0;
+
       // упал за карту
       if (c.y > WORLD_H + 80) {
         c.alive = false;
@@ -1220,6 +1235,15 @@ class Game {
             c.vx += Math.cos(a) * s * k * dt;
             c.vy += Math.sin(a) * s * k * dt * (w.field === 'suck' ? 0.8 : 1);
             if (d > 26) c.onGround = false;
+            // вихрь: с кота, которого тянет, слетаются фиолетовые искры
+            if (w.field === 'suck' && Math.random() < dt * 12) {
+              this.particles.push({
+                kind: 'spark', x: c.x + rand(-8, 8), y: c.y + rand(-8, 8),
+                vx: Math.cos(a) * rand(140, 300), vy: Math.sin(a) * rand(140, 300),
+                life: 0, max: rand(0.2, 0.4), size: rand(1.5, 3),
+                color: pick(['#b78cff', '#8a5cf0', '#e0ccff']),
+              });
+            }
           } else {
             /* пузырь: радиально расталкивает котов от центра, без урона.
                При активации — ударный импульс (вчеловечески: трение и
