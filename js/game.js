@@ -1098,7 +1098,10 @@ class Game {
     p.vx = p.face * 170; p.vy = 0;
     const gy = this.terrain.groundY(p.x, p.y, 30);
     if (gy !== null) p.y = gy - 5;
-    if (!w.bug) p.fuse = w.fuse; // у жука фьюз от броска и не сбрасывается
+    // фьюз заводится один раз — при первом приземлении; если мышь сорвалась
+    // с обрыва (st=0) и приземлилась снова, отсчёт НЕ сбрасывается (баг:
+    // при сильных прыжках по рельефу таймер скакал обратно на w.fuse)
+    if (!w.bug && !p.armed) { p.fuse = w.fuse; p.armed = true; }
     this.spawnParticles('puff', p.x, p.y, 3);
     Sfx.bounce();
   }
