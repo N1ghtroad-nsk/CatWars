@@ -845,8 +845,32 @@ Game.prototype.drawAimUI = function (ctx) {
     return;
   }
 
-  /* подсказки траектории нет сознательно: только стрелка орудия (её длина =
-     мощность), точки-траектории и полоска силы убраны по желанию игрока */
+  /* короткая подсказка траектории (с учётом ветра): точки только на
+     расстояние ДВУХ стрелок мощности (2·(34+power·0.9) px) — хватает, чтобы
+     поймать угол и начало дуги, но полный полёт всё ещё «на глаз» (прежняя
+     полная траектория убиралась по желанию игрока). Балке и указке не рисуем —
+     они не летят баллистически */
+  if (w.minV > 0 || w.maxV > 0) {
+    const v = lerp(w.minV, w.maxV, power / 100);
+    let x = c.x + Math.cos(a) * 24, y = c.y - 4 + Math.sin(a) * 24;
+    let vx = Math.cos(a) * v, vy = Math.sin(a) * v;
+    const dt = 1 / 40;
+    const hintLen = 2 * (34 + power * 0.9);
+    let traveled = 0, nextDot = 18;
+    ctx.fillStyle = this.aim.charging ? 'rgba(255,224,130,0.9)' : 'rgba(255,255,255,0.32)';
+    for (let i = 0; i < 240 && traveled < hintLen; i++) {
+      const ox = x, oy = y;
+      vx += this.wind * 30 * w.wind * dt;
+      vy += GRAV * w.grav * dt;
+      x += vx * dt; y += vy * dt;
+      traveled += Math.hypot(x - ox, y - oy);
+      if (this.terrain.isSolid(x, y) || x < -100 || x > WORLD_W + 100 || y > WORLD_H) break;
+      if (traveled >= nextDot) {
+        ctx.beginPath(); ctx.arc(x, y, this.aim.charging ? 3.2 : 2.2, 0, TAU); ctx.fill();
+        nextDot += 18;
+      }
+    }
+  }
 
   // стрелка орудия
   const len = 34 + power * 0.9;
