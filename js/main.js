@@ -1,0 +1,474 @@
+'use strict';
+
+/* ============================ Main: экраны, HUD, запуск ============================ */
+
+const $ = id => document.getElementById(id);
+
+const canvas = $('game');
+const ctx2d = canvas.getContext('2d');
+const game = new Game();
+
+const els = {
+  hud: $('hud'), menu: $('menu'), lobby: $('lobby'), gameover: $('gameover'), connLost: $('conn-lost'),
+  name0: $('name0'), name1: $('name1'), cats0: $('cats0'), cats1: $('cats1'),
+  windArrow: $('wind-arrow'), windVal: $('wind-val'),
+  turnName: $('turn-name'), turnTimer: $('turn-timer'),
+  btnSkip: $('btn-skip'), btnMute: $('btn-mute'),
+  toast: $('toast'),
+  inpName: $('inp-name'), inpCode: $('inp-code'), inpServer: $('inp-server'),
+  joinBox: $('join-box'), joinStatus: $('join-status'),
+  roomCode: $('room-code'), lobbyStatus: $('lobby-status'),
+  goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'),
+  btnRematch: $('btn-rematch'),
+};
+
+/* ---------- имя ---------- */
+try {
+  const saved = localStorage.getItem('catz-name');
+  if (saved) els.inpName.value = saved;
+} catch (e) {}
+els.inpName.addEventListener('change', () => {
+  try { localStorage.setItem('catz-name', els.inpName.value.trim() || 'Барсик'); } catch (e) {}
+});
+const myName = () => (els.inpName.value.trim() || 'Барсик').slice(0, 16);
+
+/* ---------- сервер мультиплеера ---------- */
+try {
+  const savedSrv = localStorage.getItem('catz-peer');
+  if (savedSrv) els.inpServer.value = savedSrv;
+} catch (e) {}
+
+/* Свободный формат: '1.2.3.4', '1.2.3.4:9000', '1.2.3.4:9000/catwars',
+   'ws://хост:порт/путь', 'wss://...'. Пусто — сервер по умолчанию. */
+function readServerCfg() {
+  let v = els.inpServer.value.trim();
+  if (!v) return null;
+  if (/\s/.test(v)) return 'bad';
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(v)) {
+    v = 'ws://' + v;
+    if (!/:\d+/.test(v) && !v.includes('/', 5)) v += ':9000/catwars';
+  }
+  try { new URL(v); } catch (e) { return 'bad'; }
+  return v;
+}
+
+function applyServerCfg() {
+  const v = readServerCfg();
+  if (v === 'bad') { toast('Неверный адрес сервера — проверяю формат'); return false; }
+  try {
+    if (v) localStorage.setItem('catz-peer', v);
+    else localStorage.removeItem('catz-peer');
+  } catch (e) {}
+  return true;
+}
+
+/* ---------- масштабирование канваса ---------- */
+const wrap = $('wrap');
+function fitCanvas() {
+  const scale = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
+  const w = Math.floor(VIEW_W * scale), h = Math.floor(VIEW_H * scale);
+  wrap.style.width = w + 'px';
+  wrap.style.height = h + 'px';
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+}
+window.addEventListener('resize', fitCanvas);
+fitCanvas();
+
+/* ---------- экраны ---------- */
+function showScreen(name) {
+  els.menu.classList.toggle('hidden', name !== 'menu');
+  els.lobby.classList.toggle('hidden', name !== 'lobby');
+  els.gameover.classList.toggle('hidden', name !== 'gameover');
+  els.connLost.classList.toggle('hidden', name !== 'connlost');
+  els.hud.classList.toggle('hidden', name !== 'hud');
+}
+
+let toastTimer = 0;
+function toast(msg) {
+  els.toast.textContent = msg;
+  els.toast.classList.remove('hidden');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2200);
+}
+game.onToast = toast;
+
+/* ---------- оружие: док-меню справа ---------- */
+const wdockList = $('wdock-list');
+WEAPONS.forEach((w, i) => {
+  const b = document.createElement('button');
+  b.className = 'witem';
+  b.title = w.hint;
+  const keyHint = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
+  b.innerHTML = '<span class="ic">' + w.icon + '</span>' +
+    '<span class="tx"><span class="nm">' + w.name + '</span><span class="hint">' + w.hint + '</span></span>' +
+    (keyHint ? '<span class="k">' + keyHint + '</span>' : '');
+  b.addEventListener('click', () => selectWeapon(i));
+  wdockList.appendChild(b);
+});
+$('wdock-cur').addEventListener('click', () => $('wdock').classList.toggle('open'));
+function selectWeapon(i) {
+  game.selectedWeapon = clamp(i, 0, WEAPONS.length - 1);
+  Sfx.click();
+  refreshWeaponBtns();
+}
+function refreshWeaponBtns() {
+  const items = wdockList.children;
+  for (let i = 0; i < items.length; i++) items[i].classList.toggle('sel', i === game.selectedWeapon);
+  const w = WEAPONS[game.selectedWeapon];
+  $('wdock-icon').textContent = w.icon;
+  $('wdock-name').textContent = w.name;
+}
+
+/* ---------- HUD ---------- */
+let hudSig = '';
+function teamLabel(t) {
+  if (t === 0) return '🔴 ' + TEAM_NAMES[0] + (game.names[0] ? ' · ' + game.names[0] : '');
+  if (game.mode === 'ai') return '🤖 ' + TEAM_NAMES[1] + ' · боты';
+  return '🔵 ' + TEAM_NAMES[1] + (game.names[1] ? ' · ' + game.names[1] : '');
+}
+function updateHUD() {
+  if (!game.terrain) return;
+  // сигнатура — перерисовываем HUD только при изменениях
+  const sig = [
+    game.names.join('|'), game.mode, game.turnTeam, game.turnIdx, game.phase,
+    Math.ceil(game.timer), game.wind.toFixed(1), game.selectedWeapon,
+    game.cats.map(c => (c.alive ? '' : 'x') + c.hp).join(','),
+  ].join('#');
+  if (sig === hudSig) return;
+  hudSig = sig;
+
+  els.name0.textContent = teamLabel(0);
+  els.name1.textContent = teamLabel(1);
+
+  // чипсы котов
+  for (let t = 0; t < 2; t++) {
+    const row = t === 0 ? els.cats0 : els.cats1;
+    let html = '';
+    for (let i = 0; i < CATS_PER_TEAM; i++) {
+      const c = game.catAt(t, i);
+      const active = game.state === 'playing' && game.phase !== 'over' && game.turnTeam === t && game.turnIdx === i;
+      const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '');
+      html += '<div class="' + cls + '" title="' + c.name + '">' + (c.alive ? '🐱' : '😿') +
+        '<div class="hpbar"><i style="width:' + clamp(c.hp, 0, 100) + '%"></i></div></div>';
+    }
+    row.innerHTML = html;
+  }
+
+  // ветер
+  const w = game.wind;
+  els.windArrow.textContent = Math.abs(w) < 0.15 ? '·' : (w > 0 ? '→→' : '←←');
+  els.windVal.textContent = Math.abs(w).toFixed(1);
+
+  // ход
+  const active = game.activeCat();
+  let tn = active ? active.name : '—';
+  if (game.mode === 'ai' && game.turnTeam === 1 && game.phase === 'aim') tn += ' думает…';
+  if (game.mode === 'guest' && game.turnTeam === 1 && game.phase === 'aim') tn += ' (ты)';
+  if (game.mode === 'host' && game.turnTeam === 0 && game.phase === 'aim') tn += ' (ты)';
+  els.turnName.textContent = tn;
+
+  const tl = Math.max(0, Math.ceil(game.timer));
+  els.turnTimer.textContent = game.phase === 'aim' ? tl : '—';
+  els.turnTimer.classList.toggle('urgent', game.phase === 'aim' && tl <= 10);
+
+  els.btnSkip.disabled = !game.canLocalControl() || game.phase !== 'aim';
+  refreshWeaponBtns();
+}
+
+/* ---------- конец матча ---------- */
+game.onOver = winner => {
+  els.goTitle.textContent = '🏆 Победили ' + TEAM_NAMES[winner] + '!';
+  els.goSub.textContent = winner === 0
+    ? 'Мяучание торжествует! 😸'
+    : (game.mode === 'ai' ? 'Дворовые-боты сыграли нагло… Реванш?' : 'Было весело! Кошек не жаль. Реванш?');
+  els.goStatus.textContent = '';
+  if (game.mode === 'guest') els.btnRematch.disabled = false;
+  setTimeout(() => showScreen('gameover'), 900);
+};
+
+game.onRematch = () => {
+  hudSig = '';
+  showScreen('hud');
+  toast('Новый бой! Мяу!');
+};
+
+/* ---------- кнопки меню ---------- */
+$('btn-howto').addEventListener('click', () => {
+  $('howto').classList.toggle('hidden');
+  Sfx.click();
+});
+
+$('btn-ai').addEventListener('click', () => { Sfx.click(); startLocal('ai'); });
+$('btn-hotseat').addEventListener('click', () => { Sfx.click(); startLocal('hotseat'); });
+
+function startLocal(mode) {
+  Net.reset();
+  const names = mode === 'hotseat' ? [myName(), 'Игрок 2'] : [myName(), ''];
+  game.startMatch({ mode, names });
+  hudSig = '';
+  showScreen('hud');
+  toast(mode === 'ai' ? 'Цель — разгромить команду бота!' : 'Игрок 1 и Игрок 2 делят клавиатуру!');
+}
+
+$('btn-menu').addEventListener('click', () => { Sfx.click(); backToMenu(); });
+$('btn-lost-menu').addEventListener('click', () => { Sfx.click(); backToMenu(); });
+
+function backToMenu() {
+  Net.reset();
+  game.state = 'menu';
+  game.terrain = null;
+  showScreen('menu');
+}
+
+/* ---------- реванш ---------- */
+els.btnRematch.addEventListener('click', () => {
+  Sfx.click();
+  if (game.mode === 'host') {
+    game.restartRematch();
+  } else if (game.mode === 'guest') {
+    Net.send({ s: 'rematch-ask' });
+    els.btnRematch.disabled = true;
+    els.goStatus.textContent = 'Запросил реванш, ждём хоста…';
+  } else {
+    startLocal(game.mode);
+  }
+});
+
+/* ---------- звук ---------- */
+els.btnMute.addEventListener('click', () => {
+  const m = Sfx.toggleMute();
+  els.btnMute.textContent = m ? '🔇' : '🔊';
+});
+
+/* ============================ Ввод: клавиатура ============================ */
+
+const keysDown = new Set();
+
+function keyDirFromKeys() {
+  let d = 0;
+  if (keysDown.has('KeyA') || keysDown.has('ArrowLeft')) d -= 1;
+  if (keysDown.has('KeyD') || keysDown.has('ArrowRight')) d += 1;
+  return d;
+}
+
+function sendGuestMv(d) {
+  if (game.mode === 'guest' && Net.connected) Net.send({ s: 'i', k: 'mv', d });
+}
+
+window.addEventListener('keydown', e => {
+  const tag = e.target && e.target.tagName;
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+  Sfx.ensure();
+  const c = e.code;
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'].includes(c)) e.preventDefault();
+  const isNew = !e.repeat;
+  keysDown.add(c);
+
+  const nd = keyDirFromKeys();
+  if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
+
+  if (isNew && (c === 'KeyW' || c === 'ArrowUp' || c === 'Space')) {
+    game.keyJump = true;
+    if (game.mode === 'guest' && Net.connected && game.canLocalControl()) Net.send({ s: 'i', k: 'jump' });
+  }
+  if (isNew && /^Digit[0-9]$/.test(c)) selectWeapon(c === 'Digit0' ? 9 : +c.slice(5) - 1);
+  if (isNew && c === 'KeyQ') selectWeapon((game.selectedWeapon + WEAPONS.length - 1) % WEAPONS.length);
+  if (isNew && c === 'KeyE') selectWeapon((game.selectedWeapon + 1) % WEAPONS.length);
+  if (isNew && c === 'Enter' && game.state === 'playing' && game.canLocalControl() && game.phase === 'aim') {
+    if (game.mode === 'guest') Net.send({ s: 'i', k: 'skip' });
+    else game.skipTurn();
+  }
+  if (isNew && c === 'KeyM') {
+    const m = Sfx.toggleMute();
+    els.btnMute.textContent = m ? '🔇' : '🔊';
+  }
+});
+
+window.addEventListener('keyup', e => {
+  keysDown.delete(e.code);
+  const nd = keyDirFromKeys();
+  if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
+});
+
+window.addEventListener('blur', () => {
+  keysDown.clear();
+  game.keyDir = 0;
+  game.aim.charging = false;
+});
+
+/* ============================ Ввод: мышь/палец ============================ */
+
+function toWorld(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) * (VIEW_W / r.width) + game.cam.x,
+    y: (e.clientY - r.top) * (VIEW_H / r.height) + game.cam.y,
+  };
+}
+
+function updateAimFromPointer(e) {
+  const c = game.activeCat();
+  if (!c || !c.alive) return;
+  const w = toWorld(e);
+  const dx = w.x - c.x, dy = w.y - (c.y - 4);
+  if (dx * dx + dy * dy > 36) game.aim.angle = Math.atan2(dy, dx);
+}
+
+function clampAimPoint(w) {
+  return { x: clamp(w.x, 0, WORLD_W), y: clamp(w.y, 0, WORLD_H) };
+}
+
+canvas.addEventListener('pointermove', e => {
+  if (!game.terrain || game.state !== 'playing') return;
+  game.aim.screen = { x: e.clientX, y: e.clientY };
+  // авиаудар: прицел тянется курсором
+  if (game.aim.charging && WEAPONS[game.selectedWeapon].plane) game.airTarget = clampAimPoint(toWorld(e));
+  updateAimFromPointer(e);
+});
+
+
+
+canvas.addEventListener('pointerdown', e => {
+  Sfx.ensure();
+  if (e.button !== undefined && e.button !== 0) return;
+  if (!game.terrain || game.state !== 'playing' || game.phase !== 'aim') return;
+  if (!game.canLocalControl()) return;
+  const c = game.activeCat();
+  if (!c || !c.alive || c.lockT > 0) return;
+  updateAimFromPointer(e);
+  if (WEAPONS[game.selectedWeapon].plane) game.airTarget = clampAimPoint(toWorld(e));
+  game.aim.charging = true;
+  game.aim.power = 0;
+  game.aim.chargeDir = 1;
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+});
+
+window.addEventListener('pointerup', () => {
+  if (!game.aim.charging) return;
+  game.aim.charging = false;
+  const power = game.aim.power;
+  game.aim.power = 0;
+  if (!game.terrain || game.state !== 'playing' || game.phase !== 'aim' || !game.canLocalControl()) return;
+  const angle = game.aim.angle;
+  if (game.mode === 'guest') {
+    Net.send({
+      s: 'i', k: 'fire',
+      a: +(angle * 180 / Math.PI).toFixed(1),
+      pw: Math.round(Math.max(MIN_POWER, power)),
+      w: game.selectedWeapon,
+      tg: game.airTarget ? [Math.round(game.airTarget.x), Math.round(game.airTarget.y)] : null,
+    });
+  } else {
+    game.tryFire(game.turnTeam, angle, Math.max(MIN_POWER, power), game.selectedWeapon);
+  }
+});
+
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ============================ Сеть: сценарии ============================ */
+
+let guestName = 'Соперник';
+
+function netLost() {
+  if (game.state !== 'menu') showScreen('connlost');
+}
+
+$('btn-host').addEventListener('click', () => {
+  Sfx.click();
+  if (!Net.available()) { toast('PeerJS не загрузился — для мультиплеера нужен интернет'); return; }
+  if (!applyServerCfg()) return;
+  showScreen('lobby');
+  els.roomCode.textContent = '----';
+  els.lobbyStatus.textContent = 'Создаём комнату…';
+  els.lobbyStatus.classList.remove('err');
+
+  Net.onMessage = m => {
+    if (m && m.s === 'hello') guestName = String(m.name || 'Соперник').slice(0, 16);
+    game.handleNetMsg(m);
+  };
+  Net.onClose = netLost;
+  Net.onError = text => { els.lobbyStatus.textContent = text; els.lobbyStatus.classList.add('err'); };
+  Net.onIncoming = () => {
+    els.lobbyStatus.textContent = 'Соперник подключился! Начинаем бой…';
+    setTimeout(() => {
+      if (!Net.connected) return; // пользователь вышел из лобби — reset() уже рвёт связь
+      const names = [myName(), guestName];
+      game.startMatch({ mode: 'host', names });
+      Net.send({ s: 'start', seed: game.seed, names });
+      hudSig = '';
+      showScreen('hud');
+      toast('Бой начался! Ты за команду «' + TEAM_NAMES[0] + '» 🔴');
+    }, 700);
+  };
+
+  Net.host(code => {
+    els.roomCode.textContent = code;
+    els.lobbyStatus.textContent = 'Ждём кота-соперника…';
+  });
+});
+
+$('btn-lobby-back').addEventListener('click', () => {
+  Sfx.click();
+  Net.reset();
+  showScreen('menu');
+});
+
+$('btn-join').addEventListener('click', () => {
+  Sfx.click();
+  els.joinBox.classList.toggle('hidden');
+  if (!els.joinBox.classList.contains('hidden')) els.inpCode.focus();
+});
+
+function setJoinStatus(text, err) {
+  els.joinStatus.textContent = text;
+  els.joinStatus.classList.toggle('err', !!err);
+  $('btn-do-join').disabled = false; // повторная попытка всегда возможна
+}
+
+function doJoin() {
+  const code = els.inpCode.value.trim();
+  if (code.length < 4) { setJoinStatus('Введи код комнаты (4 символа)', true); return; }
+  if (!Net.available()) { setJoinStatus('PeerJS не загрузился — нужен интернет', true); return; }
+  if (!applyServerCfg()) { setJoinStatus('Неверный адрес сервера в поле выше', true); return; }
+  setJoinStatus('Подключаемся…');
+  $('btn-do-join').disabled = true;
+
+  Net.onMessage = m => {
+    if (m && m.s === 'start') {
+      game.startMatch({ mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'] });
+      hudSig = '';
+      showScreen('hud');
+      toast('Подключился! Ты за команду «' + TEAM_NAMES[1] + '» 🔵');
+    }
+    game.handleNetMsg(m);
+  };
+  Net.onOpen = () => {
+    Net.send({ s: 'hello', name: myName() });
+    setJoinStatus('Соединение установлено, ждём старта…');
+  };
+  Net.onClose = netLost;
+  Net.onError = text => setJoinStatus(text, true);
+
+  Net.join(code);
+}
+
+$('btn-do-join').addEventListener('click', doJoin);
+els.inpCode.addEventListener('keydown', e => { if (e.key === 'Enter') doJoin(); });
+
+/* ============================ Главный цикл ============================ */
+
+let lastT = performance.now();
+function frame(now) {
+  let dt = (now - lastT) / 1000;
+  lastT = now;
+  if (!(dt > 0)) dt = 0.016;
+  if (dt > 0.05) dt = 0.05;
+  game.update(dt);
+  game.render();
+  if (game.state !== 'menu') updateHUD();
+  requestAnimationFrame(frame);
+}
+
+showScreen('menu');
+requestAnimationFrame(frame);

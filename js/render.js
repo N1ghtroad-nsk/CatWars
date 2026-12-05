@@ -1,0 +1,611 @@
+'use strict';
+
+/* ============================ Рендер (render.js) ============================ */
+
+Game.prototype.render = function () {
+  const ctx = this.ctx;
+  ctx.save();
+  this.drawSky(ctx);
+  this.drawSun(ctx);
+  this.drawClouds(ctx);
+  this.drawHills(ctx);
+  if (this.terrain) {
+    ctx.save();
+    ctx.translate(Math.round(-this.cam.x + this.shakeX), Math.round(-this.cam.y + this.shakeY));
+    ctx.drawImage(this.terrain.canvas, 0, 0);
+    this.drawCats(ctx);
+    this.drawProjectiles(ctx);
+    this.drawAimUI(ctx);
+    this.drawParticles(ctx);
+    this.drawFloaters(ctx);
+    ctx.restore();
+  }
+  this.drawWindStreaks(ctx);
+  ctx.restore();
+};
+
+Game.prototype.drawSky = function (ctx) {
+  const g = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+  g.addColorStop(0, '#2c3a68');
+  g.addColorStop(0.5, '#7c6299');
+  g.addColorStop(0.82, '#e39a6b');
+  g.addColorStop(1, '#f2b880');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+};
+
+Game.prototype.drawSun = function (ctx) {
+  const x = VIEW_W - 190, y = 128;
+  const g = ctx.createRadialGradient(x, y, 8, x, y, 95);
+  g.addColorStop(0, 'rgba(255,236,170,0.95)');
+  g.addColorStop(0.35, 'rgba(255,214,130,0.5)');
+  g.addColorStop(1, 'rgba(255,200,120,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(x, y, 95, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#ffe9b0';
+  ctx.beginPath(); ctx.arc(x, y, 33, 0, TAU); ctx.fill();
+};
+
+Game.prototype.drawClouds = function (ctx) {
+  ctx.fillStyle = 'rgba(255,240,235,0.5)';
+  for (const cl of this.clouds) {
+    const x = cl.x - this.cam.x * 0.35;
+    const y = cl.y - this.cam.y * 0.2;
+    if (x < -280 || x > VIEW_W + 280) continue;
+    const puffs = [[0, 0, 46, 16], [30, 5, 34, 12], [-33, 6, 30, 11], [8, -9, 28, 11]];
+    for (const [dx, dy, rx, ry] of puffs) {
+      ctx.beginPath();
+      ctx.ellipse(x + dx * cl.s, y + dy * cl.s, rx * cl.s, ry * cl.s, 0, 0, TAU);
+      ctx.fill();
+    }
+  }
+};
+
+Game.prototype.drawHills = function (ctx) {
+  this._hillLayer(ctx, 0.22, VIEW_H * 0.60, 90, 0.0021, '#41386b');
+  this._hillLayer(ctx, 0.40, VIEW_H * 0.72, 60, 0.0033, '#544577');
+};
+
+Game.prototype._hillLayer = function (ctx, par, baseY, amp, freq, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, VIEW_H);
+  for (let sx = 0; sx <= VIEW_W; sx += 16) {
+    const wx = sx + this.cam.x * par;
+    const y = baseY - this.cam.y * par * 0.35
+      + Math.sin(wx * freq) * amp
+      + Math.sin(wx * freq * 2.7 + 1.3) * amp * 0.4;
+    ctx.lineTo(sx, y);
+  }
+  ctx.lineTo(VIEW_W, VIEW_H);
+  ctx.closePath();
+  ctx.fill();
+};
+
+Game.prototype.drawWindStreaks = function (ctx) {
+  const w = this.wind;
+  if (Math.abs(w) < 0.6 || this.state === 'menu') return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
+  ctx.lineWidth = 2;
+  const dir = Math.sign(w);
+  for (let i = 0; i < 7; i++) {
+    const y = (i * 137.5 + 40) % (VIEW_H - 120) + 60;
+    const speed = 140 + i * 55;
+    const span = VIEW_W + 240;
+    let x = (this.time * speed + i * 313) % span;
+    if (dir < 0) x = span - x;
+    x -= 120;
+    const len = 55 + (i % 3) * 35;
+    const wob = Math.sin(this.time * 2 + i * 2) * 6;
+    ctx.beginPath();
+    ctx.moveTo(x, y + wob);
+    ctx.lineTo(x + len * dir, y + wob + 3);
+    ctx.stroke();
+  }
+  ctx.restore();
+};
+
+Game.prototype.drawCats = function (ctx) {
+  for (const c of this.cats) {
+    if (!c.alive) continue;
+    this.drawCat(ctx, c);
+  }
+};
+
+Game.prototype.drawCat = function (ctx, c) {
+  const t = this.time;
+  const furCol = c.team === 0 ? '#e8a24c' : '#9aa0ad';
+  const furDark = c.team === 0 ? '#c9823a' : '#767c89';
+  const bellyCol = c.team === 0 ? '#f7d9ae' : '#ccd1da';
+  const teamCol = c.team === 0 ? '#e05555' : '#4d8fe0';
+
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  if (c.hurtT > 0 && ((t * 18) | 0) % 2 === 0) ctx.globalAlpha = 0.5;
+  ctx.scale(c.face, 1);
+
+  // хвост
+  const tw = Math.sin(c.tailT * 2.4) * 7;
+  ctx.strokeStyle = furDark; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-11, 5);
+  ctx.quadraticCurveTo(-24, tw * 0.5, -19, -15 + tw);
+  ctx.stroke();
+
+  // тело
+  ctx.fillStyle = furCol;
+  ctx.beginPath(); ctx.ellipse(0, 6, 14, 11, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = bellyCol;
+  ctx.beginPath(); ctx.ellipse(2, 9, 8, 6, 0, 0, TAU); ctx.fill();
+
+  // лапки
+  const walking = Math.abs(c.vx) > 25 && c.onGround;
+  const step = walking ? Math.sin(t * 15) * 3 : 0;
+  ctx.fillStyle = furDark;
+  ctx.beginPath(); ctx.ellipse(-6, 15 + step * 0.4, 4.2, 3.4, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(6, 15 - step * 0.4, 4.2, 3.4, 0, 0, TAU); ctx.fill();
+
+  // голова
+  const hx = 6, hy = -8;
+  ctx.fillStyle = furCol;
+  ctx.beginPath(); ctx.arc(hx, hy, 10, 0, TAU); ctx.fill();
+  // уши
+  ctx.beginPath();
+  ctx.moveTo(hx - 9, hy - 3); ctx.lineTo(hx - 10, hy - 15); ctx.lineTo(hx - 1, hy - 8); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(hx + 2, hy - 8); ctx.lineTo(hx + 7, hy - 15); ctx.lineTo(hx + 9, hy - 4); ctx.closePath(); ctx.fill();
+  // внутренка ушей
+  ctx.fillStyle = '#e8899a';
+  ctx.beginPath();
+  ctx.moveTo(hx - 7.5, hy - 5); ctx.lineTo(hx - 8, hy - 12); ctx.lineTo(hx - 3, hy - 7.5); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(hx + 3, hy - 7.5); ctx.lineTo(hx + 6, hy - 12); ctx.lineTo(hx + 7, hy - 5.5); ctx.closePath(); ctx.fill();
+
+  // Bandana команды
+  ctx.fillStyle = teamCol;
+  ctx.beginPath();
+  ctx.moveTo(hx - 9, hy + 6);
+  ctx.quadraticCurveTo(hx, hy + 10, hx + 9, hy + 6);
+  ctx.lineTo(hx + 1, hy + 15);
+  ctx.closePath(); ctx.fill();
+
+  // глаза
+  if (c.blink > 0) {
+    ctx.strokeStyle = '#33261a'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(hx - 6, hy - 1); ctx.lineTo(hx - 2, hy - 1); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(hx + 3, hy - 1); ctx.lineTo(hx + 7, hy - 1); ctx.stroke();
+  } else {
+    ctx.fillStyle = '#2e2418';
+    ctx.beginPath(); ctx.ellipse(hx - 4, hy - 1.5, 2.1, 2.8, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(hx + 5, hy - 1.5, 2.1, 2.8, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.arc(hx - 3.4, hy - 2.6, 0.8, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.arc(hx + 5.6, hy - 2.6, 0.8, 0, TAU); ctx.fill();
+  }
+  // нос
+  ctx.fillStyle = '#e8899a';
+  ctx.beginPath();
+  ctx.moveTo(hx + 8.5, hy + 1.5); ctx.lineTo(hx + 11, hy + 2.6); ctx.lineTo(hx + 8.5, hy + 3.8); ctx.closePath(); ctx.fill();
+  // усы
+  ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(hx + 9, hy + 2); ctx.lineTo(hx + 17, hy);
+  ctx.moveTo(hx + 9, hy + 3); ctx.lineTo(hx + 17, hy + 4);
+  ctx.moveTo(hx + 9, hy + 4); ctx.lineTo(hx + 16, hy + 8);
+  ctx.stroke();
+
+  ctx.restore();
+  this.drawCatOverhead(ctx, c);
+};
+
+Game.prototype.drawCatOverhead = function (ctx, c) {
+  const topY = c.y - 32;
+  // hp-полоска
+  const w = 34, h = 5;
+  const x = c.x - w / 2;
+  ctx.fillStyle = 'rgba(10,12,20,0.72)';
+  ctx.fillRect(x - 1, topY - 1, w + 2, h + 2);
+  const frac = clamp(c.hp / 100, 0, 1);
+  ctx.fillStyle = frac > 0.6 ? '#6fdc6f' : frac > 0.3 ? '#ffc95c' : '#ff6b6b';
+  ctx.fillRect(x, topY, w * frac, h);
+  // маркер активного кота
+  if (this.state === 'playing' && this.phase !== 'over' && this.turnTeam === c.team && this.turnIdx === c.idx) {
+    const bob = Math.sin(this.time * 5) * 4;
+    const y = topY - 12 + bob;
+    ctx.fillStyle = '#ffd479';
+    ctx.beginPath();
+    ctx.moveTo(c.x - 7, y - 9);
+    ctx.lineTo(c.x + 7, y - 9);
+    ctx.lineTo(c.x, y);
+    ctx.closePath();
+    ctx.fill();
+  }
+};
+
+Game.prototype.drawProjectiles = function (ctx) {
+  for (const p of this.projectiles) {
+    const w = WEAPONS[p.w];
+    ctx.save();
+    ctx.translate(p.x, p.y);
+
+    /* квадратик с обратным отсчётом над зарядами с задержкой */
+    if (p.fuse !== undefined && p.fuse > 0) this.drawFuseBadge(ctx, p);
+
+    /* кольцо поля мятного шарика / пузыря */
+    if (w.field && p.st === 3) {
+      const pr = 0.5 + 0.5 * Math.sin(this.time * 6);
+      ctx.strokeStyle = w.field === 'pull'
+        ? 'rgba(140,240,190,' + (0.16 + 0.14 * pr).toFixed(3) + ')'
+        : 'rgba(190,225,255,' + (0.16 + 0.14 * pr).toFixed(3) + ')';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(0, 0, w.fieldR * (0.92 + 0.06 * pr), 0, TAU); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0, 0, w.fieldR * (0.55 + 0.05 * pr), 0, TAU); ctx.stroke();
+    }
+
+    if (p.kind === 'bullet') {
+      ctx.strokeStyle = '#ffe9a0'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-p.vx * 0.022, -p.vy * 0.022);
+      ctx.lineTo(0, 0);
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
+    if (p.kind === 'bomb') {
+      ctx.fillStyle = '#3a3f4d';
+      ctx.beginPath(); ctx.ellipse(0, 0, 7, 5, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#20242e';
+      ctx.fillRect(-10, -2, 4, 4);
+      ctx.restore();
+      continue;
+    }
+    if (p.kind === 'yarn') {
+      // клубок с нитками + искра фьюза
+      ctx.rotate((p.t || this.time) * 7 * Math.sign(p.vx || 1));
+      ctx.fillStyle = '#d9576a';
+      ctx.beginPath(); ctx.arc(0, 0, 9, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#a83c4e'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.arc(0, 0, 6, 0.4, 2.6); ctx.stroke();
+      ctx.beginPath(); ctx.arc(1, -1, 8, 2.8, 5.2); ctx.stroke();
+      ctx.restore();
+      if (p.fuse !== undefined && p.fuse < 1.2) {
+        const pulse = 0.5 + 0.5 * Math.sin(this.time * 25);
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.strokeStyle = 'rgba(255,90,60,' + (0.4 + 0.5 * pulse) + ')';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath(); ctx.arc(0, 0, 13 + pulse * 3, 0, TAU); ctx.stroke();
+        ctx.restore();
+      }
+      continue;
+    }
+    if (w.mine && p.st === 2) {
+      ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('💣', 0, 0);
+      const bl = 0.5 + 0.5 * Math.sin(this.time * 10);
+      ctx.fillStyle = 'rgba(255,70,60,' + (0.4 + 0.6 * bl).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(0, -9, 2.6, 0, TAU); ctx.fill();
+      ctx.restore();
+      continue;
+    }
+    if (p.kind === 'mouse') { this.drawMouse(ctx, p); ctx.restore(); continue; }
+    const tilt = clamp((p.vy || 0) / 700, -0.6, 0.6);
+    ctx.rotate(tilt);
+    if (p.kind === 'mouse' && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
+    const sizes = { fish: 21, milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20 };
+    ctx.font = (sizes[p.kind] || 21) + 'px serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (p.kind === 'mouse' && p.face === -1) ctx.scale(-1, 1);
+    ctx.fillText(w.icon, 0, 1);
+    ctx.restore();
+  }
+  /* самолёты авиаудара */
+  for (const pl of this.planes) this.drawPlane(ctx, pl);
+};
+
+/* маленький квадратик с остатком фьюза: мышь, мина, клубок, поля */
+Game.prototype.drawFuseBadge = function (ctx, p) {
+  const s = String(Math.ceil(p.fuse));
+  const urgent = p.fuse < 3.05;
+  ctx.save();
+  ctx.font = 'bold 11px monospace';
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  const bw = Math.max(15, ctx.measureText(s).width + 9), bh = 15, bx = -bw / 2, by = -31;
+  ctx.fillStyle = urgent ? 'rgba(122,22,16,0.85)' : 'rgba(16,18,28,0.72)';
+  ctx.strokeStyle = urgent ? '#ff6b57' : '#ffd76a';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(bx, by, bw, bh, 4);
+  else ctx.rect(bx, by, bw, bh);
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = urgent ? '#ffd9d2' : '#fff2cc';
+  ctx.fillText(s, 0, by + bh / 2 + 0.5);
+  ctx.restore();
+};
+
+/* заводная мышь: бежит по земле, крутит ключом, пшется при взрыве.
+   Вызывается уже в транслейте снаряда — не транслируем повторно! */
+Game.prototype.drawMouse = function (ctx, p) {
+  const t = this.time;
+  const run = p.st === 1;
+  const face = p.face || (p.vx >= 0 ? 1 : -1);
+  ctx.save();
+  if (!run) ctx.rotate(Math.sin(p.t * 10) * 0.25); // в полёте кувыркается
+  ctx.scale(face, 1);
+
+  // хвост
+  ctx.strokeStyle = '#e8a0a8'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-9, 2);
+  ctx.quadraticCurveTo(-16, 2 + Math.sin(t * 8) * 2.5, -20, -2 + Math.sin(t * 8) * 2.5);
+  ctx.stroke();
+
+  // тело и животик
+  ctx.fillStyle = '#b7ada6';
+  ctx.beginPath(); ctx.ellipse(0, 0, 10, 7, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#e6ddd4';
+  ctx.beginPath(); ctx.ellipse(1, 3, 6, 3.5, 0, 0, TAU); ctx.fill();
+
+  // мордочка
+  ctx.fillStyle = '#b7ada6';
+  ctx.beginPath();
+  ctx.moveTo(6, -4);
+  ctx.quadraticCurveTo(13, -2, 14.5, 1);
+  ctx.lineTo(6, 3);
+  ctx.closePath(); ctx.fill();
+
+  // ушко
+  ctx.beginPath(); ctx.arc(3.5, -6, 3.4, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#e8a0a8';
+  ctx.beginPath(); ctx.arc(3.5, -6, 1.8, 0, TAU); ctx.fill();
+
+  // глаз и нос
+  ctx.fillStyle = '#2e2418';
+  ctx.beginPath(); ctx.arc(9, -1.5, 1.1, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#e87080';
+  ctx.beginPath(); ctx.arc(14.5, 1, 1.2, 0, TAU); ctx.fill();
+
+  // лапки: семенят при беге
+  ctx.strokeStyle = '#8f867f'; ctx.lineWidth = 2;
+  const ph = run ? Math.sin(t * 26) : 0.3;
+  ctx.beginPath();
+  ctx.moveTo(-4, 5); ctx.lineTo(-4 + ph * 3, 9);
+  ctx.moveTo(4, 5); ctx.lineTo(4 - ph * 3, 9);
+  ctx.stroke();
+
+  // заводной ключ
+  ctx.save();
+  ctx.translate(-3, -8);
+  ctx.rotate(run ? t * 9 : t * 3);
+  ctx.strokeStyle = '#d9b44a'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, 1); ctx.lineTo(0, 5); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(0, -2, 4.2, 2.2, 0, 0, TAU); ctx.stroke();
+  ctx.restore();
+
+  // красная лампа: вот-вот хлюпнет
+  if (run && p.fuse < 1.2 && ((t * 12) | 0) % 2 === 0) {
+    ctx.fillStyle = 'rgba(255,80,60,0.9)';
+    ctx.beginPath(); ctx.arc(-3, -11, 2.2, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+};
+
+/* самолёт авиаудара: cartoon-борт с котом-пилотом и винтом */
+Game.prototype.drawPlane = function (ctx, pl) {
+  const t = this.time;
+  ctx.save();
+  ctx.translate(pl.x, pl.y);
+  ctx.scale(pl.dir, 1);
+
+  // хвостовое оперение
+  ctx.fillStyle = '#5d87b8';
+  ctx.beginPath();
+  ctx.moveTo(-24, -2); ctx.lineTo(-36, -15); ctx.lineTo(-18, -2);
+  ctx.closePath(); ctx.fill();
+
+  // фюзеляж
+  ctx.fillStyle = '#7fa8d9';
+  ctx.beginPath(); ctx.ellipse(0, 0, 34, 10, 0, 0, TAU); ctx.fill();
+
+  // нос
+  ctx.fillStyle = '#5d87b8';
+  ctx.beginPath(); ctx.ellipse(26, 0, 9, 7.5, 0, 0, TAU); ctx.fill();
+
+  // крыло
+  ctx.fillStyle = '#4a6f9c';
+  ctx.beginPath();
+  ctx.moveTo(-8, 1); ctx.lineTo(10, 1); ctx.lineTo(1, 13);
+  ctx.closePath(); ctx.fill();
+
+  // кабина с котом-пилотом
+  ctx.fillStyle = 'rgba(210,232,255,0.85)';
+  ctx.beginPath(); ctx.arc(8, -7, 6.5, Math.PI, 0); ctx.fill();
+  ctx.fillStyle = '#e8a24c';
+  ctx.beginPath(); ctx.arc(8, -8, 3.8, 0, TAU); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(5.8, -10); ctx.lineTo(6.2, -14.5); ctx.lineTo(9, -11.5); ctx.closePath(); ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(9, -11.5); ctx.lineTo(11, -14.5); ctx.lineTo(11.8, -10); ctx.closePath(); ctx.fill();
+
+  // винт (размытие от вращения)
+  ctx.strokeStyle = 'rgba(50,60,80,0.5)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+  const pr = Math.sin(t * 40) * 10;
+  ctx.beginPath(); ctx.moveTo(34, -pr); ctx.lineTo(34, pr); ctx.stroke();
+  ctx.fillStyle = '#39445c';
+  ctx.beginPath(); ctx.arc(34, 0, 2.6, 0, TAU); ctx.fill();
+
+  // бомба в отсеке, пока не сброшена
+  if (pl.done < (pl.drops ? pl.drops.length : 4)) {
+    ctx.fillStyle = '#3a3f4d';
+    ctx.beginPath(); ctx.ellipse(-4, 10, 5, 3, 0, 0, TAU); ctx.fill();
+  }
+  ctx.restore();
+};
+
+/* положение курсора в долях от центра экрана (-0.5..0.5) — для прокрутки под авиаудар */
+Game.prototype.cursorNorm = function () {
+  if (!this.aim.screen) return null;
+  const r = canvas.getBoundingClientRect();
+  if (!r.width) return null;
+  return {
+    nx: (this.aim.screen.x - r.left) / r.width - 0.5,
+    ny: (this.aim.screen.y - r.top) / r.height - 0.5,
+  };
+};
+
+/* экранная точка курсора -> мировые координаты (с учётом прокрутки камеры) */
+Game.prototype.worldFromScreen = function (s) {
+  if (!s) return null;
+  const r = canvas.getBoundingClientRect();
+  if (!r.width) return null;
+  return {
+    x: clamp((s.x - r.left) * (VIEW_W / r.width) + this.cam.x, 0, WORLD_W),
+    y: clamp((s.y - r.top) * (VIEW_H / r.height) + this.cam.y, 0, WORLD_H),
+  };
+};
+
+Game.prototype.drawAimUI = function (ctx) {
+  if (this.state !== 'playing' || this.phase !== 'aim') return;
+  if (!this.canLocalControl()) return;
+  const c = this.activeCat();
+  if (!c || !c.alive) return;
+  const w = WEAPONS[this.selectedWeapon];
+  const power = this.aim.charging ? this.aim.power : 50;
+  const a = this.aim.angle;
+
+  /* авиаудар: прицел в точке клика по карте (следует за курсором даже при прокрутке) */
+  if (w.plane) {
+    const tgt = this.airTarget || this.worldFromScreen(this.aim.screen);
+    if (!tgt) return;
+    ctx.strokeStyle = this.aim.charging ? 'rgba(255,212,121,0.9)' : 'rgba(255,255,255,0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(tgt.x, tgt.y, 26, 0, TAU); ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(tgt.x - 36, tgt.y); ctx.lineTo(tgt.x + 36, tgt.y);
+    ctx.moveTo(tgt.x, tgt.y - 36); ctx.lineTo(tgt.x, tgt.y + 36);
+    ctx.stroke();
+    return;
+  }
+  /* пулемёт: веер пуль */
+  if (w.burst) {
+    ctx.strokeStyle = this.aim.charging ? 'rgba(255,212,121,0.8)' : 'rgba(255,255,255,0.4)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    for (const da of [-w.burst.spread, 0, w.burst.spread]) {
+      ctx.beginPath();
+      ctx.moveTo(c.x + Math.cos(a + da) * 26, c.y - 4 + Math.sin(a + da) * 26);
+      ctx.lineTo(c.x + Math.cos(a + da) * 160, c.y - 4 + Math.sin(a + da) * 160);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    return;
+  }
+
+  // пунктирная траектория (с учётом ветра)
+  const v = lerp(w.minV, w.maxV, power / 100);
+  let x = c.x + Math.cos(a) * 24, y = c.y - 4 + Math.sin(a) * 24;
+  let vx = Math.cos(a) * v, vy = Math.sin(a) * v;
+  const dt = 1 / 40;
+  ctx.fillStyle = this.aim.charging ? 'rgba(255,224,130,0.9)' : 'rgba(255,255,255,0.32)';
+  for (let i = 0; i < 90; i++) {
+    vx += this.wind * 30 * w.wind * dt;
+    vy += GRAV * w.grav * dt;
+    x += vx * dt; y += vy * dt;
+    if (this.terrain.isSolid(x, y)) break;
+    if (i % 5 === 0) {
+      ctx.beginPath(); ctx.arc(x, y, this.aim.charging ? 3.4 : 2.3, 0, TAU); ctx.fill();
+    }
+    if (x < -100 || x > WORLD_W + 100 || y > WORLD_H) break;
+  }
+
+  // стрелка орудия
+  const len = 34 + power * 0.9;
+  const ax = c.x + Math.cos(a) * len, ay = c.y - 4 + Math.sin(a) * len;
+  const col = this.aim.charging ? '#ffd479' : 'rgba(255,255,255,0.85)';
+  ctx.save();
+  ctx.strokeStyle = col; ctx.lineWidth = 4; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(c.x + Math.cos(a) * 20, c.y - 4 + Math.sin(a) * 20);
+  ctx.lineTo(ax, ay);
+  ctx.stroke();
+  ctx.fillStyle = col;
+  ctx.translate(ax, ay); ctx.rotate(a);
+  ctx.beginPath(); ctx.moveTo(11, 0); ctx.lineTo(-4, -6.5); ctx.lineTo(-4, 6.5); ctx.closePath(); ctx.fill();
+  ctx.restore();
+
+  // полоска силы
+  if (this.aim.charging) {
+    const bw = 56, bh = 7;
+    const bx = c.x - bw / 2, by = c.y - 56;
+    ctx.fillStyle = 'rgba(10,12,20,0.75)';
+    ctx.fillRect(bx - 1, by - 1, bw + 2, bh + 2);
+    const f = this.aim.power / 100;
+    ctx.fillStyle = f > 0.75 ? '#ff8f5c' : f > 0.4 ? '#ffd479' : '#9fd479';
+    ctx.fillRect(bx, by, bw * f, bh);
+  }
+};
+
+Game.prototype.drawParticles = function (ctx) {
+  for (const p of this.particles) {
+    const k = p.life / p.max;
+    const alpha = 1 - k;
+    ctx.save();
+    if (p.kind === 'flash') {
+      const r = Math.max(1, p.size * (0.5 + k * 0.9));
+      const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, r);
+      g.addColorStop(0, 'rgba(255,246,200,' + (0.9 * alpha).toFixed(3) + ')');
+      g.addColorStop(0.5, 'rgba(255,180,80,' + (0.5 * alpha).toFixed(3) + ')');
+      g.addColorStop(1, 'rgba(255,140,60,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
+    } else if (p.kind === 'smoke') {
+      ctx.globalAlpha = 0.35 * alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, TAU); ctx.fill();
+    } else if (p.kind === 'soul') {
+      ctx.globalAlpha = Math.min(1, alpha * 1.6);
+      this.drawGhost(ctx, p.x, p.y, p.size);
+    } else if (p.kind === 'fire') {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.size * (1 - k * 0.6)), 0, TAU); ctx.fill();
+    } else {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    }
+    ctx.restore();
+  }
+};
+
+Game.prototype.drawGhost = function (ctx, x, y, s) {
+  ctx.fillStyle = 'rgba(255,255,255,0.92)';
+  ctx.beginPath();
+  ctx.arc(x, y - s * 0.2, s * 0.55, Math.PI, 0);
+  ctx.lineTo(x + s * 0.55, y + s * 0.5);
+  ctx.quadraticCurveTo(x + s * 0.28, y + s * 0.28, x, y + s * 0.5);
+  ctx.quadraticCurveTo(x - s * 0.28, y + s * 0.72, x - s * 0.55, y + s * 0.5);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#5a5a72';
+  ctx.beginPath(); ctx.ellipse(x - s * 0.2, y - s * 0.25, s * 0.07, s * 0.11, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(x + s * 0.2, y - s * 0.25, s * 0.07, s * 0.11, 0, 0, TAU); ctx.fill();
+};
+
+Game.prototype.drawFloaters = function (ctx) {
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.font = 'bold 17px "Segoe UI", sans-serif';
+  for (const f of this.floaters) {
+    const k = f.life / f.max;
+    ctx.globalAlpha = k > 0.7 ? (1 - k) / 0.3 : 1;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(10,12,20,0.8)';
+    ctx.strokeText(f.text, f.x, f.y);
+    ctx.fillStyle = f.color;
+    ctx.fillText(f.text, f.x, f.y);
+  }
+  ctx.restore();
+};

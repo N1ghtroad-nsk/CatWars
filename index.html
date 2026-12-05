@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Кото-Войны 🐱 — Worms с котами</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🐱</text></svg>">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="720"></canvas>
+
+  <!-- ================= HUD ================= -->
+  <div id="hud" class="hidden">
+    <div id="hud-top">
+      <div class="team-panel" id="panel0">
+        <div class="team-name" id="name0">🔴 Команда</div>
+        <div class="cats-row" id="cats0"></div>
+      </div>
+      <div id="turn-box">
+        <div id="wind-box"><span id="wind-label">Ветер</span> <span id="wind-arrow">→</span> <span id="wind-val">0.0</span></div>
+        <div id="turn-name">—</div>
+        <div id="turn-timer">45</div>
+      </div>
+      <div class="team-panel right" id="panel1">
+        <div class="team-name" id="name1">🔵 Команда</div>
+        <div class="cats-row" id="cats1"></div>
+      </div>
+    </div>
+    <div id="hud-bottom">
+      <button id="btn-skip" class="btn small" title="Пропустить ход (Enter)">Пропустить ⏭</button>
+      <button id="btn-mute" class="btn small" title="Звук вкл/выкл">🔊</button>
+    </div>
+    <div id="wdock" title="Оружие: наведи мышью">
+      <div id="wdock-cur"><span id="wdock-icon">🐟</span><span id="wdock-name">Рыба</span></div>
+      <div id="wdock-list"></div>
+    </div>
+    <div id="toast" class="hidden"></div>
+  </div>
+
+  <!-- ================= MENU ================= -->
+  <div id="menu" class="overlay">
+    <div class="panel">
+      <h1>КОТО&#8209;ВОЙНЫ</h1>
+      <p class="subtitle">Пошаговая «Worms»-стратегия, где воюют… коты 🐟🧶🥛</p>
+
+      <label class="field">Твоё имя
+        <input id="inp-name" type="text" maxlength="16" placeholder="Барсик" value="Барсик">
+      </label>
+
+      <div class="btn-grid">
+        <button id="btn-ai" class="btn big">🤖 Против кота-бота</button>
+        <button id="btn-hotseat" class="btn big">🛋️ На одном клавиатуре</button>
+        <button id="btn-host" class="btn big">🌐 Создать комнату (WebRTC)</button>
+        <button id="btn-join" class="btn big">🔗 Подключиться по коду</button>
+      </div>
+
+      <label class="field">Сервер мультиплеера (IP или host:порт/путь)
+        <input id="inp-server" type="text" placeholder="пусто — публичный; напр. 192.168.1.50:9000/catwars">
+      </label>
+
+      <div id="join-box" class="hidden">
+        <label class="field">Код комнаты
+          <input id="inp-code" type="text" maxlength="8" placeholder="XXXX" style="text-transform:uppercase">
+        </label>
+        <button id="btn-do-join" class="btn">Подключиться</button>
+        <div id="join-status" class="status"></div>
+      </div>
+
+      <button id="btn-howto" class="btn tiny link">Как играть?</button>
+      <div id="howto" class="hidden howto-text">
+        <p><b>Ход:</b> наведи мышью на цель, <b>зажми ЛКМ</b> — зарядится сила (полоска), отпусти — выстрел.</p>
+        <p><b>Движение:</b> A/D или ←/→ — ходьба, W/↑/Пробел — прыжок. Ход не тратится, пока не выстрелишь!</p>
+        <p><b>Оружие:</b> 13 видов! Наведи мышью на правый край экрана — выпадет меню выбора
+        (или клавиши 1–9, 0 и Q/E). Есть рыба, клубок, молоко, тяжёлый корм, горшок,
+        заводная мышь, мятный шарик, мина, пулемёт, авиаудар, кластер, валерьяна и пузырь.</p>
+        <p><b>Ветер</b> сносит снаряды — смотри на стрелку. Enter — пропустить ход. Своих не обижай: урон и по отскоку!</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= LOBBY (host) ================= -->
+  <div id="lobby" class="overlay hidden">
+    <div class="panel">
+      <h2>Комната создана!</h2>
+      <p class="subtitle">Продиктуй другу этот код — он нажмёт «Подключиться по коду»:</p>
+      <div id="room-code">----</div>
+      <div id="lobby-status" class="status">Ждём кота-соперника…</div>
+      <button id="btn-lobby-back" class="btn tiny link">← Назад в меню</button>
+    </div>
+  </div>
+
+  <!-- ================= GAME OVER ================= -->
+  <div id="gameover" class="overlay hidden">
+    <div class="panel">
+      <h1 id="go-title">🏆 Победили …</h1>
+      <p id="go-sub" class="subtitle"></p>
+      <button id="btn-rematch" class="btn big">🔄 Реванш</button>
+      <button id="btn-menu" class="btn">В меню</button>
+      <div id="go-status" class="status"></div>
+    </div>
+  </div>
+
+  <!-- ================= DISCONNECTED ================= -->
+  <div id="conn-lost" class="overlay hidden">
+    <div class="panel">
+      <h2>😿 Связь потеряна</h2>
+      <p class="subtitle">Соперник отключился или соединение оборвалось.</p>
+      <button id="btn-lost-menu" class="btn">В меню</button>
+    </div>
+  </div>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="js/util.js"></script>
+<script src="js/terrain.js"></script>
+<script src="js/net.js"></script>
+<script src="js/game.js"></script>
+<script src="js/render.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>
