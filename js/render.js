@@ -430,6 +430,16 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
+    if (w.bazooka) {
+      // базука: векторная ракета, нос смотрит по вектору скорости (эмодзи 🚀
+      // не ориентировался по движению); при полёте влево переворот по вертикали
+      const ang = Math.atan2(p.vy || 0, p.vx || 1);
+      ctx.rotate(ang);
+      if (Math.cos(ang) < 0) ctx.scale(1, -1);
+      this.drawRocket(ctx, p);
+      ctx.restore();
+      continue;
+    }
     const tilt = clamp((p.vy || 0) / 700, -0.6, 0.6);
     ctx.rotate(tilt);
     if (p.kind === 'mouse' && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
@@ -591,6 +601,40 @@ Game.prototype.drawBug = function (ctx, p) {
   ctx.stroke();
   ctx.fillStyle = '#fff';
   ctx.beginPath(); ctx.arc(10, -2.5, 1.2, 0, TAU); ctx.fill();
+};
+
+/* векторная ракета базуки: нос по +x (вызывается уже в транслейте и
+   повёрнутая по вектору скорости — не транслируем и не крутим повторно) */
+Game.prototype.drawRocket = function (ctx, p) {
+  // корпус
+  ctx.fillStyle = '#d8dde6';
+  ctx.strokeStyle = '#8a93a3';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(-9, -3.5);
+  ctx.lineTo(4, -3.5);
+  ctx.quadraticCurveTo(10, -2, 12, 0);
+  ctx.quadraticCurveTo(10, 2, 4, 3.5);
+  ctx.lineTo(-9, 3.5);
+  ctx.closePath();
+  ctx.fill(); ctx.stroke();
+  // носовой конус
+  ctx.fillStyle = '#e05545';
+  ctx.beginPath();
+  ctx.moveTo(6, -2.6);
+  ctx.quadraticCurveTo(11, -1.4, 12.5, 0);
+  ctx.quadraticCurveTo(11, 1.4, 6, 2.6);
+  ctx.closePath(); ctx.fill();
+  // плавники
+  ctx.beginPath(); ctx.moveTo(-9, -3.5); ctx.lineTo(-12, -6.5); ctx.lineTo(-7.5, -1); ctx.closePath(); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-9, 3.5); ctx.lineTo(-12, 6.5); ctx.lineTo(-7.5, 1); ctx.closePath(); ctx.fill();
+  // иллюминатор
+  ctx.fillStyle = '#7fb2e5';
+  ctx.beginPath(); ctx.arc(1, 0, 1.8, 0, TAU); ctx.fill();
+  // хвостовое пламя (дрожит)
+  const fl = 4 + Math.sin(this.time * 40) * 1.6;
+  ctx.fillStyle = 'rgba(255,170,60,0.85)';
+  ctx.beginPath(); ctx.moveTo(-9, -2); ctx.lineTo(-9 - fl, 0); ctx.lineTo(-9, 2); ctx.closePath(); ctx.fill();
 };
 
 /* самолёт авиаудара: cartoon-борт с котом-пилотом и винтом */

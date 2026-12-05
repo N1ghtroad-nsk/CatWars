@@ -888,6 +888,14 @@ class Game {
         let boom = false, oob = false;
         for (let s = 0; s < steps && !boom && !oob; s++) {
           p.x += p.vx * sdt; p.y += p.vy * sdt;
+          // летящий жук, как бегущий, подбирает ящики припасов по пути
+          for (let ci = this.crates.length - 1; ci >= 0; ci--) {
+            const cr = this.crates[ci];
+            if (cr.landed && dist(p.x, p.y, cr.x, cr.y) < 30) {
+              this.crates.splice(ci, 1);
+              this.mouseTakeCrate(p, cr);
+            }
+          }
           if (this.terrain.isSolid(p.x, p.y)) boom = true;
           else if (p.y > OCEAN_Y + 6 && this._inWater(p.x, p.y)) boom = true;
           else if (p.x < -60 || p.x > WORLD_W + 60 || p.y < -260 || p.y > WORLD_H + 60) oob = true;
