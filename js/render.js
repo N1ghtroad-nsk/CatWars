@@ -408,31 +408,36 @@ Game.prototype.drawProjectiles = function (ctx) {
       continue;
     }
     if (p.kind === 'mouse') { this.drawMouse(ctx, p); ctx.restore(); continue; }
-    if (w.bug && p.st === 2) {
-      // супер-жук в полёте: корпус по вектору скорости, при полёте
-      // влево перевёрнутый — стоит ровно; штрихи скорости позади
-      const ang = Math.atan2(p.vy || 0, p.vx || 1);
-      ctx.rotate(ang);
-      if (Math.cos(ang) < 0) ctx.scale(1, -1);
-      ctx.strokeStyle = 'rgba(255,220,120,0.5)';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-14, -4); ctx.lineTo(-27, -4);
-      ctx.moveTo(-14, 4); ctx.lineTo(-25, 4);
-      ctx.stroke();
-      ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('🪲', 0, 1);
+    if (w.bug) {
+      // супер-жук: векторное тело; в полёте — корпус по вектору скорости,
+      // штрихи позади и взмахи крыльев
+      if (p.st === 2) {
+        const ang = Math.atan2(p.vy || 0, p.vx || 1);
+        ctx.rotate(ang);
+        if (Math.cos(ang) < 0) ctx.scale(1, -1);
+        ctx.strokeStyle = 'rgba(255,220,120,0.5)';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(-14, -4); ctx.lineTo(-27, -4);
+        ctx.moveTo(-14, 4); ctx.lineTo(-25, 4);
+        ctx.stroke();
+      } else {
+        ctx.rotate(clamp((p.vy || 0) / 700, -0.6, 0.6));
+        if (p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
+        if (p.face === -1) ctx.scale(-1, 1);
+      }
+      this.drawBug(ctx, p);
       ctx.restore();
       continue;
     }
     const tilt = clamp((p.vy || 0) / 700, -0.6, 0.6);
     ctx.rotate(tilt);
-    if ((p.kind === 'mouse' || p.kind === 'bug') && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
-    const sizes = { fish: 21, milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20, bug: 20 };
+    if (p.kind === 'mouse' && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
+    const sizes = { fish: 21, milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20 };
     ctx.font = (sizes[p.kind] || 21) + 'px serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    if ((p.kind === 'mouse' || p.kind === 'bug') && p.face === -1) ctx.scale(-1, 1);
+    if (p.kind === 'mouse' && p.face === -1) ctx.scale(-1, 1);
     ctx.fillText(w.icon, 0, 1);
     ctx.restore();
   }
@@ -532,6 +537,60 @@ Game.prototype.drawMouse = function (ctx, p) {
     ctx.beginPath(); ctx.arc(-3, -11, 2.2, 0, TAU); ctx.fill();
   }
   ctx.restore();
+};
+
+/* векторный супер-жук: на системах без эмодзи 🪲 тот превращается в
+   пустой квадрат, поэтому тело рисуем сами — купол надкрылий, голова,
+   усики, лапки (семенят при беге), в полёте — взмахи крыльев */
+Game.prototype.drawBug = function (ctx, p) {
+  const t = this.time;
+  const fly = p.st === 2;
+  const run = p.st === 1;
+  const swing = run ? Math.sin(t * 26) : 0;
+  ctx.lineCap = 'round';
+
+  // лапки
+  ctx.strokeStyle = '#20401f';
+  ctx.lineWidth = 1.6;
+  for (let i = -1; i <= 1; i++) {
+    const lx = i * 5;
+    const ph = swing * (i === 0 ? -2 : 2);
+    ctx.beginPath();
+    ctx.moveTo(lx, 2);
+    ctx.lineTo(lx - 3 + ph, 8);
+    ctx.stroke();
+  }
+
+  // крыло в полёте: полупрозрачное, трепещет
+  if (fly) {
+    ctx.save();
+    ctx.translate(-2, -5);
+    ctx.rotate(-0.6 + Math.sin(t * 42) * 0.5);
+    ctx.fillStyle = 'rgba(215,238,255,0.55)';
+    ctx.beginPath(); ctx.ellipse(0, -6, 3.5, 7.5, 0, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+
+  // надкрылья с швом и крапинками
+  ctx.fillStyle = '#2f7d3a';
+  ctx.strokeStyle = '#1d5426';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath(); ctx.ellipse(-1, -1, 9, 6.5, 0, 0, TAU); ctx.fill(); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-1, -7); ctx.lineTo(-1, 5); ctx.stroke();
+  ctx.fillStyle = '#1d5426';
+  ctx.beginPath(); ctx.arc(-4.5, -2, 1.6, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(3, 0.5, 1.4, 0, TAU); ctx.fill();
+
+  // голова, усики и глаз
+  ctx.fillStyle = '#264f2c';
+  ctx.beginPath(); ctx.arc(8.5, -1.5, 4, 0, TAU); ctx.fill();
+  ctx.strokeStyle = '#264f2c';
+  ctx.beginPath();
+  ctx.moveTo(10.5, -4); ctx.lineTo(13.5, -7);
+  ctx.moveTo(9.5, -5); ctx.lineTo(11.5, -8.5);
+  ctx.stroke();
+  ctx.fillStyle = '#fff';
+  ctx.beginPath(); ctx.arc(10, -2.5, 1.2, 0, TAU); ctx.fill();
 };
 
 /* самолёт авиаудара: cartoon-борт с котом-пилотом и винтом */

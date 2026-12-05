@@ -6,6 +6,9 @@ const VIEW_W = 1280, VIEW_H = 720;
 const CATS_PER_TEAM = 3;
 const TURN_TIME = 45;
 const GRAV = 900;
+// задержка камеры после затихания снарядов: игрок успевает оценить
+// последствия выстрела, прежде чем ход уйдёт противнику
+const CAM_HOLD_T = 2.0;
 const WALK_SPEED = 150;
 const JUMP_VY = -430;
 const COYOTE_T = 0.12;         // льгота прыжка после схода с края/склона (сек)
@@ -111,6 +114,7 @@ class Game {
     this.pendingOver = -1;       // победитель определён, ждём падения снарядов
     this.overDelay = 0;
     this.waitT = 0;
+    this.holdT = 0;      // задержка камеры между ходами
     this.aiT = 0;
     this.time = 0;
     this.seed = 1;
@@ -155,7 +159,7 @@ class Game {
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
-    this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0;
+    this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0;
     this.lastIdx = [-1, -1];
     this.selectedWeapon = 0;
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
@@ -1068,7 +1072,15 @@ class Game {
     if (this.phase === 'flight' && !liveShots &&
         this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0) {
       this.waitT += dt;
-      if (this.waitT > 0.85) this.passTurn();
+      if (this.waitT > 0.85) {
+        // всё затихло: держим камеру на месте пару секунд, пока игрок
+        // разглядывает воронку, и только потом передаём ход
+        if (this.holdT === 0) this.holdT = CAM_HOLD_T;
+        this.holdT -= dt;
+        if (this.holdT <= 0) { this.holdT = 0; this.passTurn(); }
+      }
+    } else if (this.holdT > 0) {
+      this.holdT = 0; // обстановка поменялась — камеру не морозим
     }
   }
 
@@ -1515,6 +1527,7 @@ class Game {
 
   updateGuest(dt) {
     this.updateCharge(dt); // заряд силы растёт и у гостя (иначе выстрел всегда минимальный)
+    if (this.holdT > 0) this.holdT = Math.max(0, this.holdT - dt);
     const k = Math.min(1, dt * 14);
     for (const c of this.cats) {
       c.x += (c.tx - c.x) * k;
@@ -1545,6 +1558,7 @@ class Game {
 
   updateCamera(dt) {
     if (this.state === 'menu' || !this.terrain) return;
+    if (this.holdT > 0) return; // между ходами камера стоит на месте
     /* авиаудар/лава: камера следует за прицелом, а не за котом —
        пропорциональная прокрутка карты за мышью: скорость ∝ отклонению курсора от центра */
     if ((WEAPONS[this.selectedWeapon].plane || WEAPONS[this.selectedWeapon].lava) && this.phase === 'aim' && this.canLocalControl()) {
@@ -1720,6 +1734,7 @@ class Game {
       tt: this.turnTeam, ti: this.turnIdx,
       tl: Math.max(0, Math.ceil(this.timer)),
       po: this.pendingOver,
+      hd: this.holdT > 0 ? 1 : 0, // камера держит между ходами — гость морозит тоже
       c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0]),
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
@@ -1742,6 +1757,9 @@ class Game {
     this.turnTeam = m.tt; this.turnIdx = m.ti;
     this.timer = m.tl;
     this.pendingOver = m.po;
+    // задержка камеры между ходами синхронизируется с хоста: пока hd=1,
+    // камера гостя стоит на месте, иначе она перескочила бы на следующего кота
+    if (m.hd) { if (this.holdT <= 0) this.holdT = CAM_HOLD_T; } else this.holdT = 0;
     for (const a of m.c) {
       const c = this.catAt(a[0], a[1]);
       if (!c) continue;

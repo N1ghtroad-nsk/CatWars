@@ -253,6 +253,9 @@ html, body {
   color: #fff;
 }
 .witem .ic { font-size: 22px; line-height: 1; }
+/* векторная иконка жука: картинка того же размера, что эмодзи-иконки */
+.witem img.ic { width: 22px; height: 22px; }
+#wdock-cur #wdock-icon img, .t-h img { width: 18px; height: 18px; vertical-align: -3px; }
 .witem .k {
   position: absolute; left: 3px; top: 2px;
   font-size: 9px; color: #77839f;

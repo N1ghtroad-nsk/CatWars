@@ -118,9 +118,30 @@ function updateWeaponTip() {
   const w = WEAPONS[tipIdx];
   const c = game.cats.length ? game.activeCat() : null;
   const n = c ? c.ammo[tipIdx] : w.ammo;
-  wdockTip.innerHTML = '<div class="t-h"><span>' + w.icon + '</span> ' + w.name + '</div>' +
+  wdockTip.innerHTML = '<div class="t-h">' + iconHTML(w, '') + ' ' + w.name + '</div>' +
     '<div class="t-hint">' + w.hint + '</div>' +
     '<div class="t-am">Заряды: ' + (n === Infinity ? '∞' : String(Math.max(0, n | 0))) + '</div>';
+}
+/* векторный жук для UI: эмодзи 🪲 на части систем превращается в пустой
+   квадрат, поэтому иконка — инлайновый SVG (data-URI) */
+const BUG_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+  '<g fill="none" stroke="#20401f" stroke-width="1.5" stroke-linecap="round">' +
+  '<path d="M8 15l-2 4M12 16v4M16 15l2 4"/></g>' +
+  '<ellipse cx="11" cy="11" rx="8" ry="6" fill="#2f7d3a" stroke="#1d5426" stroke-width="1.2"/>' +
+  '<path d="M11 5.5v11" fill="none" stroke="#1d5426" stroke-width="1.2"/>' +
+  '<circle cx="7" cy="10" r="1.5" fill="#1d5426"/>' +
+  '<circle cx="14.5" cy="12.5" r="1.3" fill="#1d5426"/>' +
+  '<circle cx="19.5" cy="9.5" r="3.5" fill="#264f2c"/>' +
+  '<g fill="none" stroke="#264f2c" stroke-width="1.3" stroke-linecap="round">' +
+  '<path d="M21 6.5l2.2-2M19.8 6l1.6-3"/></g>' +
+  '<circle cx="20.8" cy="9" r="1.1" fill="#fff"/></svg>';
+const BUG_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(BUG_SVG);
+
+/* иконка оружия: у жука — картинка, у остальных — символ эмодзи */
+function iconHTML(w, cls) {
+  const cl = cls ? ' class="' + cls + '"' : '';
+  return w.bug ? '<img' + cl + ' src="' + BUG_ICON_SRC + '" alt="Супер-жук">' :
+    '<span' + cl + '>' + w.icon + '</span>';
 }
 function buildWeaponDock() {
   hideWeaponTip();
@@ -129,7 +150,7 @@ function buildWeaponDock() {
     const b = document.createElement('button');
     b.className = 'witem';
     const keyHint = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
-    b.innerHTML = '<span class="ic">' + w.icon + '</span>' +
+    b.innerHTML = iconHTML(w, 'ic') +
       '<b class="ct"></b>' +
       (keyHint ? '<span class="k">' + keyHint + '</span>' : '');
     b.addEventListener('click', () => selectWeapon(i));
@@ -168,7 +189,7 @@ function refreshWeaponBtns() {
     items[i].classList.toggle('out', !(n > 0));
   }
   const w = WEAPONS[game.selectedWeapon];
-  $('wdock-icon').textContent = w.icon;
+  $('wdock-icon').innerHTML = iconHTML(w, '');
   $('wdock-name').textContent = w.name;
   if (tipIdx >= 0) updateWeaponTip(); // подсказка открыта — обновить заряды в ней
 }
