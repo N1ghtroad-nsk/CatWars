@@ -15,6 +15,7 @@ Game.prototype.render = function () {
     ctx.translate(Math.round(-this.cam.x + this.shakeX), Math.round(-this.cam.y + this.shakeY));
     ctx.drawImage(this.terrain.canvas, 0, 0);
     this.drawOceanFront(ctx);
+    this.drawBridge(ctx);
     this.drawCats(ctx);
     this.drawProjectiles(ctx);
     this.drawAimUI(ctx);
@@ -103,6 +104,44 @@ Game.prototype.drawOceanFront = function (ctx) {
       if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
     }
     ctx.stroke();
+  }
+};
+
+/* деревянный мост: перила, столбики и опоры рисуются поверх настила
+   (bridgeTop из terrain). Где настил съеден взрывом — там же исчезают
+   и перила с опорами, картинка остаётся честной. Вызывается внутри
+   world-трансляции, после тонировки океана. */
+Game.prototype.drawBridge = function (ctx) {
+  const t = this.terrain;
+  if (!t || !t.bridgeTop) return;
+  const bt = t.bridgeTop, w = t.w;
+  const x0 = Math.max(0, Math.floor((this.cam.x - 60) / 8) * 8);
+  const x1 = Math.min(w - 1, this.cam.x + VIEW_W + 60);
+  let x = x0;
+  while (x <= x1) {
+    if (bt[x] < 0) { x++; continue; }
+    let xe = x;
+    while (xe + 1 <= x1 && bt[xe + 1] >= 0) xe++;
+    // опоры: колышки-сваи в воде под настилом
+    ctx.fillStyle = '#3f2c1a';
+    for (let px = x + 10; px < xe - 6; px += 46) {
+      if (!t.isSolid(px, bt[px] + 6)) continue;
+      ctx.fillRect(px - 3, bt[px] + 12, 6, 120);
+    }
+    // тень-низ деки и перила вдоль пролёта
+    for (let cx = x; cx <= xe; cx++) {
+      const top = bt[cx];
+      if (!t.isSolid(cx, top + 6)) continue;   // пробоина — перил тут нет
+      ctx.fillStyle = 'rgba(0,0,0,0.28)';
+      ctx.fillRect(cx, top + 12, 1, 3);
+      ctx.fillStyle = '#7a5230';
+      ctx.fillRect(cx, top - 26, 1, 3);
+      if ((cx - x) % 18 === 0) {               // столбик перил
+        ctx.fillStyle = '#5d3f24';
+        ctx.fillRect(cx, top - 26, 3, 27);
+      }
+    }
+    x = xe + 1;
   }
 };
 

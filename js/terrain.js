@@ -52,6 +52,7 @@ class Terrain {
       pnoise[i] = rng() < 0.03 ? 1 : 0;
     }
     this.botY = new Int16Array(w);   // глубина основания острова (0 — пролив)
+    this.bridgeSpans = [];           // пролёты мостов [x0, x1] — под запретом для грибов/безделушек
 
     // океан: карта — архипелаг. Остров = выпуклость presence p(x) в [0,1];
     // земля появляется только там, где поверхность выходит из-под воды,
@@ -139,6 +140,7 @@ class Terrain {
     // маска воды + слои океана (рисуются до/после ландшафта)
     this.computeWater();
     this._buildOceanLayers();
+    this.computeBridges();
 
     this.ctx.putImageData(this.imageData, 0, 0);
   }
@@ -201,7 +203,12 @@ class Terrain {
         // небом, а пещеры под землёй получают затемнение от surfaceRef.
         // Корка пещеры не пострадает: поверхность всегда ≥671, значит
         // b1 корки (верх пещеры) > 640 — под тест не попадает.
-        if (b1 - t1 <= 240 && b1 <= 640) continue;
+        const thin = b1 - t1;
+        if (thin <= 240 && b1 <= 640) continue;      // плита в небе (парящий остров)
+        // деревянный настил моста: тонкий и под ним вода — пустота под
+        // настилом остаётся небом, а не подземьем
+        const wm = this.waterMask;
+        if (wm && thin <= 20 && wm[Math.max(b1 + 14, OCEAN_Y + 20) * w + x]) continue;
         r = t1;
         break;
       }
@@ -382,16 +389,22 @@ class Terrain {
     }
   }
 
-  /* мост между берегами l1 и r0: дека-плита с арочным пролётом снизу,
-     береговые подсыпки-рампы, чтобы зайти на мост без ступени >30 px */
+  onBridge(x) {
+    const sp = this.bridgeSpans;
+    if (!sp) return false;
+    for (let i = 0; i < sp.length; i++) if (x >= sp[i][0] && x <= sp[i][1]) return true;
+    return false;
+  }
+
+  /* мост между берегами l1 и r0: деревянный настил-дека с лёгкой аркой
+     вверх, береговые подсыпки-рампы (ступень ≤30 px); перила и опоры
+     дорисовывает render.drawBridge по bridgeTop */
   _buildBridge(rng, l1, r0) {
     const { w, surfaceY: surf } = this;
     const data = this.data;
     const dL = Math.min(surf[l1], OCEAN_Y - 46);
     const dR = Math.min(surf[r0], OCEAN_Y - 46);
     const crown = 26 + rng() * 18;
-    const thick = 62 + ((rng() * 8) | 0);
-    const rise = 24 + rng() * 22;
     const topAt = t => {
       const ss = t * t * (3 - 2 * t);
       return Math.round(dL + (dR - dL) * ss - Math.sin(t * Math.PI) * crown);
@@ -434,14 +447,57 @@ class Terrain {
     if (surf[xl] < DRY) ramp(xl, l1, dL);
     const xr = dryFwd(r0);
     if (surf[xr] < DRY) ramp(xr, r0, dR);   // высота деки — у берега r0
-    // плита пролёта
+    // настил пролёта: тонкая деревянная дека (12 px) с лёгкой аркой вверх —
+    // под ней открытая вода, перила и опоры дорисовывает render.drawBridge
     const gapW = r0 - l1 - 1;
     for (let x = l1 + 1; x <= r0 - 1; x++) {
       const t = (x - l1 - 1) / Math.max(1, gapW - 1);
       const top = topAt(t);
-      const bot = top + thick - Math.round(Math.sin(t * Math.PI) * rise);
-      paint(x, top, bot);
+      for (let y = top; y <= top + 11; y++) {
+        const i = (y * w + x) << 2;
+        const v = (x * 11 + y * 5) % 14;
+        if (x % 14 === 0) {   // шов между досками
+          data[i] = 94; data[i + 1] = 62; data[i + 2] = 36;
+        } else {
+          data[i] = 128 + v; data[i + 1] = 86 + ((v * 0.7) | 0); data[i + 2] = 52 + ((v * 0.4) | 0);
+        }
+        data[i + 3] = 255;
+      }
       surf[x] = top;
+    }
+    this.bridgeSpans.push([l1, r0]);
+  }
+
+  /* bridgeTop[x] — вершина деревянного настила моста (иначе -1).
+     Вычисляется из пикселей: дека тонкая (≤16 px) и под ней вода маски.
+     Одинаково на хосте и у гостя после PNG-декода — render опирается на
+     неё, чтобы рисовать перила и опоры ровно там, где есть настил. */
+  computeBridges() {
+    const { w, h, data, waterMask } = this;
+    const top = this.bridgeTop = new Int16Array(w).fill(-1);
+    if (!waterMask) return;
+    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] > 100;
+    for (let x = 0; x < w; x++) {
+      let y = 0;
+      while (y < h && !solidAt(x, y)) y++;
+      const t1 = y;
+      let y2 = y;
+      while (y2 < h && solidAt(x, y2)) y2++;
+      const thick = y2 - t1;
+      if (thick === 0 || thick > 16) continue;          // берега/корка — не дека
+      // под настилом — воздух до воды: проверяем воду на фиксированной глубине
+      if (y2 >= h || !waterMask[Math.max(y2 + 14, OCEAN_Y + 20) * w + x]) continue;
+      top[x] = t1;
+    }
+    // одиночные колонки у кромки острова — ложные срабатывания: оставляем
+    // только непрерывные пролёты от 30 колонок
+    let x = 0;
+    while (x < w) {
+      if (top[x] < 0) { x++; continue; }
+      let x1 = x;
+      while (x1 + 1 < w && top[x1 + 1] >= 0) x1++;
+      if (x1 - x + 1 < 30) for (let k = x; k <= x1; k++) top[k] = -1;
+      x = x1 + 1;
     }
   }
 
@@ -689,6 +745,7 @@ class Terrain {
     for (let att = 0; att < 8; att++) {
       const cx = (w * (0.34 + rng() * 0.30)) | 0;
       const xi = clamp(cx, 0, w - 1);
+      if (this.onBridge(cx - 90) || this.onBridge(cx) || this.onBridge(cx + 90)) continue;   // шляпка не нависает на мост
       const gy = this.groundY(cx, 0, h);
       if (gy === null || gy > surf[xi] + 20) continue;
       this._stampMushroom(rng, cx, gy);
@@ -731,6 +788,7 @@ class Terrain {
       for (let att = 0; att < 26; att++) {
         const x = zx0 + rng() * (zx1 - zx0);
         if (placed.some(p => Math.abs(p - x) < 130)) continue;
+        if (this.onBridge(x - 48) || this.onBridge(x) || this.onBridge(x + 48)) continue;
         const roll = rng();
         const kind = roll < 0.28 ? 'lotok' : roll < 0.52 ? 'stolb' : roll < 0.78 ? 'mysh' : 'myach';
         const gy = this.groundY(x, 0, h);
@@ -913,6 +971,7 @@ Terrain.fromPNG = function (buf, w = WORLD_W, h = WORLD_H) {
       t.props = [];
       t.computeWater();
       t._buildOceanLayers();
+      t.computeBridges();
       res(t);
     };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('не удалось декодировать PNG')); };
