@@ -351,7 +351,7 @@ class Game {
   /* припасы: +1 заряд оружию из ящика (содержимое определено при сбросе;
      рыба и балка в ящики не попадают). За фазу припасов падает не больше
      одного ящика. */
-  takeCrate(cat, cr) {
+  takeCrate(cat, cr, byName) {
     const got = [];
     const wi = cr.w;
     if (wi !== undefined && WEAPONS[wi] && WEAPONS[wi].ammo !== Infinity) {
@@ -359,11 +359,21 @@ class Game {
       cat.ammo[wi] = (cat.ammo[wi] | 0) + 1;
       this.net.pendingAmmo.push([cat.team * CATS_PER_TEAM + cat.idx, wi, cat.ammo[wi]]);
     }
-    this.toast(cat.name + ': ящик! ' + (got.length ? WEAPONS[wi].name + ' +1' : 'пусто'));
+    const who = byName || cat.name; // мышь «подбирает» — тост от её имени
+    this.toast(who + ': ящик! ' + (got.length ? WEAPONS[wi].name + ' +1' : 'пусто'));
     this.spawnParticles('puff', cr.x, cr.y, 8);
     Sfx.win();
-    this.pushEvent({ k: 'crate', x: cr.x | 0, y: cr.y | 0, nm: cat.name, got });
+    this.pushEvent({ k: 'crate', x: cr.x | 0, y: cr.y | 0, nm: who, got });
     if (this.phase === 'supply') this.supplyEndT = 0.9; // кот подобрал — ход можно начинать
+  }
+
+  /* мышь дотронулась до ящика по дороге: привозит его хозяину (если
+     хозяин не дожил — ближайшему живому своей команды) */
+  mouseTakeCrate(p, cr) {
+    let cat = p.ownerIdx !== undefined ? this.catAt(p.owner, p.ownerIdx) : null;
+    if (!cat || !cat.alive) cat = this.cats.find(c => c.team === p.owner && c.alive);
+    if (cat) this.takeCrate(cat, cr, 'Заводная мышь');
+    else this.spawnParticles('puff', cr.x, cr.y, 8);
   }
 
   /* ---------- ходы ---------- */
@@ -526,7 +536,7 @@ class Game {
       kind: w.key, w: weaponIdx,
       x: c.x + Math.cos(angle) * 24, y: c.y - 4 + Math.sin(angle) * 24,
       vx: Math.cos(angle) * v, vy: Math.sin(angle) * v,
-      fuse: (w.runner || w.mine || w.cuke) ? 0 : w.fuse, owner: team, t: 0, st: 0,
+      fuse: (w.runner || w.mine || w.cuke) ? 0 : w.fuse, owner: team, ownerIdx: c.idx, t: 0, st: 0,
     });
     c.face = Math.cos(angle) >= 0 ? 1 : -1;
     this.phase = 'flight';
@@ -822,6 +832,14 @@ class Game {
         const gy2 = this.terrain.groundY(p.x, p.y - 4, 46);
         if (gy2 === null || gy2 - p.y > 44) p.st = 0; // свалилась с обрыва
         else p.y = gy2 - 5;
+        // по дороге подбирает ящики припасов — везёт заряд хозяину
+        for (let ci = this.crates.length - 1; ci >= 0; ci--) {
+          const cr = this.crates[ci];
+          if (cr.landed && dist(p.x, p.y, cr.x, cr.y) < 30) {
+            this.crates.splice(ci, 1);
+            this.mouseTakeCrate(p, cr);
+          }
+        }
         let boom = false;
         for (const c of this.cats) {
           if (c.alive && dist(p.x, p.y, c.x, c.y) < c.r + 10) { boom = true; break; }
