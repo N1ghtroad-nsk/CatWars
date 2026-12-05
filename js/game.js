@@ -115,6 +115,7 @@ class Game {
     this.overDelay = 0;
     this.waitT = 0;
     this.holdT = 0;      // задержка камеры между ходами
+    this.camFree = false; // камера свободна: стоит на месте взрыва до ввода игрока
     this.aiT = 0;
     this.time = 0;
     this.seed = 1;
@@ -159,7 +160,7 @@ class Game {
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
-    this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0;
+    this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false;
     this.lastIdx = [-1, -1];
     this.selectedWeapon = 0;
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
@@ -283,6 +284,7 @@ class Game {
       this.turnCount = 0; this.crateWait = this._rollCrateWait();
       this.phase = 'supply';
       this.supplyPhaseT = 0; this.supplyEndT = 0;
+      this.camFree = false; // самолёт развозки — новый исполнитель действия
       this.spawnSupplyPlane();
     } else {
       this.nextTurn(false);
@@ -457,6 +459,7 @@ class Game {
   /* авторитет — хост (и одиночная игра): красим пиксели и рассылаем
      операцию гостю; гость шлёт координаты вводом {k:'build'} */
   placeBeam(wx, wy, ang) {
+    this.camFree = false;
     if (!this.terrain) return false;
     if (this.state !== 'playing' || this.phase !== 'aim') return false;
     const c = this.activeCat();
@@ -478,6 +481,7 @@ class Game {
   /* ---------- выстрел ---------- */
 
   tryFire(team, angle, power, weaponIdx) {
+    this.camFree = false; // выстрел — камера уже не свободна
     if (this.state !== 'playing' || this.phase !== 'aim' || this.turnTeam !== team) return false;
     const c = this.activeCat();
     if (!c || !c.alive || c.lockT > 0) return false;
@@ -705,6 +709,7 @@ class Game {
       else { dir = this.net.guestDir; jump = this.net.guestJump; }
     }
     if (c.lockT > 0) { dir = 0; jump = false; }
+    if (dir !== 0 || jump) this.camFree = false; // тронул управление — камера возвращается
     c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, (c.onGround ? 10 : 3) * dt);
     if (dir !== 0) c.face = dir;
     // буфер нажатия + coyote time: на склоне кот часто «микро-в воздухе»,
@@ -1074,8 +1079,9 @@ class Game {
       this.waitT += dt;
       if (this.waitT > 0.85) {
         // всё затихло: держим камеру на месте пару секунд, пока игрок
-        // разглядывает воронку, и только потом передаём ход
-        if (this.holdT === 0) this.holdT = CAM_HOLD_T;
+        // разглядывает воронку, и только потом передаём ход; камера
+        // остаётся на месте взрыва и после перехода (camFree)
+        if (this.holdT === 0) { this.holdT = CAM_HOLD_T; this.camFree = true; }
         this.holdT -= dt;
         if (this.holdT <= 0) { this.holdT = 0; this.passTurn(); }
       }
@@ -1558,7 +1564,7 @@ class Game {
 
   updateCamera(dt) {
     if (this.state === 'menu' || !this.terrain) return;
-    if (this.holdT > 0) return; // между ходами камера стоит на месте
+    if (this.holdT > 0 || this.camFree) return; // камера стоит на месте взрыва
     /* авиаудар/лава: камера следует за прицелом, а не за котом —
        пропорциональная прокрутка карты за мышью: скорость ∝ отклонению курсора от центра */
     if ((WEAPONS[this.selectedWeapon].plane || WEAPONS[this.selectedWeapon].lava) && this.phase === 'aim' && this.canLocalControl()) {
@@ -1735,6 +1741,7 @@ class Game {
       tl: Math.max(0, Math.ceil(this.timer)),
       po: this.pendingOver,
       hd: this.holdT > 0 ? 1 : 0, // камера держит между ходами — гость морозит тоже
+      cf: this.camFree ? 1 : 0,   // камера свободна (стоит на месте взрыва)
       c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0]),
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
@@ -1760,6 +1767,7 @@ class Game {
     // задержка камеры между ходами синхронизируется с хоста: пока hd=1,
     // камера гостя стоит на месте, иначе она перескочила бы на следующего кота
     if (m.hd) { if (this.holdT <= 0) this.holdT = CAM_HOLD_T; } else this.holdT = 0;
+    this.camFree = !!m.cf;
     for (const a of m.c) {
       const c = this.catAt(a[0], a[1]);
       if (!c) continue;
