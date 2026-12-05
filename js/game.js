@@ -259,6 +259,14 @@ class Game {
      и таймер не тикает: applyCatControl/tryFire/таймер закрыты фазой aim. */
   passTurn() {
     this.turnCount++;
+    // огурцы стареют с ходами: черствеют и исчезают, пока лежат
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (WEAPONS[p.w].cuke && p.st === 2 && --p.fuse <= 0) {
+        this.spawnParticles('puff', p.x, p.y, 3);
+        this.projectiles.splice(i, 1);
+      }
+    }
     if (this.turnCount >= this.crateWait) {
       this.turnCount = 0; this.crateWait = this._rollCrateWait();
       this.phase = 'supply';
@@ -518,7 +526,7 @@ class Game {
       kind: w.key, w: weaponIdx,
       x: c.x + Math.cos(angle) * 24, y: c.y - 4 + Math.sin(angle) * 24,
       vx: Math.cos(angle) * v, vy: Math.sin(angle) * v,
-      fuse: (w.runner || w.mine) ? 0 : w.fuse, owner: team, t: 0, st: 0,
+      fuse: (w.runner || w.mine || w.cuke) ? 0 : w.fuse, owner: team, t: 0, st: 0,
     });
     c.face = Math.cos(angle) >= 0 ? 1 : -1;
     this.phase = 'flight';
@@ -662,6 +670,7 @@ class Game {
     if (this.phase !== 'aim' || this.state !== 'playing') return;
     const c = this.activeCat();
     if (!c || !c.alive) return;
+    if (c.panic) { this.keyJump = false; this.net.guestJump = false; return; } // в панике кот не слушается
     let dir = 0, jump = false;
     const t = this.turnTeam;
     if (this.mode === 'ai') { if (t === 0) { dir = this.keyDir; jump = this.keyJump; } }
@@ -688,6 +697,12 @@ class Game {
   updateCats(dt) {
     for (const c of this.cats) {
       if (!c.alive) continue;
+      // паника от огурца: бежит прочь от точки, не думая о прыжках и воде
+      if (c.panic) {
+        c.vx = c.panic.dir * c.panic.spd;
+        c.face = c.panic.dir;
+        c.panic.t -= dt;
+      }
       c.hurtT = Math.max(0, c.hurtT - dt);
       c.lockT = Math.max(0, c.lockT - dt);
       c.blinkT -= dt;
@@ -699,6 +714,7 @@ class Game {
       if (c.vy > 1500) c.vy = 1500;
 
       // горизонталь + стенки + ступеньки
+      const ox = c.x;
       let nx = c.x + c.vx * dt;
       const sdir = c.vx > 0 ? 1 : c.vx < 0 ? -1 : 0;
       if (sdir !== 0) {
@@ -711,6 +727,10 @@ class Game {
         }
       }
       c.x = clamp(nx, c.r + 2, WORLD_W - c.r - 2);
+      if (c.panic) {
+        c.panic.left -= Math.abs(c.x - ox); // паника проходит по пробегу
+        if (c.panic.left <= 0 || c.panic.t <= 0) c.panic = null;
+      }
 
       // вертикаль
       let ny = c.y + c.vy * dt;
@@ -827,6 +847,19 @@ class Game {
         continue;
       }
 
+      /* огурец лежит и пугает ЛЮБОГО кота в зоне: кот убегает в панике,
+         огурец исчезает (fuse здесь же живёт как счётчик оставшихся ходов) */
+      if (w.cuke && p.st === 2) {
+        if (p.grace > 0) p.grace -= dt;
+        else {
+          for (const c of this.cats) {
+            if (c.alive && dist(p.x, p.y, c.x, c.y) < w.zone) { this.scareCat(c, p, w); dead = true; break; }
+          }
+        }
+        if (dead) this.projectiles.splice(i, 1);
+        continue;
+      }
+
       /* поле: мятный шарик тянет, пузырь распихивает */
       if (w.field && p.st === 3) {
         for (const c of this.cats) {
@@ -918,6 +951,7 @@ class Game {
         for (const c of this.cats) {
           if (c.alive && dist(nx, ny, c.x, c.y) < c.r + 8) {
             if (w.field && !p.st) { this.armField(p, w); stop = true; }
+            else if (w.cuke) { this.scareCat(c, p, w); dead = true; } // кот снёс огурец в полёте — тот же испуг
             else { this.impactProjectile(p, c); dead = true; }
             break;
           }
@@ -940,8 +974,8 @@ class Game {
           } else p.y = ny;
           if (bounced && speed > 120) { Sfx.bounce(); this.spawnParticles('puff', p.x, p.y, 2); }
           if (p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8)) p.vx *= Math.max(0, 1 - 2.2 * sdt);
-          // отскакал(а) пару раз и затихла — мина ложится на землю
-          if (w.mine && !p.st && p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8) && Math.abs(p.vx) < 150) {
+          // отскакал(а) пару раз и затихла — мина (или огурец) ложится на землю
+          if ((w.mine || w.cuke) && !p.st && p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8) && Math.abs(p.vx) < 150) {
             this.armMine(p, w); stop = true;
           }
         } else {
@@ -968,7 +1002,7 @@ class Game {
     }
     // лежащая мина не держит ход: передача после затихания её отскоков;
     // самолёт-развозка тоже не держит — он летит поперёк карты независимо от хода
-    const liveShots = this.projectiles.some(p => !(WEAPONS[p.w].mine && p.st === 2));
+    const liveShots = this.projectiles.some(p => !((WEAPONS[p.w].mine || WEAPONS[p.w].cuke) && p.st === 2));
     const busyPlanes = this.planes.some(pl => pl.kind !== 'supply');
     if (this.phase === 'flight' && !liveShots &&
         this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0) {
@@ -998,8 +1032,21 @@ class Game {
     p.fuse = 0;
     p.t = 0; // счётчик жизни начинается заново: старая мина не исчезнет после откидывания
     p.grace = 0.4; // передозащита: не взрывается в ту же миллисекунду, как лёг
+    if (w.cuke) p.fuse = 5; // огурец: fuse — счётчик оставшихся ходов (5)
     this.spawnParticles('dirt', p.x, p.y + 4, 5);
     Sfx.bounce();
+  }
+
+  /* кот наткнулся на огурец: паника — бежит прочь, не пытаясь прыгать;
+     упал в воду — так упал; сам огурец при срабатывании исчезает */
+  scareCat(c, p, w) {
+    c.panic = { dir: c.x >= p.x ? 1 : -1, left: w.panicDist, t: 2.5, spd: w.panicSpd };
+    c.jumpBufT = 0;
+    c.lockT = 0;
+    c.sleeping = false; // испуганное просыпается
+    this.addFloater(c.x, c.y - 34, 'Мя-а!?!', '#ff7a5e');
+    this.spawnParticles('puff', p.x, p.y - 2, 5);
+    Sfx.meow(2.3, 0.12, 0.12);
   }
 
   /* сработавшая мина завершает текущий ход */
@@ -1085,6 +1132,13 @@ class Game {
       const fp = { kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 };
       this.projectiles.push(fp);
       this.armField(fp, w);
+    } else if (w && w.cuke) { // огурец из ящика: ложится страшилкой на землю
+      const fp = { kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, owner: 0, t: 0, st: 2, fuse: 5, grace: 0.4 };
+      const gy = this.terrain.groundY(cr.x, cr.y, 30);
+      if (gy !== null) fp.y = gy - 4;
+      this.projectiles.push(fp);
+      this.spawnParticles('dirt', cr.x, cr.y + 4, 5);
+      Sfx.bounce();
     } else if (w) {
       this.impactProjectile({ kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 }, null);
     }
@@ -1136,7 +1190,7 @@ class Game {
     /* лежащую мину откидывает взрывной волной */
     for (const p of this.projectiles) {
       const pw = WEAPONS[p.w];
-      if (!pw.mine || p.st !== 2) continue;
+      if ((!pw.mine && !pw.cuke) || p.st !== 2) continue;
       const d = dist(x, y, p.x, p.y);
       const reach = w.radius + 60;
       if (d > reach) continue;
@@ -1355,7 +1409,7 @@ class Game {
         // иначе за последним ЛЕТЯЩИМ снарядом; лежащая мина камеру не удерживает
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
           const q = this.projectiles[i];
-          if (WEAPONS[q.w].mine && q.st === 2) continue;
+          if ((WEAPONS[q.w].mine || WEAPONS[q.w].cuke) && q.st === 2) continue;
           f = q; break;
         }
         f = f || this.activeCat();

@@ -14,7 +14,7 @@
  * setWeaponsTable() и использует только в рамках этой партии — локальный
  * файл при этом не переписывается.
  *
- * Необязательные поля (burst/plane/cluster/field/heal/runner/mine/ai)
+ * Необязательные поля (burst/plane/cluster/field/heal/runner/mine/cuke/ai)
  * ставятся только нужному оружию; числовые поля при отсутствии получат
  * нули/единицы в normalizeWeapons (game.js). Горячие клавиши 1–9, 0 —
  * это позиции в таблице. */
@@ -41,4 +41,8 @@ const WEAPONS_DATA = [
   // радиусе (можно сманить врагов в воду). ИИ не использует (нет флага ai)
   { key: 'pointer',  name: 'Лазерная указка', icon: '🔦', hint: 'точка-приманка тянет котов', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
     pointer: 1, dotR: 110, dotT: 4, dotSpeed: 240, pull: 1000, ammo: 4 },
+  // огурец-страшилка: бросается как мина (отскакивает и ложится), лежит 5 ходов;
+  // кот, вошедший в зону, пугается и убегает прочь, не думая о прыжках и воде
+  { key: 'cuke',     name: 'Огурец',          icon: '🥒', hint: 'лежит 5 ходов; кот в зоне убегает', minV: 280, maxV: 760, grav: 1.0, wind: 0.5, radius: 0, dmg: 0, fuse: 0, bounce: 0.45,
+    cuke: 1, zone: 95, panicSpd: 240, panicDist: 170, ammo: 3 },
 ];

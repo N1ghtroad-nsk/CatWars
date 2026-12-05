@@ -386,6 +386,18 @@ Game.prototype.drawProjectiles = function (ctx) {
       }
       continue;
     }
+    if (w.cuke && p.st === 2) {
+      // огурец-страшилка: пульсирующее кольцо зоны пуга и сам огурец боком
+      const pr = 0.5 + 0.5 * Math.sin(this.time * 4);
+      ctx.strokeStyle = 'rgba(150,230,140,' + (0.10 + 0.09 * pr).toFixed(3) + ')';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(0, 0, w.zone * (0.94 + 0.05 * pr), 0, TAU); ctx.stroke();
+      ctx.rotate(-0.45);
+      ctx.font = '19px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('🥒', 0, 0);
+      ctx.restore();
+      continue;
+    }
     if (w.mine && p.st === 2) {
       ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('💣', 0, 0);
@@ -399,7 +411,7 @@ Game.prototype.drawProjectiles = function (ctx) {
     const tilt = clamp((p.vy || 0) / 700, -0.6, 0.6);
     ctx.rotate(tilt);
     if (p.kind === 'mouse' && p.st === 1) ctx.rotate(Math.sin(this.time * 30) * 0.12);
-    const sizes = { fish: 21, milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20 };
+    const sizes = { fish: 21, milk: 21, rock: 22, pot: 22, mouse: 20, mint: 20, mine: 20, cuke: 20, cluster: p.small ? 14 : 20, valerian: 20, balloon: 20 };
     ctx.font = (sizes[p.kind] || 21) + 'px serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
