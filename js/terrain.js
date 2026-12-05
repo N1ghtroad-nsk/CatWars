@@ -299,6 +299,8 @@ class Terrain {
     const x1 = Math.min(w - 1, (cx + edge) | 0);
     const y0 = Math.max(0, (cy - edge) | 0);
     const y1 = Math.min(h - 1, (cy + edge) | 0);
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    const changed = new Uint8Array(cw * ch);   // ячейки, съеденные полностью
     let removed = 0;
 
     for (let y = y0; y <= y1; y++) {
@@ -310,7 +312,7 @@ class Terrain {
         const d = Math.sqrt(d2);
         const i = (y * w + x) << 2 | 3;
         if (d <= radius) {
-          if (data[i] > 0) removed++;
+          if (data[i] > 0) { removed++; changed[(y - y0) * cw + (x - x0)] = 1; }
           data[i] = 0;
         } else if (d <= edge) {
           // рваный край
@@ -324,8 +326,52 @@ class Terrain {
       const rx = Math.max(0, x0 - 1), ry = Math.max(0, y0 - 1);
       const rw = Math.min(w, x1 + 2) - rx, rh = Math.min(h, y1 + 2) - ry;
       this.ctx.putImageData(this.imageData, 0, 0, rx, ry, rw, rh);
+      this._patchOceanHole(x0, y0, cw, ch, changed);
     }
     return removed;
+  }
+
+  /* Слои океана строятся один раз при создании карты, и в кратере
+     оставалась старая «тень» смытого грунта (тьма + тонировка) — пятно
+     не по размеру дырки. Затикаем локально, без рекаста: перерисовываем
+     только съеденные ячейки по размеру взрыва. Ниже ориентира surfaceRef
+     — подземная тьма как в пещерах, выше — прозрачно (небо); вода в
+     проломе — водой. surfaceRef и слои целиком не пересчитываем. */
+  _patchOceanHole(x0, y0, rw, rh, changed) {
+    if (!this.oceanBack) return;
+    const { w, h, waterMask: mask, surfaceRef: ref } = this;
+    const depth = h - OCEAN_Y;
+    const bCtx = this.oceanBack.getContext('2d');
+    const fCtx = this.oceanFront.getContext('2d');
+    const bImg = bCtx.getImageData(x0, y0, rw, rh);
+    const fImg = fCtx.getImageData(x0, y0, rw, rh);
+    const bd = bImg.data, fd = fImg.data;
+    for (let y = y0; y < y0 + rh; y++) {
+      const t = clamp((y - OCEAN_Y) / depth, 0, 1);
+      const bw = Math.round(lerp(63, 14, t)), bg = Math.round(lerp(143, 63, t)), bb = Math.round(lerp(181, 99, t));
+      const fa = Math.round(lerp(66, 150, t));
+      const fr = Math.round(lerp(56, 8, t)), fg = Math.round(lerp(140, 44, t)), fb = Math.round(lerp(185, 76, t));
+      const td = clamp(y / h, 0, 1);
+      const dr = Math.round(lerp(52, 22, td)), dg = Math.round(lerp(40, 16, td)), db = Math.round(lerp(30, 11, td));
+      const row = y * w;
+      for (let x = x0; x < x0 + rw; x++) {
+        const k = (y - y0) * rw + (x - x0);
+        if (!changed[k]) continue;
+        const i = k << 2;
+        if (mask[row + x]) {                    // пролом в воде — вода и тонировка
+          bd[i] = bw; bd[i + 1] = bg; bd[i + 2] = bb; bd[i + 3] = 255;
+          fd[i] = fr; fd[i + 1] = fg; fd[i + 2] = fb; fd[i + 3] = fa;
+        } else if (y > ref[x]) {                // подземье — тьма как в пещерах
+          bd[i] = dr; bd[i + 1] = dg; bd[i + 2] = db; bd[i + 3] = 255;
+          fd[i] = fd[i + 1] = fd[i + 2] = fd[i + 3] = 0;
+        } else {                                // небо над ориентиром
+          bd[i] = bd[i + 1] = bd[i + 2] = bd[i + 3] = 0;
+          fd[i] = fd[i + 1] = fd[i + 2] = fd[i + 3] = 0;
+        }
+      }
+    }
+    bCtx.putImageData(bImg, x0, y0);
+    fCtx.putImageData(fImg, x0, y0);
   }
 
   /*----- PNG-снимок: передача гостю пиксель-в-пиксель -----*/
