@@ -209,6 +209,13 @@ Game.prototype.drawCats = function (ctx) {
   for (const c of this.cats) {
     if (!c.alive) continue;
     this.drawCat(ctx, c);
+    if (c.sleeping) {          // спящий: Zzz парит над головой
+      const bob = Math.sin(this.time * 2.2 + c.idx * 1.7) * 3;
+      ctx.font = '17px serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(217,194,255,0.95)';
+      ctx.fillText('Zzz', c.x + 12, c.y - 30 + bob);
+    }
   }
 };
 
@@ -269,8 +276,8 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.lineTo(hx + 1, hy + 15);
   ctx.closePath(); ctx.fill();
 
-  // глаза
-  if (c.blink > 0) {
+  // глаза (спящий кот спит с закрытыми глазами)
+  if (c.blink > 0 || c.sleeping) {
     ctx.strokeStyle = '#33261a'; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(hx - 6, hy - 1); ctx.lineTo(hx - 2, hy - 1); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(hx + 3, hy - 1); ctx.lineTo(hx + 7, hy - 1); ctx.stroke();

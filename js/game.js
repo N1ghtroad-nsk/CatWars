@@ -25,7 +25,7 @@ const WEAPONS = [
   { key: 'air',      name: 'Авианалёт',     icon: '🛩️', hint: 'самолёт сбросит бомбы на цель', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
     plane: 1, bombs: { count: 4, gap: 150, radius: 55, dmg: 36 } },
   { key: 'cluster',  name: 'Кластер-рыбка', icon: '🐠', hint: 'дробицца на 3 рыбки',   minV: 320, maxV: 820, grav: 1.0,  wind: 0.7,  radius: 40,  dmg: 26, fuse: 0,   bounce: 0,    cluster: { n: 3, spread: 260, up: 260 }, ai: 1 },
-  { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов вокруг', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0, stun: 2.6 },
+  { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов до урона', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0 },
   { key: 'balloon',  name: 'Мыльный пузырь',icon: '🫧', hint: 'поднимает котов вверх',  minV: 300, maxV: 800, grav: 0.8,  wind: 0.8,  radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,    field: 'lift', fieldR: 150, fieldT: 1.3 },
   { key: 'beam',     name: 'Балка',          icon: '🏗️', hint: 'A/D — поворот, клик — поставить', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, build: 1 },
 ];
@@ -59,6 +59,7 @@ class Cat {
     this.onGround = false;
     this.hurtT = 0;         // мигание после урона
     this.lockT = 0;         // блокировка управления (отбросило взрывом)
+    this.sleeping = false;  // валерьянка: спит до первого урона
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -233,6 +234,13 @@ class Game {
     this.net.guestJump = false; // без призрачных прыжков от прошлого хода
     if (this.mode === 'ai' && team === 1) this.aiT = rand(1.0, 1.9);
     this.pushEvent({ k: 'turn', team, idx });
+    // спящий кот просыпается, и его ход на этом завершается
+    const act = this.activeCat();
+    if (act && act.sleeping) {
+      act.sleeping = false;
+      this.toast(act.name + ' просыпается — ход завершён');
+      this.endTurnOnSettle(act);
+    }
   }
 
   skipTurn() {
@@ -870,7 +878,7 @@ class Game {
     this.pushEvent({ k: 'heal', x: x | 0, y: y | 0 });
   }
 
-  /* валерьяновый дым: усыпляет, не калечит */
+  /* валерьяновый дым: усыпляет до первого урона, не калечит */
   gasSplash(x, y, w) {
     for (let i = 0; i < 26; i++) {
       this.particles.push({
@@ -883,7 +891,7 @@ class Game {
     for (const c of this.cats) {
       if (!c.alive) continue;
       if (dist(x, y, c.x, c.y) < w.radius * 1.4) {
-        c.lockT = Math.max(c.lockT, w.stun);
+        c.sleeping = true;
         this.addFloater(c.x, c.y - 36, 'Zzz…', '#d9c2ff');
       }
     }
@@ -893,6 +901,7 @@ class Game {
 
   damageCat(c, dmg) {
     if (!c.alive || dmg <= 0) return;
+    if (c.sleeping) c.sleeping = false;   // урон будит
     c.hp -= dmg;
     c.hurtT = 0.45;
     this.addFloater(c.x, c.y - 36, '-' + dmg, '#ff8f8f');
@@ -1165,7 +1174,7 @@ class Game {
       tt: this.turnTeam, ti: this.turnIdx,
       tl: Math.max(0, Math.ceil(this.timer)),
       po: this.pendingOver,
-      c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face]),
+      c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0]),
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done]),
       o: this.net.pendingOps,
@@ -1186,7 +1195,7 @@ class Game {
       const c = this.catAt(a[0], a[1]);
       if (!c) continue;
       c.tx = a[2]; c.ty = a[3];
-      c.hp = a[4]; c.alive = !!a[5]; c.face = a[6];
+      c.hp = a[4]; c.alive = !!a[5]; c.face = a[6]; c.sleeping = !!a[7];
     }
     // производные снаряды (бомбы самолёта, пули) на госте получают свой kind по оружию
     this.projectiles = m.p.map(a => {
@@ -1233,7 +1242,7 @@ class Game {
         this.spawnWaterSplashFx(e.x, OCEAN_Y + 4, 8);
         Sfx.splash();
       } else if (e.k === 'gas') {
-        this.gasSplash(e.x, e.y, { radius: e.r, stun: 0 });
+        this.gasSplash(e.x, e.y, { radius: e.r });
       } else if (e.k === 'shot') {
         Sfx.meow(1.35, 0.16, 0.14);
       } else if (e.k === 'mg') {
