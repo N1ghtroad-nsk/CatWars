@@ -267,8 +267,7 @@ html, body {
   position: absolute; right: 4px; bottom: 2px;
   font-size: 10px; font-weight: 700; color: #ffd479;
 }
-.witem.out { opacity: .38; filter: grayscale(.9); cursor: not-allowed; }
-.witem.out:hover { background: rgba(30, 36, 56, .6); }
+
 /* подсказка к оружию при наведении: слева от дока */
 #wdock-tip {
   position: absolute;

@@ -186,7 +186,11 @@ function refreshWeaponBtns() {
     const n = c ? c.ammo[i] : WEAPONS[i].ammo;
     const ct = items[i].querySelector('.ct');
     if (ct) ct.textContent = n === Infinity ? '∞' : String(Math.max(0, n | 0));
-    items[i].classList.toggle('out', !(n > 0));
+    /* оружие с 0 зарядов прячется из дока целиком (а не тускнеет);
+       бесконечное (рыба, базука) видно всегда */
+    const hidden = !(n === Infinity || n > 0);
+    items[i].style.display = hidden ? 'none' : '';
+    if (hidden && tipIdx === i) hideWeaponTip();
   }
   const w = WEAPONS[game.selectedWeapon];
   $('wdock-icon').innerHTML = iconHTML(w, '');
