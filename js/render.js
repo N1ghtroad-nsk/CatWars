@@ -582,18 +582,10 @@ Game.prototype.drawCrate = function (ctx, cr) {
   ctx.moveTo(-15, -12); ctx.lineTo(15, 12);
   ctx.moveTo(15, -12); ctx.lineTo(-15, 12);
   ctx.stroke();
-  // содержимое видно по иконке: что подберёшь — то и взорвётся, если подбить
-  const cw = cr.w !== undefined && WEAPONS[cr.w] ? WEAPONS[cr.w] : null;
-  if (cw) {
-    ctx.fillStyle = 'rgba(20, 16, 10, 0.55)';
-    ctx.beginPath(); ctx.arc(0, 0, 9, 0, TAU); ctx.fill();
-    ctx.font = '12px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(cw.icon, 0, 0.5);
-  } else {
-    ctx.fillStyle = '#ffd479';
-    ctx.font = '13px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText('★', 0, 0);
-  }
+  // содержимое скрыто до подбора или подрыва — на ящике только звезда
+  ctx.fillStyle = '#ffd479';
+  ctx.font = '13px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.fillText('★', 0, 0);
   ctx.restore();
 };
 /* положение курсора в долях от центра экрана (-0.5..0.5) — для прокрутки под авиаудар */

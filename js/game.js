@@ -241,8 +241,8 @@ class Game {
   _rollCrateWait() { return 1 + ((Math.random() * 3) | 0); } // раз в 1-3 хода
 
   /* содержимое ящика: случайное конечное оружие (балка-стройка исключена —
-     у неё нет урона). Определяется при сбросе: видно по иконке на ящике,
-     при подборе даёт +1 этот заряд, при подбитии детонирует этим же оружием */
+     у неё нет урона). Определяется при сбросе; игроку скрыто до подбора
+     или подрыва: подбор даёт +1 этот заряд, детонация бьёт этим же оружием */
   _rollCrateWeapon() {
     const pool = [];
     for (let i = 0; i < WEAPONS.length; i++) if (WEAPONS[i].ammo !== Infinity && !WEAPONS[i].build) pool.push(i);
@@ -1446,7 +1446,7 @@ class Game {
       c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0]),
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
-      sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0, cr.w]),
+      sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0]),
       o: this.net.pendingOps,
       e: this.net.pendingEvents,
       am: this.net.pendingAmmo,
@@ -1478,7 +1478,7 @@ class Game {
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
     // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру
     const prevCrates = this.crates;
-    this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2], w: a[3] }));
+    this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2] }));
     for (let i = 0; i < this.crates.length; i++) {
       if (this.crates[i].landed && !(prevCrates[i] && prevCrates[i].landed)) { this.crateCamT = 1.6; break; }
     }
