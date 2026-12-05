@@ -47,6 +47,15 @@ function setWeaponsTable(data) {
   MILK_WI = WEAPONS.findIndex(w => w.heal);
 }
 
+/* взвешенный случайный выбор (пул оружия ИИ: конечное тяжелее бесконечного) */
+function aiWeightedPick(items, wts) {
+  let sum = 0;
+  for (const wt of wts) sum += wt;
+  let r = Math.random() * sum;
+  for (let i = 0; i < items.length; i++) { r -= wts[i]; if (r <= 0) return items[i]; }
+  return items[items.length - 1];
+}
+
 
 
 /* ============================ Имена ============================ */
@@ -122,6 +131,10 @@ class Game {
     this.holdT = 0;      // задержка камеры между ходами
     this.camFree = false; // камера заморожена на месте взрыва (включается в settle)
     this.aiT = 0;
+    // поведение ИИ: движение (цель/направление), прыжок при застревании, прошлое оружие
+    this.aiDir = 0; this.aiJump = false; this.aiGoalX = WORLD_W / 2; this.aiStuckT = 0; this.aiLastW = -1;
+    this.aiNoCrate = false; this.aiBlockedT = 0; this.aiChaseT = 0; this.aiWanderT = 0;
+    this.aiDeadCrates = []; // x ящиков, за которыми ИИ уже не пойдёт (за водой/обрывом)
     this.time = 0;
     this.seed = 1;
     this.names = ['Барсик', 'Мурка'];
@@ -170,6 +183,9 @@ class Game {
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
     this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false;
     this.lastIdx = [-1, -1];
+    this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiLastW = -1;
+    this.aiGoalX = WORLD_W / 2; this.aiNoCrate = false; this.aiBlockedT = 0; this.aiChaseT = 0; this.aiWanderT = 0;
+    this.aiDeadCrates = [];
     this.selectedWeapon = 0;
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
     this.bugSteer = 0;   // поворот супер-жука в полёте (A/D)
@@ -437,7 +453,7 @@ class Game {
     this.aim.charging = false; this.aim.power = 0;
     this.airTarget = null;
     this.net.guestJump = false; // без призрачных прыжков от прошлого хода
-    if (this.mode === 'ai' && team === 1) this.aiT = rand(1.0, 1.9);
+    if (this.mode === 'ai' && team === 1) this.aiPlanTurn();
     this.pushEvent({ k: 'turn', team, idx });
     // спящий кот просыпается, и его ход на этом завершается
     const act = this.activeCat();
@@ -685,8 +701,9 @@ class Game {
   }
 
   updateSim(dt) {
-    // ИИ
+    // ИИ: думает и движется, пока тикает aiT; по его истечении — выстрел
     if (this.mode === 'ai' && this.turnTeam === 1 && this.phase === 'aim') {
+      this.aiThink(dt);
       this.aiT -= dt;
       if (this.aiT <= 0) this.aiShoot();
     }
@@ -768,7 +785,10 @@ class Game {
     if (c.panic) { this.keyJump = false; this.net.guestJump = false; return; } // в панике кот не слушается
     let dir = 0, jump = false;
     const t = this.turnTeam;
-    if (this.mode === 'ai') { if (t === 0) { dir = this.keyDir; jump = this.keyJump; } }
+    if (this.mode === 'ai') {
+      if (t === 0) { dir = this.keyDir; jump = this.keyJump; }
+      else { dir = this.aiDir; jump = this.aiJump; } // ИИ ходит сам (aiThink)
+    }
     else if (this.mode === 'hotseat') { dir = this.keyDir; jump = this.keyJump; }
     else if (this.mode === 'guest') {
       // жетон у гостя — он симулирует свой ход, ввод локальный (без задержки сети)
@@ -788,7 +808,7 @@ class Game {
       c.vy = JUMP_VY; c.onGround = false; c.coyoteT = 0; c.jumpBufT = 0;
       Sfx.meow(1.6, 0.13, 0.10);
     }
-    this.keyJump = false; this.net.guestJump = false;
+    this.keyJump = false; this.net.guestJump = false; this.aiJump = false;
   }
 
   /* ---------- физика котов ---------- */
@@ -1561,19 +1581,127 @@ class Game {
 
   /* ---------- ИИ ---------- */
 
+  /* ящик, за которым ИИ пойдёт: ближайший приземлившийся, который не
+     «мёртвый» — бот уже упирался в воду/обрыв по его пути (aiDeadCrates),
+     чтобы не тратить ходы на недостижимые бонусы */
+  _aiCrate(me) {
+    let best = null, bd = 1e9;
+    for (const c of this.crates) {
+      if (!c.landed || this.aiDeadCrates.some(dx => Math.abs(dx - c.x) < 40)) continue;
+      const d = Math.abs(c.x - me.x);
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+  }
+
+  /* начало хода ИИ: время на раздумья и цель перемещения —
+     ящик припасов > сблизиться с врагом > случайное перемещение */
+  aiPlanTurn() {
+    this.aiT = rand(1.6, 3.0);
+    this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiBlockedT = 0;
+    this.aiNoCrate = false; this.aiChaseT = 0; this.aiWanderT = 0;
+    const me = this.activeCat();
+    if (!me) return;
+    const cr = this._aiCrate(me);
+    const enemy = this.cats.find(c => c.team === 0 && c.alive);
+    if (cr && Math.abs(cr.x - me.x) < 1200) this.aiGoalX = cr.x;                    // ящик — забрать
+    else if (enemy && Math.random() < 0.6) this.aiGoalX = clamp(enemy.x + rand(-280, 280), 60, WORLD_W - 60);
+    else this.aiGoalX = clamp(me.x + rand(-450, 450), 60, WORLD_W - 60);            // перемещение
+  }
+
+  /* движение ИИ в свой ход: к цели, обходя воду, обрывы и лаву; упёрся —
+     прыжок и смена цели; тупик у воды/обрыва — новая цель, а ящик за
+     препятствием считается мёртвым (больше не тратим на него ходы).
+     Дошёл и ждём таймера выстрела — блуждаем, чтобы не стоять столбом.
+     aiDir читает applyCatControl */
+  aiThink(dt) {
+    const me = this.activeCat();
+    if (!me || !me.alive) { this.aiDir = 0; return; }
+    let gx = this.aiGoalX;
+    const cr = this._aiCrate(me);
+    let chasing = false;
+    if (cr && !this.aiNoCrate && Math.abs(cr.x - me.x) < 1200) { // ящик важнее плана
+      gx = cr.x; chasing = true;
+      this.aiChaseT += dt;
+      // дотянуться до ящика важнее таймера выстрела
+      if (Math.abs(gx - me.x) > 60) this.aiT = Math.max(this.aiT, Math.min(4.0, Math.abs(gx - me.x) / WALK_SPEED));
+      if (this.aiChaseT > 4.5) this.aiNoCrate = true; // долго не можем подбежать — бросаем ящик
+    } else this.aiChaseT = 0;
+    const dx = gx - me.x;
+    let dir = Math.abs(dx) > 14 ? Math.sign(dx) : 0;
+    let blocked = false;
+    if (dir !== 0 && me.onGround) { // в воздухе не «блокируемся»: дуга прыжка уже задана
+      const px = me.x + dir * 26;
+      blocked = this._inWater(px, me.y + 6) ||          // вода — не идём
+        !this.terrain.isSolid(px, me.y + 30) ||         // обрыв/крутой склон — не срываемся
+        this.lavas.some(l => Math.abs(l.x - px) < 34 && Math.abs(l.y - me.y) < 46); // своя лава — обходим
+      if (blocked) {
+        dir = 0;
+        if (chasing) { // ящик за водой/обрывом — в мёртовые, не трать на него ходы
+          this.aiNoCrate = true;
+          this.aiDeadCrates.push(cr.x);
+        }
+      }
+    }
+    this.aiDir = dir;
+    // тупик: уперлись в воду/обрыв/лаву — ищем обход новой целью
+    if (blocked) {
+      this.aiBlockedT += dt;
+      if (this.aiBlockedT > 0.5) {
+        this.aiBlockedT = 0;
+        this.aiGoalX = clamp(me.x + rand(-400, 400), 60, WORLD_W - 60);
+      }
+    } else this.aiBlockedT = 0;
+    // дошли до цели, а выстрел ещё не время — блуждаем рядом, а не стоим
+    if (dir === 0 && !blocked && !chasing) {
+      this.aiWanderT += dt;
+      if (this.aiWanderT > 0.4) {
+        this.aiWanderT = 0;
+        this.aiGoalX = clamp(me.x + rand(-380, 380), 60, WORLD_W - 60);
+      }
+    } else this.aiWanderT = 0;
+    // упёрся в стену (хотим идти, но стоит): прыжок и новая цель
+    if (dir !== 0 && Math.abs(me.vx) < 25) {
+      this.aiStuckT += dt;
+      if (this.aiStuckT > 0.5) {
+        this.aiJump = true; this.aiStuckT = 0;
+        this.aiGoalX = clamp(me.x + rand(-320, 320), 60, WORLD_W - 60);
+      }
+    } else this.aiStuckT = 0;
+  }
+
   aiShoot() {
     const me = this.activeCat();
     const target = this.cats.find(c => c.team === 0 && c.alive);
     if (!me || !me.alive || !target) return;
-    /* молоко — только если ранен и заряд в наличии; иначе берём из ai-пула
-       с учётом зарядов (если зарядов нет — пропускаем ход) */
-    let wi = (me.hp < 45 && me.ammo[MILK_WI] > 0 && Math.random() < 0.45) ? MILK_WI : -1;
+    this.aiDir = 0; this.aiJump = false; // стреляем на месте
+    const dTar = dist(me.x, me.y, target.x, target.y);
+    /* ситуативно: молоко — когда ранен; валерьянка усыпляет близкого врага
+       (его следующий ход сгорает); пузырь распихивает близкого врага.
+       Остальное — взвешенный пул: конечное оружие предпочтительнее
+       бесконечного, повтор прошлого выстрела штрафуется, авиаудар/лава —
+       только вдаль (вблизи подорвали бы себя) */
+    let wi = -1;
+    if (me.hp < 45 && me.ammo[MILK_WI] > 0 && Math.random() < 0.5) wi = MILK_WI;
+    if (wi < 0 && dTar < 260) {
+      const val = WEAPONS.findIndex(w => w.key === 'valerian');
+      const bal = WEAPONS.findIndex(w => w.field === 'push');
+      if (val >= 0 && me.ammo[val] > 0 && !target.sleeping && Math.random() < 0.45) wi = val;
+      else if (bal >= 0 && me.ammo[bal] > 0 && Math.random() < 0.3) wi = bal;
+    }
     if (wi < 0) {
-      const pool = [];
-      WEAPONS.forEach((w, i) => { if (w.ai && i !== MILK_WI && me.ammo[i] > 0) pool.push(i); });
-      if (pool.length) wi = pick(pool);
+      const pool = [], wts = [];
+      WEAPONS.forEach((w, i) => {
+        if (!w.ai || i === MILK_WI || !(me.ammo[i] > 0)) return;
+        if ((w.plane || w.lava) && dTar < 320) return;
+        let wt = w.ammo === Infinity ? 1 : 3;
+        if (i === this.aiLastW) wt *= 0.3; // не одно и то же подряд
+        pool.push(i); wts.push(wt);
+      });
+      if (pool.length) wi = aiWeightedPick(pool, wts);
     }
     if (wi < 0) { this.skipTurn(); return; }
+    this.aiLastW = wi;
     if (wi === MILK_WI) { // вылить молоко себе под лапы
       this.tryFire(1, -Math.PI / 2 + rand(-0.25, 0.25), rand(18, 32), MILK_WI);
       return;

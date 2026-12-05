@@ -30,7 +30,7 @@ const Net = {
   onOpen: null,        // () => {}   (у гостя — соединение установлено)
   onClose: null,       // () => {}
   onError: null,       // (text) => {}
-  onIncoming: null,    // () => {}   (у хостa — кто-то подключился)
+  onIncoming: null,    // () => {}   (у хоста — кто-то подключился)
 
   reset() {
     try { if (this.conn) this.conn.close(); } catch (e) {}

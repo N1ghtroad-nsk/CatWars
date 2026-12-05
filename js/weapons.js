@@ -32,12 +32,12 @@ const WEAPONS_DATA = [
   { key: 'milk',     name: 'Молоко',        icon: '🥛', hint: 'лечит, не калечит',     minV: 340, maxV: 860, grav: 0.85, wind: 0.35, radius: 75,  dmg: 0,   fuse: 0,   bounce: 0,    heal: 30, ai: 1, ammo: 4 },
   { key: 'rock',     name: 'Тяжёлый корм',  icon: '🪨', hint: 'тяжёлый прямой удар',   minV: 300, maxV: 760, grav: 1.25, wind: 0.6,  radius: 62,  dmg: 62, fuse: 0,   bounce: 0,    ai: 1, ammo: 2 },
   { key: 'pot',      name: 'Горшок земли',  icon: '🏺', hint: 'огромная воронка',      minV: 320, maxV: 820, grav: 1.0,  wind: 0.8,  radius: 105, dmg: 18, fuse: 0,   bounce: 0,    ai: 1, ammo: 2 },
-  { key: 'mouse',    name: 'Заводная мышь', icon: '🐭', hint: 'бежит по земле и взрывается', minV: 260, maxV: 700, grav: 1.0, wind: 0.4, radius: 60, dmg: 40, fuse: 10.0, bounce: 0, runner: 1, ammo: 3 },
-  { key: 'mint',     name: 'Мятный шарик',  icon: '🍬', hint: 'тянет котов, потом взрыв', minV: 300, maxV: 780, grav: 1.0, wind: 0.6, radius: 90, dmg: 48, fuse: 0, bounce: 0, field: 'pull', fieldR: 240, fieldT: 2.2, ammo: 3 },
-  { key: 'mine',     name: 'Мина-«Овсянка»',icon: '💣', hint: 'отскакивает и ждёт кота', minV: 280, maxV: 760, grav: 1.0, wind: 0.5,  radius: 80,  dmg: 58, fuse: 0,   bounce: 0.45, mine: 1, triggerR: 78, ammo: 3 },
+  { key: 'mouse',    name: 'Заводная мышь', icon: '🐭', hint: 'бежит по земле и взрывается', minV: 260, maxV: 700, grav: 1.0, wind: 0.4, radius: 60, dmg: 40, fuse: 10.0, bounce: 0, runner: 1, ai: 1, ammo: 3 },
+  { key: 'mint',     name: 'Мятный шарик',  icon: '🍬', hint: 'тянет котов, потом взрыв', minV: 300, maxV: 780, grav: 1.0, wind: 0.6, radius: 90, dmg: 48, fuse: 0, bounce: 0, field: 'pull', fieldR: 240, fieldT: 2.2, ai: 1, ammo: 3 },
+  { key: 'mine',     name: 'Мина-«Овсянка»',icon: '💣', hint: 'отскакивает и ждёт кота', minV: 280, maxV: 760, grav: 1.0, wind: 0.5,  radius: 80,  dmg: 58, fuse: 0,   bounce: 0.45, mine: 1, triggerR: 78, ai: 1, ammo: 3 },
   { key: 'mg',       name: 'Мяу-пулемёт',   icon: '🔫', hint: 'очередь из 20 пуль',     minV: 200, maxV: 400, grav: 0,    wind: 0,    radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,
     burst: { count: 20, rate: 0.045, spread: 0.09, speed: 1250, dmg: 5, grav: 0.25 }, ammo: 2 },
-  { key: 'air',      name: 'Авианалёт',     icon: '🛩️', hint: 'самолёт сбросит бомбы на цель', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
+  { key: 'air',      name: 'Авианалёт',     icon: '🛩️', hint: 'самолёт сбросит бомбы на цель', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, ai: 1,
     plane: 1, bombs: { count: 4, gap: 150, radius: 55, dmg: 36 }, ammo: 1 },
   { key: 'cluster',  name: 'Кластер-рыбка', icon: '🐠', hint: 'дробицца на 3 рыбки',   minV: 320, maxV: 820, grav: 1.0,  wind: 0.7,  radius: 40,  dmg: 26, fuse: 0,   bounce: 0,    cluster: { n: 3, spread: 260, up: 260 }, ai: 1, ammo: 3 },
   { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов до урона', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0, ammo: 4 },
@@ -54,8 +54,8 @@ const WEAPONS_DATA = [
     cuke: 1, zone: 95, panicSpd: 240, panicDist: 170, ammo: 3 },
   // лавовый удар: самолёт выплёскивает кучки пикселей лавы над целью;
   // пиксель на земле «горит» и оседает слоем земли, пиксель в воде сразу
-  // становится слоем земли. ИИ не использует (нет флага ai)
-  { key: 'lava',     name: 'Лавовый удар',    icon: '🌋', hint: 'лава: сгорает слоем земли; в воде — сразу', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
+  // становится слоем земли. ИИ использует только вдаль (вблизи обожжётся само)
+  { key: 'lava',     name: 'Лавовый удар',    icon: '🌋', hint: 'лава: сгорает слоем земли; в воде — сразу', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, ai: 1,
     lava: 1, drops: { count: 3, gap: 110, turns: 3, dmg: 13, knock: 420 }, ammo: 2 },
   // супер-жук: бросок как мышь (бежит по земле), второй клик — взлёт и
   // быстрый полёт; A/D поворачивают; взрывается об землю/воду или через
