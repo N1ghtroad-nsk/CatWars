@@ -3,10 +3,20 @@
 /* ============================ Разрушаемый ландшафт ============================
  * Пиксельная карта: Uint8ClampedArray RGBA + offscreen canvas.
  * Коллизии — по alpha-каналу. Взрывы выедают круги и помечают dirty-участки.
+ *
+ * Генерация: архипелаг островов в океане (ниже OCEAN_Y — вода, падение
+ * смертельно) -> пещерные тоннели-трубы с залом, пандусом-склоном к
+ * поверхности и декором (мох, сталактиты) -> пещеры-арки в холмах ->
+ * парящие острова -> грунтовые «грибы» -> безделушки (лотки, столбики,
+ * плюш) — штампуются в пиксели карты, поэтому разрушаются взрывом как земля.
+ *
+ * Сеть: хост отдаёт гостю снимок карты как PNG (toPNG/fromPNG) — геометрия
+ * совпадает пиксель-в-пиксель при любом движке; seed остаётся запасным путём.
  * ================================================================================= */
 
 const WORLD_W = 2600;
 const WORLD_H = 1500;
+const OCEAN_Y = 1080;   // уровень океана: всё ниже — вода, падение в неё смертельно
 
 class Terrain {
   constructor(w = WORLD_W, h = WORLD_H, seed = 1) {
@@ -20,13 +30,47 @@ class Terrain {
     this.generate(seed);
   }
 
-  /*----- генерация холмистого ландшафта -----*/
+  /*----- генерация: холмы, пещеры, нависания, безделушки -----*/
   generate(seed) {
     const rng = mulberry32(seed);
     const { w, h } = this;
     const p1 = rng() * TAU, p2 = rng() * TAU, p3 = rng() * TAU, p4 = rng() * TAU;
     const base = h * 0.62;
     const data = this.data;
+    const surf = this.surfaceY = new Int16Array(w);
+    this.props = [];   // что стоит на карте: {k, x, y} — для отладки/тестов
+
+    // зерно 4×4-блоками: PNG такого ландшафта жмётся в разы лучше пиксельного
+    // шума, а на вид почти не отличается
+    const nbw = (w >> 2) + 1, nbh = (h >> 2) + 1;
+    const gnoise = new Uint8Array(nbw * nbh);  // трава 0..25
+    const dnoise = new Uint8Array(nbw * nbh);  // земля 0..29
+    const pnoise = new Uint8Array(nbw * nbh);  // камушки 0/1
+    for (let i = 0; i < gnoise.length; i++) {
+      gnoise[i] = (rng() * 26) | 0;
+      dnoise[i] = (rng() * 30) | 0;
+      pnoise[i] = rng() < 0.03 ? 1 : 0;
+    }
+    this.botY = new Int16Array(w);   // глубина основания острова (0 — пролив)
+
+    // океан: карта — архипелаг. Остров = выпуклость presence p(x) в [0,1];
+    // земля появляется только там, где поверхность выходит из-под воды,
+    // под водой корень острова тонет в глубину. Боковые острова накрывают
+    // спавн-полосы котов (0.115–0.255 и 0.745–0.885 от W) с запасом.
+    const isl = [
+      { cx: w * (0.185 + (rng() - 0.5) * 0.024), rw: w * 0.17 * (0.92 + rng() * 0.16) },
+      { cx: w * (0.50 + (rng() - 0.5) * 0.024), rw: w * 0.13 * (0.92 + rng() * 0.16) },
+      { cx: w * (0.815 + (rng() - 0.5) * 0.024), rw: w * 0.17 * (0.92 + rng() * 0.16) },
+    ];
+    this._isl = isl;
+    const pres = x => {
+      let p = 0;
+      for (const q of isl) {
+        const d = Math.abs(x - q.cx) / q.rw;
+        if (d < 1) p = Math.max(p, Math.pow(Math.cos(d * Math.PI) * 0.5 + 0.5, 0.62));
+      }
+      return p;
+    };
 
     for (let x = 0; x < w; x++) {
       let top = base
@@ -34,27 +78,185 @@ class Terrain {
         + 75 * Math.sin(x * 0.0041 + p2)
         + 38 * Math.sin(x * 0.0107 + p3)
         + 16 * Math.sin(x * 0.031 + p4);
-      top = clamp(Math.round(top), h * 0.30 | 0, h * 0.86 | 0);
+      top = clamp(Math.round(top), h * 0.30 | 0, OCEAN_Y - 120);
+      const p = pres(x);
+      const tY = Math.round(OCEAN_Y + 30 - Math.pow(p, 0.7) * (OCEAN_Y + 30 - top));
+      surf[x] = tY;
+      if (tY >= OCEAN_Y - 4) continue;   // пролив: вода до самого дна
+      // корень острова сужается с глубиной (степень — конус, не колонна)
+      const bot = Math.round(Math.max(tY + 10,
+        OCEAN_Y + (h - OCEAN_Y) * Math.pow(Math.min(1, p * 1.15), 2)));
+      this.botY[x] = bot;
 
-      for (let y = top; y < h; y++) {
+      for (let y = tY; y <= bot; y++) {
+        const bi = (y >> 2) * nbw + (x >> 2);
         const i = (y * w + x) << 2;
-        const depth = y - top;
+        const depth = y - tY;
         let r, g, b;
         if (depth < 5) {
           // трава
-          const v = (rng() * 26) | 0;
+          const v = gnoise[bi];
           r = 74 + v; g = 150 + v; b = 66 + (v >> 1);
         } else {
           // земля с зерном и редкими камнями
-          const v = (rng() * 30) | 0;
-          const dk = clamp(depth / (h - top), 0, 1) * 34;
+          const v = dnoise[bi];
+          const dk = clamp(depth / (bot - tY), 0, 1) * 34;
           r = 148 + v - dk; g = 99 + v * 0.7 - dk; b = 60 + v * 0.5 - dk * 0.6;
-          if (rng() < 0.03) { r *= 0.72; g *= 0.72; b *= 0.75; } // камушек
+          if (pnoise[bi]) { r *= 0.72; g *= 0.72; b *= 0.75; } // камушек
         }
         data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
       }
     }
+
+    // всё интересное — в средней зоне [0.30w..0.70w], чтобы проёмы не
+    // ломали spawnCats (коты спавнятся на 0.10–0.27 и 0.73–0.90 от W)
+    const zx0 = w * 0.30, zx1 = w * 0.70;
+
+    // пещеры-арки в холмах: земляной «козырёк»-нависание над входом
+    const arches = 1 + (rng() < 0.6 ? 1 : 0);
+    for (let i = 0; i < arches; i++) this._genArch(rng, zx0, zx1);
+
+    // пещерные тоннели (первый с залом); точки тоннелей — для плюша в пещерах
+    const cavePts = [];
+    const tunnels = 2 + (rng() < 0.5 ? 1 : 0);
+    for (let i = 0; i < tunnels; i++) this._genTunnel(rng, i === 0, cavePts, zx0, zx1);
+
+    // декор пещер (мох на полах, сталактиты с потолков) — после всех проколов
+    this._genCaveDecor(rng);
+
+    // связность архипелага: непроходимые проливы перекрываем мостами
+    this._genBridges(rng);
+
+    // парящие острова и грунтовые «грибы» со свесом шляпки
+    const islands = 1 + (rng() < 0.6 ? 1 : 0);
+    for (let i = 0; i < islands; i++) this._genIsland(rng);
+    const shrooms = 1 + (rng() < 0.5 ? 1 : 0);
+    for (let i = 0; i < shrooms; i++) this._genMushroom(rng);
+
+    // безделушки: лотки, дралиные столбики, плюшевые мыши и мячики
+    this._genProps(rng, cavePts, zx0, zx1);
+
+    // маска воды + слои океана (рисуются до/после ландшафта)
+    this.computeWater();
+    this._buildOceanLayers();
+
     this.ctx.putImageData(this.imageData, 0, 0);
+  }
+
+  /* маска воды: затопленные ячейки, СВЯЗАННЫЕ с открытым морем. Обвод идёт
+     от НИЖНЕГО КРАЯ карты: вода проливов всегда достаёт до дна, а рот пещеры
+     над ватерлинией — затопление до него не поднимется, пещеры остаются
+     сухими, даже если их пол ниже уровня океана. */
+  computeWater() {
+    const { w, h, data } = this;
+    const mask = this.waterMask = new Uint8Array(w * h);
+    if (OCEAN_Y + 1 >= h) return;
+    const solid = (x, y) => data[(y * w + x) << 2 | 3] > 100;
+    const queue = new Int32Array(w * (h - OCEAN_Y));
+    let qn = 0, head = 0;
+    const yb = h - 1;
+    for (let x = 0; x < w; x++) {
+      if (!solid(x, yb)) { mask[yb * w + x] = 1; queue[qn++] = yb * w + x; }
+    }
+    while (head < qn) {
+      const idx = queue[head++];
+      const x = idx % w, y = (idx / w) | 0;
+      if (x > 0) {
+        const j = idx - 1;
+        if (!mask[j] && y >= OCEAN_Y && !solid(x - 1, y)) { mask[j] = 1; queue[qn++] = j; }
+      }
+      if (x < w - 1) {
+        const j = idx + 1;
+        if (!mask[j] && y >= OCEAN_Y && !solid(x + 1, y)) { mask[j] = 1; queue[qn++] = j; }
+      }
+      if (y > OCEAN_Y) {
+        const j = idx - w;
+        if (!mask[j] && !solid(x, y - 1)) { mask[j] = 1; queue[qn++] = j; }
+      }
+      if (y < h - 1) {
+        const j = idx + w;
+        if (!mask[j] && !solid(x, y + 1)) { mask[j] = 1; queue[qn++] = j; }
+      }
+    }
+  }
+
+  /* «поверхность»-ориентир для затемнения подземья — верх основной массы
+     колонки. У колонк с парящим островом (тонкий твёрдый сегмент в небе,
+     под ним воздух) ориентир — верх земли под островом, чтобы пустота под
+     островом оставалась небом, а не тёмной колонной. */
+  computeSurfaceRef() {
+    const { w, h, data } = this;
+    const ref = this.surfaceRef = new Int16Array(w);
+    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] > 100;
+    for (let x = 0; x < w; x++) {
+      let y = 0, r = h;
+      while (y < h) {
+        while (y < h && !solidAt(x, y)) y++;
+        const t1 = y;
+        if (t1 >= h) { r = h; break; }
+        while (y < h && solidAt(x, y)) y++;
+        const b1 = y;
+        // воздушная плита (парящий остров, включая стек и киль): тонкая и
+        // целиком в небе — пропускаем её; пустота под плитами остаётся
+        // небом, а пещеры под землёй получают затемнение от surfaceRef.
+        // Корка пещеры не пострадает: поверхность всегда ≥671, значит
+        // b1 корки (верх пещеры) > 640 — под тест не попадает.
+        if (b1 - t1 <= 240 && b1 <= 640) continue;
+        r = t1;
+        break;
+      }
+      ref[x] = r;
+    }
+  }
+
+  /* два фонаря-канваса для отрисовки океана:
+     oceanBack  — плотный, рисуется ДО ландшафта (проливы; тёмный грунт в
+                  затопленных пещерах, чтобы они не светились небом);
+     oceanFront — полупрозрачная тонировка, рисуется ПОСЛЕ ландшафта:
+                  накрывает воду И затопленный грунт (корни островов),
+                  но не трогает сухие пещеры под пляжем. */
+  _buildOceanLayers() {
+    const { w, h, waterMask: mask, data } = this;
+    if (!mask) return;
+    this.computeSurfaceRef();
+    const topSolid = this.surfaceRef;
+    const mk = () => {
+      const c = document.createElement('canvas');
+      c.width = w; c.height = h;
+      return c;
+    };
+    this.oceanBack = mk();
+    this.oceanFront = mk();
+    const bImg = new ImageData(w, h), fImg = new ImageData(w, h);
+    const bd = bImg.data, fd = fImg.data;
+    const depth = h - OCEAN_Y;
+    for (let y = 0; y < h; y++) {
+      const t = clamp((y - OCEAN_Y) / depth, 0, 1);
+      // вода: бирюзовая сверху, тёмно-синяя в глубине
+      const bw = Math.round(lerp(63, 14, t)), bg = Math.round(lerp(143, 63, t)), bb = Math.round(lerp(181, 99, t));
+      // подземье: тёмно-коричневый, с глубиной темнеет
+      const td = clamp(y / h, 0, 1);
+      const dr = Math.round(lerp(52, 22, td)), dg = Math.round(lerp(40, 16, td)), db = Math.round(lerp(30, 11, td));
+      // тонировка переднего плана
+      const fa = Math.round(lerp(66, 150, t));
+      const fr = Math.round(lerp(56, 8, t)), fg = Math.round(lerp(140, 44, t)), fb = Math.round(lerp(185, 76, t));
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        const i = (row + x) << 2;
+        const solid = data[i + 3] > 100;
+        if (mask[row + x]) {
+          bd[i] = bw; bd[i + 1] = bg; bd[i + 2] = bb; bd[i + 3] = 255;
+          fd[i] = fr; fd[i + 1] = fg; fd[i + 2] = fb; fd[i + 3] = fa;
+        } else if (!solid && y > topSolid[x]) {
+          bd[i] = dr; bd[i + 1] = dg; bd[i + 2] = db; bd[i + 3] = 255;   // пещера/тень
+        } else if (solid && y >= OCEAN_Y) {
+          bd[i] = dr; bd[i + 1] = dg; bd[i + 2] = db; bd[i + 3] = 255;
+          fd[i] = fr; fd[i + 1] = fg; fd[i + 2] = fb; fd[i + 3] = fa;    // затопленный грунт
+        }
+      }
+    }
+    this.oceanBack.getContext('2d').putImageData(bImg, 0, 0);
+    this.oceanFront.getContext('2d').putImageData(fImg, 0, 0);
   }
 
   /*----- доступ к пикселям -----*/
@@ -118,4 +320,602 @@ class Terrain {
     }
     return removed;
   }
+
+  /*----- PNG-снимок: передача гостю пиксель-в-пиксель -----*/
+
+  toPNG() {
+    return new Promise((res, rej) => {
+      this.canvas.toBlob(b => {
+        if (!b) { rej(new Error('toBlob не удался')); return; }
+        b.arrayBuffer().then(res, rej);
+      }, 'image/png');
+    });
+  }
+
+  /* ============================ генерация: вспомогательное ============================ */
+
+  /* гладкий круглый «укус» — стенка трубы без зубцов */
+  _carveCircle(cx, cy, r) {
+    const { w, h, data } = this;
+    const x0 = Math.max(0, (cx - r) | 0), x1 = Math.min(w - 1, (cx + r) | 0);
+    const y0 = Math.max(0, (cy - r) | 0), y1 = Math.min(h - 1, (cy + r) | 0);
+    const r2 = r * r;
+    for (let y = y0; y <= y1; y++) {
+      const dy = y - cy;
+      for (let x = x0; x <= x1; x++) {
+        const dx = x - cx;
+        if (dx * dx + dy * dy <= r2) data[(y * w + x) << 2 | 3] = 0;
+      }
+    }
+  }
+
+  /*----- связность архипелага -----
+     Кот прыгает на ~143 px (vx=150, vy=-430, g=900), и всё меньше, чем
+     выше посадка. Проливы шире прыжка разлучают острова — над ними
+     строим каменный мост-плиту с арочным низом: вода течёт под мостом,
+     коты идут по деке, мост разрушается взрывом как земля. */
+  _genBridges(rng) {
+    const { w, surfaceY: surf } = this;
+    const DRY = OCEAN_Y - 4;
+    // массивы суши: непрерывные прогоны колонок с землёй над водой
+    const masses = [];
+    let a = -1;
+    for (let x = 0; x <= w; x++) {
+      const dry = x < w && surf[x] < DRY;
+      if (dry && a < 0) a = x;
+      else if (!dry && a >= 0) { masses.push([a, x - 1]); a = -1; }
+    }
+    if (masses.length < 2) return;
+    // дальность прыжка с перепадом высот: dy > 0 — посадка выше старта
+    const jumpRange = dy => {
+      const disc = 184900 - 1800 * dy;
+      if (disc <= 0) return 0;
+      return 150 * (430 + Math.sqrt(disc)) / 900;
+    };
+    for (let i = 0; i + 1 < masses.length; i++) {
+      const l1 = masses[i][1], r0 = masses[i + 1][0];
+      const width = r0 - l1 - 1;
+      if (width <= 0) continue;
+      const hL = surf[l1], hR = surf[r0];
+      if (width + 16 <= jumpRange(hL - hR)) continue;   // перепрыгнут — не мешаем
+      this._buildBridge(rng, l1, r0);
+    }
+  }
+
+  /* мост между берегами l1 и r0: дека-плита с арочным пролётом снизу,
+     береговые подсыпки-рампы, чтобы зайти на мост без ступени >30 px */
+  _buildBridge(rng, l1, r0) {
+    const { w, surfaceY: surf } = this;
+    const data = this.data;
+    const dL = Math.min(surf[l1], OCEAN_Y - 46);
+    const dR = Math.min(surf[r0], OCEAN_Y - 46);
+    const crown = 26 + rng() * 18;
+    const thick = 62 + ((rng() * 8) | 0);
+    const rise = 24 + rng() * 22;
+    const topAt = t => {
+      const ss = t * t * (3 - 2 * t);
+      return Math.round(dL + (dR - dL) * ss - Math.sin(t * Math.PI) * crown);
+    };
+    // покраска колонки сверху вниз: трава 5 px, ниже земля с зерном
+    const paint = (x, y0, y1) => {
+      for (let y = y0; y <= y1; y++) {
+        const i = (y * w + x) << 2;
+        const v = (x * 7 + y * 13) % 23;
+        const dk = clamp((y - y0) / Math.max(1, y1 - y0), 0, 1) * 34;
+        let r, g, b;
+        if (y - y0 < 5) { r = 74 + v; g = 150 + v; b = 66 + (v >> 1); }
+        else { r = 148 + v - dk; g = 99 + v * 0.7 - dk; b = 60 + v * 0.5 - dk * 0.6; }
+        data[i] = r; data[i + 1] = g; data[i + 2] = b; data[i + 3] = 255;
+      }
+    };
+    // подсыпки-рампы: 26 колонок от старого берега к высоте деки
+    const ramp = (xa, xb, deck) => {
+      const lo = Math.min(xa, xb), hi = Math.max(xa, xb);
+      const from = surf[xa], n = xb - xa;
+      for (let x = lo; x <= hi; x++) {
+        const u = n === 0 ? 1 : (x - xa) / n;
+        const ss = u * u * (3 - 2 * u);
+        const top = Math.round(from + (deck - from) * ss);
+        if (top < surf[x]) { paint(x, top, surf[x] - 1); surf[x] = top; }
+      }
+    };
+    const DRY = OCEAN_Y - 4;
+    const dryBack = x1 => {   // крайняя сухая колонка в 26 слева от берега
+      let x = Math.max(0, x1 - 26);
+      while (x < x1 && surf[x] >= DRY) x++;
+      return x;
+    };
+    const dryFwd = x0 => {
+      let x = Math.min(w - 1, x0 + 26);
+      while (x > x0 && surf[x] >= DRY) x--;
+      return x;
+    };
+    const xl = dryBack(l1);
+    if (surf[xl] < DRY) ramp(xl, l1, dL);
+    const xr = dryFwd(r0);
+    if (surf[xr] < DRY) ramp(xr, r0, dR);   // высота деки — у берега r0
+    // плита пролёта
+    const gapW = r0 - l1 - 1;
+    for (let x = l1 + 1; x <= r0 - 1; x++) {
+      const t = (x - l1 - 1) / Math.max(1, gapW - 1);
+      const top = topAt(t);
+      const bot = top + thick - Math.round(Math.sin(t * Math.PI) * rise);
+      paint(x, top, bot);
+      surf[x] = top;
+    }
+  }
+
+  /* нижняя граница корня острова на отрезке [xi-rad, xi+rad]: круги
+     высекают шире одной колонки, а botY у края острова быстро тает —
+     кламп по центру колонки прорезал бы дно соседями */
+  _botMin(xi, rad) {
+    const { w, botY } = this;
+    if (!botY) return Infinity;
+    let b = Infinity;
+    const x0 = Math.max(0, (xi - rad) | 0), x1 = Math.min(w - 1, (xi + rad) | 0);
+    for (let x = x0; x <= x1; x++) if (botY[x] > 0 && botY[x] < b) b = botY[x];
+    return b;
+  }
+
+  /* путь отхода из пещерной системы к поверхности:
+     1) скользим вглубь к среднему острову (рот не должен оказаться в воде
+        или над спавном котов),
+     2) поднимаемся гладким уклоном ~55° — кот может забраться (ступень ≤30 px),
+     3) «выкусываем» рот у самой поверхности. */
+  _carveRamp(rng, x, y, zx0, zx1) {
+    const { w, h, surfaceY: surf, botY } = this;
+    const mid = (zx0 + zx1) / 2;
+    const dir = x < mid ? 1 : -1;
+    const onLand = xi => surf[xi] < OCEAN_Y - 20;
+    // рот пандуса: если тоннель вышел в воду/зону — скользим ГЛУБОКО
+    // (у поверхности скользить нельзя — корка над ротом должна быть толстой).
+    // Глубина скользящего хода ограничена снизу основанием острова (botY):
+    // иначе пандус проест корень и пустит морскую воду в пещеру.
+    let guard = 0;
+    while (guard++ < 260 && (x < zx0 + 50 || x > zx1 - 50 || !onLand(x | 0))) {
+      const xi = clamp(x | 0, 0, w - 1);
+      let lo = surf[xi] + 120;
+      let hi = Math.min(h - 60, surf[xi] + 340);
+      const bm = this._botMin(xi, 24);
+      if (bm === Infinity) return;   // корень тает в пролив — пандус бросаем
+      hi = Math.min(hi, bm - 26);
+      // если корень слишком мелок — ползём выше (но всё равно выше дна)
+      y = clamp(y + (rng() - 0.5) * 6, Math.min(lo, hi), hi);
+      this._carveCircle(x, y, 16 + rng() * 5);
+      x = clamp(x + dir * (14 + rng() * 6), zx0, zx1);
+    }
+    // нет сухой земли под ротом — пещера остаётся закрытой (рот не копаем)
+    const xw = clamp(x | 0, 0, w - 1);
+    if (!onLand(xw)) return;
+    // подъём: держим x на «сухой» колонке (иначе шахта уйдёт в пляж
+    // и станет chimney'ем для морской воды)
+    let gx = xw;
+    guard = 0;
+    while (guard++ < 340) {
+      const xi = clamp(x | 0, 0, w - 1);
+      if (onLand(xi)) gx = xi; else x = gx;
+      const xj = clamp(x | 0, 0, w - 1);
+      if (y <= surf[xj] + 14 && onLand(xj)) break;
+      this._carveCircle(x, y, 15 + rng() * 5);
+      y -= 11 + rng() * 4;
+      x = clamp(x + dir * (9 + rng() * 4), zx0, zx1);
+    }
+    const xi = clamp(x | 0, 0, w - 1);
+    if (onLand(xi)) this._carveCircle(x, surf[xi] + 2, 17 + rng() * 5);
+  }
+
+  /* пещера-арка в склоне холма: гладкая труба с арочным сечением,
+     земляной «козырёк»-нависание над входом + пандус */
+  _genArch(rng, zx0, zx1) {
+    const { w, surfaceY: surf } = this;
+    const cx = (w * (0.42 + rng() * 0.16)) | 0;
+    let bx = cx, by = surf[cx];
+    for (let x = Math.max(1, cx - 110); x <= Math.min(w - 2, cx + 110); x++) {
+      if (surf[x] < by) { by = surf[x]; bx = x; }
+    }
+    if (by > OCEAN_Y - 60) return;   // холма нет — пещера утонула бы
+    const rx = 60 + rng() * 45;
+    const ry = 26 + rng() * 14;
+    const cy = by + ry + 56 + rng() * 16;   // свод: корка ≥42 px над аркой
+    // под аркой корень должен быть толстым: иначе сечение проест дно
+    // острова и пустит морскую воду в пещеру
+    if (this._botMin(bx, rx + 20) < by + 2 * ry + 112) return;
+    const dir = rng() < 0.5 ? 1 : -1;
+    const n = 14;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const r = ry * (0.55 + 0.45 * Math.sin(t * Math.PI));
+      this._carveCircle(bx + (t - 0.5) * 2 * rx, cy - Math.sin(t * Math.PI) * ry * 0.35, r);
+    }
+    this._carveRamp(rng, bx + dir * rx * 0.75, cy, zx0, zx1);
+  }
+
+  /* пещерный тоннель: гладкая широкая труба (r ~26–38 px) по маршруту
+     с ограниченным уклоном; первый тоннель начинается с «зала»;
+     точки маршрута — для плюша в пещерах */
+  _genTunnel(rng, withRoom, pts, zx0, zx1) {
+    const { w, h, surfaceY: surf, botY } = this;
+    // тоннель живёт под средним островом: за его пределы уходим редко
+    const midIsl = (this._isl && this._isl[1]) || { cx: w * 0.5, rw: w * 0.13 };
+    const tx0 = Math.max(zx0, midIsl.cx - midIsl.rw * 0.62);
+    const tx1 = Math.min(zx1, midIsl.cx + midIsl.rw * 0.62);
+    const R0 = 26 + rng() * 12;
+    // пролёт колонок, где трубе хватает места: толстая корка сверху И
+    // зазор до основания острова снизу (иначе тоннель проест морское дно
+    // и затопит пещеру). 56 — радиус «зала», он самый толстый.
+    const fits = xi => this._botMin(xi, 70) >= surf[xi] + 80 + 112;
+    let vx0 = tx0, vx1 = tx1;
+    while (vx1 - vx0 > 160 && !fits(vx0 | 0)) vx0 += 20;
+    while (vx1 - vx0 > 160 && !fits((vx1 - 1) | 0)) vx1 -= 20;
+    // даже после подрезки пролёт не годится — тоннель пропускаем целиком
+    if (!fits(vx0 | 0) || !fits(((vx0 + vx1) >> 1) | 0) || !fits((vx1 - 1) | 0)) return;
+    // глубина трубы: корка ≥56 px сверху и не ниже основания острова
+    const clampY = (px, py, r) => {
+      const xi = clamp(px | 0, 0, w - 1);
+      const lo = surf[xi] + 56 + r;
+      let hi = surf[xi] + 330;
+      const bm = this._botMin(xi, (r + 12) | 0);
+      if (bm < Infinity) hi = Math.min(hi, bm - 24);
+      if (hi < lo) hi = lo;
+      return clamp(py, lo, Math.min(h - 70, hi));
+    };
+    // стартуем глубоко: 120–240 px под поверхностью — холм остаётся монолитным
+    let x = vx0 + rng() * (vx1 - vx0);
+    const xi0 = clamp(x | 0, 0, w - 1);
+    let y = clampY(x, surf[xi0] + 120 + rng() * 120, R0);
+    const dirX = rng() < 0.5 ? 1 : -1;
+    const path = [[x, y]];
+    let slope = (rng() - 0.5) * 0.6;
+    const segs = 6 + ((rng() * 4) | 0);
+    for (let s = 0; s < segs; s++) {
+      const dx = (70 + rng() * 80) * dirX;
+      slope = clamp(slope + (rng() - 0.5) * 0.8, -0.5, 0.5);
+      x = clamp(x + dx, vx0, vx1);
+      y = clampY(x, y + slope * Math.abs(dx), R0);
+      path.push([x, y]);
+    }
+    if (withRoom) {
+      const rx0 = path[1][0], ry0 = path[1][1];
+      for (let i = 0; i < 3; i++) {
+        this._carveCircle(rx0 + (rng() - 0.5) * 60,
+          clampY(rx0, ry0 + (rng() - 0.5) * 24, 56), 42 + rng() * 14);
+      }
+    }
+    // частые отпечатки каждые ~7 px: стенка трубы гладкая, не «из автопушки»
+    const ph1 = rng() * TAU, ph2 = rng() * TAU;
+    let ti = 0;
+    for (let i = 0; i < path.length - 1; i++) {
+      const ax = path[i][0], ay = path[i][1], bx = path[i + 1][0], by = path[i + 1][1];
+      const n = Math.max(2, (Math.hypot(bx - ax, by - ay) / 7) | 0);
+      for (let k = 0; k <= n; k++, ti++) {
+        const t = k / n;
+        const px = ax + (bx - ax) * t, py = ay + (by - ay) * t;
+        const r = R0 * (1 + 0.16 * Math.sin(ti * 0.35 + ph1) + 0.09 * Math.sin(ti * 0.9 + ph2));
+        this._carveCircle(px, py, r);
+        if ((ti & 7) === 0) pts.push([px | 0, py | 0]);
+      }
+    }
+    this._carveRamp(rng, x, y, zx0, zx1);
+  }
+
+  /* декор пещер: мшистая «трава» на полах и сталактиты с потолков.
+     Сканируем только глубже открытой поверхности (y > surf+18), поэтому
+     декор живёт лишь внутри пещер. Пиксели — обычная земля: взрывается. */
+  _genCaveDecor(rng) {
+    const { w, h, data, surfaceY: surf } = this;
+    // мох: твёрдый пиксель с воздухом сверху — пол пещеры
+    for (let x = 0; x < w; x++) {
+      for (let y = surf[x] + 18; y < h; y++) {
+        const i = (y * w + x) << 2;
+        if (data[i + 3] > 100 && data[(((y - 1) * w + x) << 2) | 3] <= 100) {
+          const v = (x * 7 + y * 13) % 7;
+          data[i] = 52 + v; data[i + 1] = 118 + v; data[i + 2] = 74 + (v >> 1);
+          break;
+        }
+      }
+    }
+    // сталактиты: конусы камня, свисающие с потолков пещер
+    let last = -99;
+    for (let x = 2; x < w - 2; x++) {
+      for (let y = surf[x] + 18; y < h - 30; y++) {
+        const i = (y * w + x) << 2;
+        if (data[i + 3] > 100 && data[(((y + 1) * w + x) << 2) | 3] <= 100 &&
+            x - last > 16 && rng() < 0.06) {
+          last = x;
+          const len = 6 + ((rng() * 13) | 0);
+          const bw = 2 + ((rng() * 3) | 0);
+          for (let dy = 0; dy < len; dy++) {
+            const half = bw * (1 - dy / len);
+            for (let dx = -half; dx <= half; dx++) {
+              const xi = (x + dx) | 0, yi = y + 1 + dy;
+              if (xi < 0 || xi >= w || yi >= h) continue;
+              const ii = (yi * w + xi) << 2;
+              if (data[ii + 3] > 100) continue;   // сливается со стеной
+              const v = (xi * 5 + yi * 11) % 9;
+              data[ii] = 116 + v; data[ii + 1] = 106 + v; data[ii + 2] = 96 + v; data[ii + 3] = 255;
+            }
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  /* парящий остров земли: трава сверху, снизу — грунт со свесами */
+  _genIsland(rng) {
+    const { w, h, surfaceY: surf } = this;
+    for (let att = 0; att < 6; att++) {
+      const rx = 55 + rng() * 55;
+      const ry = 17 + rng() * 13;
+      const cx = w * (0.34 + rng() * 0.32);
+      const cy = h * (0.20 + rng() * 0.14);
+      let ok = true;
+      for (let x = Math.max(0, (cx - rx) | 0); x <= Math.min(w - 1, (cx + rx) | 0); x++) {
+        const t = (x - cx) / rx;
+        const half = ry * Math.sqrt(Math.max(0, 1 - t * t));
+        if (cy + half > surf[x] - 60) { ok = false; break; }  // не зарывать в холмы
+      }
+      if (ok) { this._stampEllipse(cx, cy, rx, ry, rng); return; }
+    }
+  }
+
+  _stampEllipse(cx, cy, rx, ry, rng) {
+    const { w, h, data } = this;
+    const x0 = Math.max(0, (cx - rx) | 0), x1 = Math.min(w - 1, (cx + rx) | 0);
+    for (let x = x0; x <= x1; x++) {
+      const t = (x - cx) / rx;
+      const half = ry * Math.sqrt(Math.max(0, 1 - t * t));
+      const top = Math.max(0, Math.round(cy - half));
+      const bot = Math.min(h - 1, Math.round(cy + half));
+      for (let y = top; y <= bot; y++) {
+        const i = (y * w + x) << 2;
+        const v = (rng() * 26) | 0;
+        if (y - top < 5) {
+          data[i] = 74 + v; data[i + 1] = 150 + v; data[i + 2] = 66 + (v >> 1);
+        } else {
+          const dk = clamp((y - top) / (half * 2 + 1), 0, 1) * 30;
+          data[i] = 148 + v - dk; data[i + 1] = 99 + v * 0.7 - dk; data[i + 2] = 60 + v * 0.5 - dk * 0.6;
+        }
+        data[i + 3] = 255;
+      }
+    }
+  }
+
+  /* грунтовый «гриб»: тонкая ножка + широкая шляпка-свес (укрытие и нависание).
+     Высота шляпки ≤ ~84 px над землёй — кот запрыгивает на неё (прыжок ~103 px).
+     Растёт только на целой поверхности (не на роте пандуса/пещеры). */
+  _genMushroom(rng) {
+    const { w, h, surfaceY: surf } = this;
+    for (let att = 0; att < 8; att++) {
+      const cx = (w * (0.34 + rng() * 0.30)) | 0;
+      const xi = clamp(cx, 0, w - 1);
+      const gy = this.groundY(cx, 0, h);
+      if (gy === null || gy > surf[xi] + 20) continue;
+      this._stampMushroom(rng, cx, gy);
+      return;
+    }
+  }
+
+  _stampMushroom(rng, cx, gy) {
+    const tw = 30 + rng() * 16;             // ширина ножки
+    const th = 36 + rng() * 18;             // высота ножки
+    const crx = 50 + rng() * 30;            // радиус шляпки
+    const cry = 13 + rng() * 7;
+    const capCy = gy - th - cry + 10;
+    const x0 = (cx - crx) | 0, y0 = (capCy - cry) | 0;
+    const w2 = (crx * 2) | 0, h2 = ((gy + 10) - y0) | 0;
+    this._stampShape(w2, h2, x0, y0, tc => {
+      const LX = wx => wx - x0, LY = wy => wy - y0;
+      tc.fillStyle = '#9a6b45';
+      tc.fillRect(LX(cx - tw / 2), LY(gy - th), tw, th + 10);
+      tc.fillStyle = '#8a5d3b';
+      for (let sx = cx - tw / 2 + 5; sx < cx + tw / 2 - 3; sx += 9) {
+        tc.fillRect(LX(sx), LY(gy - th + 6), 3, th - 12);
+      }
+      tc.fillStyle = '#9a6b45';
+      tc.beginPath(); tc.ellipse(LX(cx), LY(capCy), crx, cry, 0, 0, TAU); tc.fill();
+      tc.fillStyle = '#4a9642';
+      tc.beginPath(); tc.ellipse(LX(cx), LY(capCy) - 3, crx - 3, cry - 3, 0, Math.PI, TAU); tc.fill();
+    });
+  }
+
+  /* безделушки: лотки, дралиные столбики, плюшевые мыши и мячики.
+     Ставятся в средней зоне (не над спавном), на ровном месте, с шагом ≥130 px;
+     часть плюша прячется в пещерах (по точкам тоннелей). */
+  _genProps(rng, cavePts, zx0, zx1) {
+    const { w, h } = this;
+    const SIZES = { lotok: [92, 40], stolb: [60, 96], mysh: [56, 42], myach: [38, 38] };
+    const placed = [];
+    const n = 5 + ((rng() * 4) | 0);
+    for (let i = 0; i < n; i++) {
+      for (let att = 0; att < 26; att++) {
+        const x = zx0 + rng() * (zx1 - zx0);
+        if (placed.some(p => Math.abs(p - x) < 130)) continue;
+        const roll = rng();
+        const kind = roll < 0.28 ? 'lotok' : roll < 0.52 ? 'stolb' : roll < 0.78 ? 'mysh' : 'myach';
+        const gy = this.groundY(x, 0, h);
+        if (gy === null || gy > this.surfaceY[clamp(x | 0, 0, w - 1)] + 20) continue;  // не рот пандуса
+        const gl = this.groundY(x - 34, 0, h), gr = this.groundY(x + 34, 0, h);
+        if (gl === null || gr === null || Math.abs(gl - gr) > 22) continue;  // слишком круто
+        const S = SIZES[kind];
+        this._stampProp(kind, rng, (x - S[0] / 2) | 0, (gy - S[1] + 8) | 0);
+        this.props.push({ k: kind, x: x | 0, y: gy | 0 });
+        placed.push(x);
+        break;
+      }
+    }
+    let put = 0;
+    for (let att = 0; att < 24 && put < 2 && cavePts.length; att++) {
+      const p = cavePts[(rng() * cavePts.length) | 0];
+      const fy = this.groundY(p[0], p[1] - 6, 260);
+      if (fy === null) continue;
+      const kind = rng() < 0.5 ? 'myach' : 'mysh';
+      const S = SIZES[kind];
+      this._stampProp(kind, rng, (p[0] - S[0] / 2) | 0, (fy - S[1] + 4) | 0);
+      this.props.push({ k: kind, x: p[0] | 0, y: fy | 0 });
+      put++;
+    }
+  }
+
+  _stampProp(kind, rng, x0, y0) {
+    const S = { lotok: [92, 40], stolb: [60, 96], mysh: [56, 42], myach: [38, 38] }[kind];
+    this._stampShape(S[0], S[1], x0, y0, tc => {
+      if (kind === 'lotok') {
+        const PAL = [['#6a3fb5', '#8458c9', '#cbb3e8'], ['#3f6bb5', '#5a8bd0', '#bcd2f0']];
+        const P = PAL[(rng() * 2) | 0];
+        // насыпь наполнителя, выглядывающая из-за бортика
+        tc.fillStyle = '#d7b98c';
+        tc.beginPath(); tc.ellipse(46, 13, 33, 11, 0, 0, TAU); tc.fill();
+        tc.fillStyle = '#c4a270';
+        for (let i = 0; i < 9; i++) tc.fillRect(16 + rng() * 60, 3 + rng() * 7, 2, 2);
+        // корыто (трапеция)
+        tc.fillStyle = P[0];
+        tc.beginPath();
+        tc.moveTo(3, 13); tc.lineTo(89, 13); tc.lineTo(81, 38); tc.lineTo(11, 38);
+        tc.closePath(); tc.fill();
+        // бортик
+        tc.fillStyle = P[1];
+        rrPath(tc, 0, 9, 92, 9, 4); tc.fill();
+        // лапка
+        tc.fillStyle = P[2];
+        tc.beginPath(); tc.arc(46, 28, 4.5, 0, TAU); tc.fill();
+        tc.beginPath(); tc.arc(40, 22, 2, 0, TAU); tc.fill();
+        tc.beginPath(); tc.arc(46, 20.5, 2, 0, TAU); tc.fill();
+        tc.beginPath(); tc.arc(52, 22, 2, 0, TAU); tc.fill();
+      } else if (kind === 'stolb') {
+        // основание
+        tc.fillStyle = '#795548';
+        rrPath(tc, 0, 82, 60, 14, 4); tc.fill();
+        // столбик с насечками
+        tc.fillStyle = '#bcaaa4';
+        tc.fillRect(19, 18, 22, 66);
+        tc.fillStyle = '#947f77';
+        for (let sy = 22; sy < 80; sy += 7) tc.fillRect(19, sy, 22, 2);
+        // площадка
+        tc.fillStyle = '#795548';
+        rrPath(tc, 11, 12, 38, 8, 3); tc.fill();
+        // мячик на макушке
+        tc.fillStyle = '#e53935';
+        tc.beginPath(); tc.arc(30, 8, 7.5, 0, TAU); tc.fill();
+        tc.fillStyle = '#ff8a80';
+        tc.beginPath(); tc.arc(27.5, 5.5, 2.4, 0, TAU); tc.fill();
+      } else if (kind === 'mysh') {
+        const PAL = [
+          ['#f48fb1', '#fce4ec', '#ad4d70'],  // розовая
+          ['#b0bec5', '#eceff1', '#6e828c'],  // серая
+          ['#a1887f', '#d7ccc8', '#6f5a52'],  // кофейная
+          ['#ffcc80', '#ffe7c2', '#c2924e'],  // бежевая
+        ];
+        const P = PAL[(rng() * 4) | 0];
+        // хвост
+        tc.strokeStyle = P[2]; tc.lineWidth = 3; tc.lineCap = 'round';
+        tc.beginPath(); tc.moveTo(12, 36); tc.quadraticCurveTo(1, 30, 5, 19); tc.stroke();
+        // тело, ушки, голова
+        tc.fillStyle = P[0];
+        tc.beginPath(); tc.ellipse(28, 28, 21, 13, 0, 0, TAU); tc.fill();
+        tc.beginPath(); tc.arc(37, 11, 6.5, 0, TAU); tc.fill();
+        tc.beginPath(); tc.arc(48, 10, 6.5, 0, TAU); tc.fill();
+        tc.beginPath(); tc.arc(43, 20, 10.5, 0, TAU); tc.fill();
+        // ушки изнутри и животик
+        tc.fillStyle = P[1];
+        tc.beginPath(); tc.arc(37, 11, 3.2, 0, TAU); tc.fill();
+        tc.beginPath(); tc.arc(48, 10, 3.2, 0, TAU); tc.fill();
+        tc.beginPath(); tc.ellipse(26, 33, 12, 6, 0, 0, TAU); tc.fill();
+        // шов
+        tc.strokeStyle = P[2]; tc.lineWidth = 1.4; tc.setLineDash([3, 3]);
+        tc.beginPath(); tc.moveTo(14, 24); tc.lineTo(20, 34); tc.stroke();
+        tc.setLineDash([]);
+        // глаз, нос, усы
+        tc.fillStyle = '#263238';
+        tc.beginPath(); tc.arc(45, 18, 1.7, 0, TAU); tc.fill();
+        tc.fillStyle = '#ec407a';
+        tc.beginPath(); tc.arc(53, 22, 2.2, 0, TAU); tc.fill();
+        tc.strokeStyle = P[2]; tc.lineWidth = 1;
+        tc.beginPath();
+        tc.moveTo(50, 24); tc.lineTo(55.5, 23);
+        tc.moveTo(50, 25); tc.lineTo(55.5, 27);
+        tc.stroke();
+      } else { // myach — плюшевый мячик
+        const PAL = [['#ef5350', '#ffd54f'], ['#42a5f5', '#ef5350'], ['#66bb6a', '#ffee58']];
+        const P = PAL[(rng() * 3) | 0];
+        tc.fillStyle = P[0];
+        tc.beginPath(); tc.arc(19, 19, 17, 0, TAU); tc.fill();
+        tc.save();
+        tc.beginPath(); tc.arc(19, 19, 17, 0, TAU); tc.clip();
+        tc.strokeStyle = P[1]; tc.lineWidth = 4;
+        tc.beginPath(); tc.ellipse(19, 19, 7, 17, 0, 0, TAU); tc.stroke();
+        tc.beginPath(); tc.ellipse(19, 19, 17, 6.5, 0, 0, TAU); tc.stroke();
+        tc.restore();
+        tc.fillStyle = 'rgba(255,255,255,0.55)';
+        tc.beginPath(); tc.arc(13, 12, 3.4, 0, TAU); tc.fill();
+      }
+    });
+  }
+
+  /* штамп фигуры из временного canvas в карту: непрозрачные пиксели fn()
+     пишутся в this.data (цвет + alpha=255) — значит фигура полностью
+     разрушаема взрывами как обычная земля. */
+  _stampShape(w2, h2, x0, y0, fn) {
+    x0 = clamp(x0 | 0, 0, this.w - 2);
+    y0 = clamp(y0 | 0, 0, this.h - 2);
+    w2 = Math.min(w2 | 0, this.w - x0);
+    h2 = Math.min(h2 | 0, this.h - y0);
+    if (w2 < 2 || h2 < 2) return;
+    const t = document.createElement('canvas');
+    t.width = w2; t.height = h2;
+    const tc = t.getContext('2d');
+    fn(tc);
+    const src = tc.getImageData(0, 0, w2, h2).data;
+    const d = this.data, w = this.w;
+    for (let y = 0; y < h2; y++) {
+      for (let x = 0; x < w2; x++) {
+        const si = (y * w2 + x) << 2;
+        if (src[si + 3] > 100) {
+          const di = ((y0 + y) * w + (x0 + x)) << 2;
+          d[di] = src[si]; d[di + 1] = src[si + 1]; d[di + 2] = src[si + 2]; d[di + 3] = 255;
+        }
+      }
+    }
+  }
 }
+
+/* скруглённый прямоугольник (путь, без ctx.roundRect — для совместимости) */
+function rrPath(tc, x, y, w, h, r) {
+  tc.beginPath();
+  tc.moveTo(x + r, y);
+  tc.arcTo(x + w, y, x + w, y + h, r);
+  tc.arcTo(x + w, y + h, x, y + h, r);
+  tc.arcTo(x, y + h, x, y, r);
+  tc.arcTo(x, y, x + w, y, r);
+  tc.closePath();
+}
+
+/* Ландшафт из PNG-буфера (гость): без генерации — пиксели приходят от хоста
+ * как есть, поэтому коллизии и картинка совпадают с хостом пиксель-в-пиксель
+ * при любом движке. Масштабируется в w×h, если картинка другого размера. */
+Terrain.fromPNG = function (buf, w = WORLD_W, h = WORLD_H) {
+  return new Promise((res, rej) => {
+    const url = URL.createObjectURL(new Blob([buf], { type: 'image/png' }));
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      const t = Object.create(Terrain.prototype);
+      t.w = w; t.h = h;
+      t.data = new Uint8ClampedArray(w * h * 4);
+      t.canvas = document.createElement('canvas');
+      t.canvas.width = w; t.canvas.height = h;
+      t.ctx = t.canvas.getContext('2d');
+      t.imageData = new ImageData(t.data, w, h);
+      t.ctx.imageSmoothingEnabled = false;
+      t.ctx.drawImage(img, 0, 0, w, h);
+      t.data.set(t.ctx.getImageData(0, 0, w, h).data);
+      t.ctx.putImageData(t.imageData, 0, 0);
+      t.props = [];
+      t.computeWater();
+      t._buildOceanLayers();
+      res(t);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('не удалось декодировать PNG')); };
+    img.src = url;
+  });
+};

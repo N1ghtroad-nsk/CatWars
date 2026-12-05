@@ -6,7 +6,7 @@
  *
  * Протокол (JSON):
  *   g->h  {s:'i', k:'fire', a, pw, w} | {s:'i', k:'mv', d} | {s:'i', k:'jump'} | {s:'i', k:'skip'}
- *   h->g  {s:'start', seed, names:[h,g]}
+ *   h->g  {s:'start', seed, names:[h,g], png:ArrayBuffer}  — png: снимок ландшафта
  *         {s:'f', w, ph, tt, ti, tl, c:[...], p:[...], o:[...], e:[...]}  — снапшот 20 Гц
  *         {s:'over', winner}
  *         {s:'rematch-ask'} / {s:'rematch-ok'}

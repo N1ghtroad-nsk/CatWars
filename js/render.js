@@ -9,10 +9,12 @@ Game.prototype.render = function () {
   this.drawSun(ctx);
   this.drawClouds(ctx);
   this.drawHills(ctx);
+  this.drawOceanBack(ctx);
   if (this.terrain) {
     ctx.save();
     ctx.translate(Math.round(-this.cam.x + this.shakeX), Math.round(-this.cam.y + this.shakeY));
     ctx.drawImage(this.terrain.canvas, 0, 0);
+    this.drawOceanFront(ctx);
     this.drawCats(ctx);
     this.drawProjectiles(ctx);
     this.drawAimUI(ctx);
@@ -64,6 +66,44 @@ Game.prototype.drawClouds = function (ctx) {
 Game.prototype.drawHills = function (ctx) {
   this._hillLayer(ctx, 0.22, VIEW_H * 0.60, 90, 0.0021, '#41386b');
   this._hillLayer(ctx, 0.40, VIEW_H * 0.72, 60, 0.0033, '#544577');
+};
+
+/* океан и подземье (задний план): плотная вода в проливах и тёмные пещеры.
+   Рисуется до ландшафта — суша перекрывает слой собой. */
+Game.prototype.drawOceanBack = function (ctx) {
+  const t = this.terrain;
+  if (!t || !t.oceanBack) return;
+  ctx.save();
+  ctx.translate(Math.round(-this.cam.x + this.shakeX), Math.round(-this.cam.y + this.shakeY));
+  ctx.drawImage(t.oceanBack, 0, 0);
+  ctx.restore();
+};
+
+/* океан (передний план): полупрозрачная тонировка поверх ландшафта —
+  затопленные корни островов просвечивают; волнистая кромка только над водой.
+  Вызывается внутри world-трансляции, сразу после ландшафта. */
+Game.prototype.drawOceanFront = function (ctx) {
+  const t = this.terrain;
+  if (!t || !t.oceanFront) return;
+  ctx.drawImage(t.oceanFront, 0, 0);
+  // две бегущие синусоиды — живая кромка (рисуем лишь над водой)
+  const wm = t.waterMask;
+  ctx.lineWidth = 3;
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.strokeStyle = pass ? 'rgba(255,255,255,0.30)' : 'rgba(190,230,250,0.5)';
+    ctx.beginPath();
+    const ph = this.time * (pass ? 1.7 : -1.2) + pass * 2.1;
+    const wy = OCEAN_Y + 3 + pass * 5;
+    const x0 = Math.max(0, Math.floor((this.cam.x - 20) / 12) * 12);
+    const x1 = Math.min(WORLD_W - 1, this.cam.x + VIEW_W + 20);
+    let pen = false;
+    for (let x = x0; x <= x1; x += 12) {
+      if (!wm || !wm[wy * WORLD_W + x]) { pen = false; continue; }
+      const y = wy + Math.sin(x * 0.02 + ph) * 3;
+      if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
 };
 
 Game.prototype._hillLayer = function (ctx, par, baseY, amp, freq, color) {

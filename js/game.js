@@ -115,7 +115,8 @@ class Game {
     this.mode = opts.mode || 'ai';
     this.seed = opts.seed !== undefined ? opts.seed : (Math.random() * 1e9) | 0;
     if (opts.names) this.names = opts.names.slice();
-    this.terrain = new Terrain(WORLD_W, WORLD_H, this.seed);
+    // гость передаёт уже декодированный PNG-ландшафт хоста; иначе генерим из seed
+    this.terrain = opts.terrain || new Terrain(WORLD_W, WORLD_H, this.seed);
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
     this.sprays = []; this.planes = [];
     Sfx.planeHum(false);
@@ -138,7 +139,7 @@ class Game {
 
   spawnCats() {
     const W = WORLD_W;
-    const spots = [[0.10, 0.185, 0.27], [0.73, 0.815, 0.90]];
+    const spots = [[0.115, 0.185, 0.255], [0.745, 0.815, 0.885]];
     // случайные имена перед битвой; между командами без повторов
     const rolled0 = rollNames(2);
     const rolled1 = rollNames(2, rolled0);
@@ -146,7 +147,7 @@ class Game {
       const rolled = t === 0 ? rolled0 : rolled1;
       for (let i = 0; i < CATS_PER_TEAM; i++) {
         const x = clamp(W * spots[t][i] + rand(-30, 30), 40, W - 40);
-        const gy = this.terrain.groundY(x, 0, WORLD_H);
+        const gy = this.findSpawnGround(x);
         const y = (gy !== null ? gy : WORLD_H * 0.55) - 17;
         let name;
         if (i === 0) {
@@ -160,10 +161,48 @@ class Game {
     }
   }
 
+  /* точка появления кота: ищем сухую землю (не в воде и не под водой) —
+     остров может быть уже спавн-колонки, тогда сдвигаемся к центру суши */
+  findSpawnGround(x) {
+    for (let d = 0; d <= 500; d += 25) {
+      const xs = d === 0 ? [x] : [x + d, x - d];
+      for (const xx of xs) {
+        if (xx < 30 || xx > WORLD_W - 30) continue;
+        const gy = this.terrain.groundY(xx, 0, WORLD_H);
+        if (gy !== null && gy < OCEAN_Y - 60) return gy;
+      }
+    }
+    return null;
+  }
+
+  /* открытая вода: маска связности с морем — пещеры под пляжем в маску
+     не входят, значит кот в сухой пещере не тонет. */
+  _inWater(x, y) {
+    if (y < OCEAN_Y + 10) return false;
+    const t = this.terrain;
+    const m = t.waterMask;
+    if (!m) return false;
+    const xi = x | 0, yi = y | 0;
+    if (xi < 0 || yi < 0 || xi >= t.w || yi >= t.h) return false;
+    return m[yi * t.w + xi] === 1;
+  }
+
   catAt(team, idx) { return this.cats[team * CATS_PER_TEAM + idx]; }
   activeCat() { return this.catAt(this.turnTeam, this.turnIdx); }
   pushEvent(e) { this.net.pendingEvents.push(e); }
   toast(msg) { if (this.onToast) this.onToast(msg); }
+
+  /* старт матча для гостя: шлём уровень PNG-снапшотом — геометрия совпадёт
+     пиксель-в-пиксель при любом движке; seed остаётся запасным путём, если
+     PNG не декодировался (старый гость / сбой). */
+  sendStart() {
+    if (this.mode !== 'host' || !this.terrain) return;
+    const seed = this.seed, names = this.names;
+    this.terrain.toPNG().then(
+      png => Net.send({ s: 'start', seed, names, png }),
+      () => Net.send({ s: 'start', seed, names })
+    );
+  }
 
   /* ---------- ходы ---------- */
 
@@ -433,6 +472,15 @@ class Game {
         c.alive = false;
         this.pushEvent({ k: 'die', team: c.team, idx: c.idx });
         this.checkWipe(c.team);
+        continue;
+      }
+      // свалился в океан — хлыб и на дно
+      if (c.alive && this._inWater(c.x, c.y + c.r * 0.5)) {
+        c.alive = false; c.hp = 0;
+        this.spawnDrownFx(c);
+        Sfx.splash();
+        this.pushEvent({ k: 'die', team: c.team, idx: c.idx, water: true, x: c.x | 0 });
+        this.checkWipe(c.team);
       }
     }
   }
@@ -597,6 +645,14 @@ class Game {
         }
       }
       if (dead) { this.projectiles.splice(i, 1); continue; }
+      // хлюп в океан: снаряд гибнет в воде (без взрыва) — море голодное
+      if (p.y > OCEAN_Y + 6 && !stop && this._inWater(p.x, p.y)) {
+        this.spawnWaterSplashFx(p.x, OCEAN_Y + 4);
+        Sfx.splash();
+        this.pushEvent({ k: 'splash', x: p.x | 0 });
+        this.projectiles.splice(i, 1);
+        continue;
+      }
       if (p.y > WORLD_H + 300 || p.x < -500 || p.x > WORLD_W + 500 || p.t > 14) {
         this.projectiles.splice(i, 1);
       }
@@ -992,6 +1048,27 @@ class Game {
     this.addFloater(cat.x, cat.y - 52, cat.name + ' — в котский раж!', '#ffb0b0');
   }
 
+  /* кот утонул: брызги у поверхности и светлая душа */
+  spawnDrownFx(cat) {
+    this.spawnWaterSplashFx(cat.x, OCEAN_Y + 4, 20);
+    this.particles.push({ kind: 'soul', x: cat.x, y: OCEAN_Y - 14, vx: 0, vy: -55, life: 0, max: 1.6, size: 22, color: '#ffffff' });
+    this.addFloater(cat.x, OCEAN_Y - 56, cat.name + ' — утонул!', '#9fd8ff');
+  }
+
+  /* всплеск в воде (снаряд тонул или кот падал) */
+  spawnWaterSplashFx(x, y, n) {
+    n = n || 10;
+    for (let i = 0; i < n; i++) {
+      const a = rand(-Math.PI, 0), sp = rand(80, 320);
+      this.particles.push({
+        kind: 'drop', x: x + rand(-6, 6), y,
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        life: 0, max: rand(0.5, 1.0), size: rand(3, 7),
+        color: pick(['#bfe3ff', '#8ec9f5', '#ffffff']),
+      });
+    }
+  }
+
   addFloater(x, y, text, color) {
     this.floaters.push({ x, y, text, color, life: 0, max: 1.3 });
   }
@@ -1081,10 +1158,18 @@ class Game {
     for (const e of m.e) {
       if (e.k === 'die') {
         const c = this.catAt(e.team, e.idx);
-        if (c) this.spawnDeathFx(c);
-        Sfx.meow(0.65, 0.8, 0.4);
+        if (e.water) {
+          if (c) this.spawnDrownFx(c);
+          Sfx.splash();
+        } else {
+          if (c) this.spawnDeathFx(c);
+          Sfx.meow(0.65, 0.8, 0.4);
+        }
       } else if (e.k === 'heal') {
         this.spawnMilkFx(e.x, e.y);
+        Sfx.splash();
+      } else if (e.k === 'splash') {
+        this.spawnWaterSplashFx(e.x, OCEAN_Y + 4, 8);
         Sfx.splash();
       } else if (e.k === 'gas') {
         this.gasSplash(e.x, e.y, { radius: e.r, stun: 0 });
@@ -1119,7 +1204,7 @@ class Game {
   restartRematch() {
     const names = this.names;
     this.startMatch({ mode: 'host', seed: (Math.random() * 1e9) | 0, names });
-    Net.send({ s: 'start', seed: this.seed, names });
+    this.sendStart();
     if (this.onRematch) this.onRematch();
   }
 }

@@ -395,7 +395,7 @@ $('btn-host').addEventListener('click', () => {
       if (!Net.connected) return; // пользователь вышел из лобби — reset() уже рвёт связь
       const names = [myName(), guestName];
       game.startMatch({ mode: 'host', names });
-      Net.send({ s: 'start', seed: game.seed, names });
+      game.sendStart(); // уровень уезжает гостю PNG-снапшотом
       hudSig = '';
       showScreen('hud');
       toast('Бой начался! Ты за команду «' + TEAM_NAMES[0] + '» 🔴');
@@ -436,10 +436,16 @@ function doJoin() {
 
   Net.onMessage = m => {
     if (m && m.s === 'start') {
-      game.startMatch({ mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'] });
-      hudSig = '';
-      showScreen('hud');
-      toast('Подключился! Ты за команду «' + TEAM_NAMES[1] + '» 🔵');
+      const go = terrain => {
+        game.startMatch({ mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'], terrain });
+        hudSig = '';
+        showScreen('hud');
+        toast('Подключился! Ты за команду «' + TEAM_NAMES[1] + '» 🔵');
+      };
+      if (m.png) {
+        setJoinStatus('Уровень получен, рисуем карту…');
+        Terrain.fromPNG(m.png).then(go, () => go(null)); // не декодировался — из seed
+      } else go(null);
     }
     game.handleNetMsg(m);
   };
