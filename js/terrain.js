@@ -18,6 +18,12 @@ const WORLD_W = 2600;
 const WORLD_H = 1500;
 const OCEAN_Y = 1080;   // уровень океана: всё ниже — вода, падение в неё смертельно
 
+/* Стройбалка: геометрия живёт здесь — paintBeam вызывается и из game.js
+   (установка), и из applySnapshot (операция гостя), и в снапшотах едет
+   только (x, y, ang); размеры по умолчанию гарантируют одинаковый
+   прямоугольник на хосте и у гостя. BEAM_ROT — скорость поворота (game). */
+const BEAM_LEN = 120, BEAM_TH = 14, BEAM_ROT = 2.2;
+
 class Terrain {
   constructor(w = WORLD_W, h = WORLD_H, seed = 1) {
     this.w = w; this.h = h;
@@ -382,7 +388,7 @@ class Terrain {
      маски), а после взрыва балки кратер над водой снова заливает водой
      (слой океана чинит _patchOceanHole по маске).
      Детерминирована: гость крадит те же пиксели по операции из хоста. */
-  paintBeam(cx, cy, ang, len, th) {
+  paintBeam(cx, cy, ang, len = BEAM_LEN, th = BEAM_TH) {
     const { w, h, data } = this;
     const cos = Math.cos(ang), sin = Math.sin(ang);
     const hl = len / 2, ht = th / 2;

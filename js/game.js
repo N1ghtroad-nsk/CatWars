@@ -30,8 +30,7 @@ const WEAPONS = [
   { key: 'beam',     name: 'Балка',          icon: '🏗️', hint: 'A/D — поворот, клик — поставить', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, build: 1 },
 ];
 
-/* строительная балка: вращённый прямоугольник в пикселях ландшафта */
-const BEAM_LEN = 120, BEAM_TH = 14, BEAM_ROT = 2.2;
+
 
 /* ============================ Имена ============================ */
 
@@ -1214,7 +1213,7 @@ class Game {
     this._bombSeen = nBombs;
     for (const op of m.o) { // взрывы ландшафта + эффекты (op[3] — мелкая косяка пули, без грохота)
       if (op[0] === 'beam') {          // балка: гость крадит те же пиксели
-        this.terrain.paintBeam(op[1], op[2], op[3]);
+        this.terrain.paintBeam(op[1], op[2], op[3], BEAM_LEN, BEAM_TH);
         this.spawnParticles('dirt', op[1], op[2], 5);
         Sfx.click();
         continue;
