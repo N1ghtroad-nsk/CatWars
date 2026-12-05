@@ -36,4 +36,9 @@ const WEAPONS_DATA = [
   { key: 'valerian', name: 'Валерьяновый дым', icon: '💨', hint: 'усыпляет котов до урона', minV: 300, maxV: 780, grav: 0.9, wind: 0.7, radius: 120, dmg: 0, fuse: 0, bounce: 0, ammo: 4 },
   { key: 'balloon',  name: 'Мыльный пузырь',icon: '🫧', hint: 'распихивает в стороны',  minV: 300, maxV: 800, grav: 0.8,  wind: 0.8,  radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,    field: 'push', fieldR: 150, fieldT: 1.3, ammo: 5 },
   { key: 'beam',     name: 'Балка',          icon: '🏗️', hint: 'A/D — поворот, клик — поставить', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, build: 1, ammo: 5 },
+  // лазерная указка: выстрел без набора силы — проекцируется точка-приманка;
+  // она едет за курсором с ограниченной скоростью и тянет котов в своём
+  // радиусе (можно сманить врагов в воду). ИИ не использует (нет флага ai)
+  { key: 'pointer',  name: 'Лазерная указка', icon: '🔦', hint: 'точка-приманка тянет котов', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
+    pointer: 1, dotR: 110, dotT: 4, dotSpeed: 240, pull: 1000, ammo: 4 },
 ];

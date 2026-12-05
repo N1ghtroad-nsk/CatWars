@@ -122,6 +122,9 @@ class Game {
     this.selectedWeapon = 0;
     // строительная балка: превью у курсора и поворот A/D
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
+    // лазерная указка: точка-приманка (живёт фазу 'pointer')
+    this.pointer = null;
+    this.pointerAt = null; // цель сброса точки, ставит main.js/handleNetMsg
     // сеть
     this.net = { pendingOps: [], pendingEvents: [], pendingAmmo: [], snapT: 0, guestDir: 0, guestJump: false };
     // коллбэки (вешает main.js)
@@ -153,6 +156,7 @@ class Game {
     this.lastIdx = [-1, -1];
     this.selectedWeapon = 0;
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
+    this.pointer = null; this.pointerAt = null;
     this.aim.charging = false; this.aim.power = 0;
     this.spawnCats();
     this.state = 'playing';
@@ -492,6 +496,22 @@ class Game {
       this.pushEvent({ k: 'shot', team });
       return true;
     }
+    /* лазерная указка: снаряда нет — включается фаза 'pointer' с точкой-
+       приманкой; точка рождается у курсора (pointerAt ставит main.js или
+       handleNetMsg для гостя), иначе на вылете из-за кота */
+    if (w.pointer) {
+      const sp = this.pointerAt || { x: c.x + Math.cos(angle) * 240, y: c.y + Math.sin(angle) * 240 };
+      this.pointerAt = null;
+      c.face = Math.cos(angle) >= 0 ? 1 : -1;
+      this.pointer = {
+        w: weaponIdx, team, idx: c.idx,
+        x: sp.x, y: sp.y, tx: sp.x, ty: sp.y, t: w.dotT,
+      };
+      this.phase = 'pointer';
+      this.aim.charging = false; this.aim.power = 0;
+      Sfx.click();
+      return true;
+    }
 
     const v = lerp(w.minV, w.maxV, pw / 100);
     this.projectiles.push({
@@ -584,6 +604,28 @@ class Game {
       } else if (this.supplyPhaseT > 12) {
         this.nextTurn(false); // страховка: ящик почему-то не приземлился
       }
+    }
+    /* лазерная указка: точка едет за курсором с ограниченной скоростью и
+       тянет котов в своём радиусе; когда точка погасла — ход уходит */
+    if (this.phase === 'pointer' && this.pointer) {
+      const pt = this.pointer;
+      const pw = WEAPONS[pt.w];
+      pt.t -= dt;
+      const dx = pt.tx - pt.x, dy = pt.ty - pt.y;
+      const d = Math.hypot(dx, dy);
+      const step = pw.dotSpeed * dt;
+      if (d > step) { pt.x += dx / d * step; pt.y += dy / d * step; }
+      else { pt.x = pt.tx; pt.y = pt.ty; }
+      for (const cat of this.cats) {
+        if (!cat.alive) continue;
+        const dd = dist(cat.x, cat.y, pt.x, pt.y);
+        if (dd >= pw.dotR || dd < 10) continue;
+        const k = 1 - (dd / pw.dotR) * 0.5;
+        const a = Math.atan2(pt.y - cat.y, pt.x - cat.x);
+        cat.vx += Math.cos(a) * pw.pull * k * dt;
+        cat.vy += Math.sin(a) * pw.pull * k * dt * 0.4; // по вертикали слабее: коты едут по земле
+      }
+      if (pt.t <= 0) { this.pointer = null; this.passTurn(); }
     }
     // зарядка силы
     this.updateCharge(dt);
@@ -1266,6 +1308,10 @@ class Game {
       cr.x += (cr.tx - cr.x) * k;
       cr.y += (cr.ty - cr.y) * k;
     }
+    if (this.pointer) { // точка указки: к позиции из снапшота
+      this.pointer.x += (this.pointer.tx - this.pointer.x) * k;
+      this.pointer.y += (this.pointer.ty - this.pointer.y) * k;
+    }
   }
 
   /* ---------- камера ---------- */
@@ -1291,7 +1337,9 @@ class Game {
     let f = null;
     const bombs = this.projectiles.filter(p => p.kind === 'bomb');
     const fallCrate = this.crates.find(cr => !cr.landed);
-    if (fallCrate) {
+    if (this.phase === 'pointer' && this.pointer) {
+      f = this.pointer; // указка: камера за точкой-приманкой
+    } else if (fallCrate) {
       f = fallCrate;
     } else if (this.crateCamT > 0 && this.crates.length && this.crates[this.crates.length - 1].landed) {
       f = this.crates[this.crates.length - 1];
@@ -1447,6 +1495,7 @@ class Game {
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
       sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0]),
+      pt: this.pointer ? [Math.round(this.pointer.x), Math.round(this.pointer.y), +this.pointer.t.toFixed(1), this.pointer.team, this.pointer.idx, this.pointer.w] : null,
       o: this.net.pendingOps,
       e: this.net.pendingEvents,
       am: this.net.pendingAmmo,
@@ -1482,6 +1531,15 @@ class Game {
     for (let i = 0; i < this.crates.length; i++) {
       if (this.crates[i].landed && !(prevCrates[i] && prevCrates[i].landed)) { this.crateCamT = 1.6; break; }
     }
+    // точка указки: гость не симулирует, а лерпит к позиции из снапшота
+    if (m.pt) {
+      const prev = this.pointer;
+      this.pointer = {
+        w: m.pt[5], team: m.pt[3], idx: m.pt[4],
+        x: prev ? prev.x : m.pt[0], y: prev ? prev.y : m.pt[1],
+        tx: m.pt[0], ty: m.pt[1], t: m.pt[2],
+      };
+    } else this.pointer = null;
     // гул двигателя у гостя: с появлением самолёта в снапшоте, стоп — когда ушёл
     if (this.planes.length && !this._humOn) { this._humOn = true; Sfx.planeHum(true); }
     else if (!this.planes.length && this._humOn) { this._humOn = false; Sfx.planeHum(false); }
@@ -1547,8 +1605,12 @@ class Game {
     if (this.mode === 'host') {
       if (m.s === 'i') {
         if (m.k === 'fire') {
-          if (m.tg) this.airTarget = { x: m.tg[0], y: m.tg[1] };
+          if (m.tg && WEAPONS[m.w | 0] && WEAPONS[m.w | 0].pointer) this.pointerAt = { x: m.tg[0], y: m.tg[1] };
+          else if (m.tg) this.airTarget = { x: m.tg[0], y: m.tg[1] };
           this.tryFire(1, (m.a || 0) * Math.PI / 180, m.pw || 0, m.w || 0);
+        }
+        else if (m.k === 'pt') { // указка гостя: точка едет за его курсором
+          if (this.pointer) { this.pointer.tx = m.x | 0; this.pointer.ty = m.y | 0; }
         }
         else if (m.k === 'build') this.placeBeam(m.bx | 0, m.by | 0, m.ba || 0);
         else if (m.k === 'mv') this.net.guestDir = clamp(m.d | 0, -1, 1);

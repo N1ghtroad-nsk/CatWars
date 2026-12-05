@@ -411,6 +411,8 @@ Game.prototype.drawProjectiles = function (ctx) {
   for (const pl of this.planes) this.drawPlane(ctx, pl);
   /* ящики развозки припасов */
   for (const cr of this.crates) this.drawCrate(ctx, cr);
+  /* точка лазерной указки */
+  if (this.pointer) this.drawPointer(ctx, this.pointer);
 };
 
 /* маленький квадратик с остатком фьюза: мышь, мина, клубок, поля */
@@ -588,6 +590,30 @@ Game.prototype.drawCrate = function (ctx, cr) {
   ctx.fillText('★', 0, 0);
   ctx.restore();
 };
+
+/* лазерная указка: луч от кота-стрелка, пульсирующая точка и кольцо
+   радиуса приманки */
+Game.prototype.drawPointer = function (ctx, pt) {
+  const pw = WEAPONS[pt.w] || {};
+  const R = pw.dotR || 110;
+  const c = this.catAt(pt.team, pt.idx);
+  const pulse = 0.5 + 0.5 * Math.sin(this.time * 8);
+  ctx.save();
+  if (c && c.alive) { // луч от кота к точке
+    ctx.strokeStyle = 'rgba(255, 70, 60, 0.30)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath(); ctx.moveTo(c.x, c.y - 6); ctx.lineTo(pt.x, pt.y); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(255, 80, 70,' + (0.16 + 0.10 * pulse).toFixed(3) + ')';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.arc(pt.x, pt.y, R, 0, TAU); ctx.stroke();
+  ctx.fillStyle = 'rgba(255, 60, 50,' + (0.14 + 0.12 * pulse).toFixed(3) + ')';
+  ctx.beginPath(); ctx.arc(pt.x, pt.y, 12 + pulse * 3, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#ff3b30';
+  ctx.beginPath(); ctx.arc(pt.x, pt.y, 4, 0, TAU); ctx.fill();
+  ctx.restore();
+};
+
 /* положение курсора в долях от центра экрана (-0.5..0.5) — для прокрутки под авиаудар */
 Game.prototype.cursorNorm = function () {
   if (!this.aim.screen) return null;

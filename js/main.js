@@ -187,6 +187,7 @@ function updateHUD() {
   const active = game.activeCat();
   let tn = active ? active.name : '—';
   if (game.phase === 'supply') tn = 'Развозка припасов…';
+  if (game.phase === 'pointer') tn = 'Приманка-указка…';
   if (game.mode === 'ai' && game.turnTeam === 1 && game.phase === 'aim') tn += ' думает…';
   if (game.mode === 'guest' && game.turnTeam === 1 && game.phase === 'aim') tn += ' (ты)';
   if (game.mode === 'host' && game.turnTeam === 0 && game.phase === 'aim') tn += ' (ты)';
@@ -363,21 +364,44 @@ function clampAimPoint(w) {
   return { x: clamp(w.x, 0, WORLD_W), y: clamp(w.y, 0, WORLD_H) };
 }
 
+let lastPtSend = 0;
 canvas.addEventListener('pointermove', e => {
   if (!game.terrain || game.state !== 'playing') return;
   game.aim.screen = { x: e.clientX, y: e.clientY };
   game.beamAt = clampAimPoint(toWorld(e));   // превью балки следует за курсором
   // авиаудар: прицел тянется курсором
   if (game.aim.charging && WEAPONS[game.selectedWeapon].plane) game.airTarget = clampAimPoint(toWorld(e));
+  /* лазерная указка: точка едет за курсором (хост двигает сам, гость шлёт
+     координаты хосту — дросселим ~20 Гц, чтобы не забивать канал) */
+  if (game.phase === 'pointer' && game.pointer && (game.mode !== 'ai' || game.turnTeam === 0)) {
+    const wpt = clampAimPoint(toWorld(e));
+    if (game.mode === 'guest') {
+      const now = performance.now();
+      if (Net.connected && now - lastPtSend > 50) {
+        lastPtSend = now;
+        Net.send({ s: 'i', k: 'pt', x: Math.round(wpt.x), y: Math.round(wpt.y) });
+      }
+    } else {
+      game.pointer.tx = wpt.x; game.pointer.ty = wpt.y;
+    }
+  }
   updateAimFromPointer(e);
 });
-
 
 
 canvas.addEventListener('pointerdown', e => {
   Sfx.ensure();
   if (e.button !== undefined && e.button !== 0) return;
-  if (!game.terrain || game.state !== 'playing' || game.phase !== 'aim') return;
+  if (!game.terrain || game.state !== 'playing') return;
+  // фаза припасов: кликать некуда
+  if (game.phase === 'supply') return;
+  /* лазерная указка: фаза точки — клик гасит точку досрочно (для тех,
+     кому не нужен весь хвост таймера) */
+  if (game.phase === 'pointer') {
+    if ((game.mode !== 'ai' || game.turnTeam === 0) && game.pointer) game.pointer.t = 0;
+    return;
+  }
+  if (game.phase !== 'aim') return;
   if (!game.canLocalControl()) return;
   const c = game.activeCat();
   if (!c || !c.alive || c.lockT > 0) return;
@@ -389,6 +413,22 @@ canvas.addEventListener('pointerdown', e => {
       if (Net.connected) Net.send({ s: 'i', k: 'build', bx: Math.round(game.beamAt.x), by: Math.round(game.beamAt.y), ba: +game.beamAng.toFixed(3) });
     } else {
       game.placeBeam(game.beamAt.x, game.beamAt.y, game.beamAng);
+    }
+    return;
+  }
+  /* лазерная указка: выстрел по нажатию — набор силы не нужен; гость
+     шлёт курсор в tg, хост родит там точку */
+  if (WEAPONS[game.selectedWeapon].pointer) {
+    const wpt = clampAimPoint(toWorld(e));
+    if (game.mode === 'guest') {
+      if (Net.connected) Net.send({
+        s: 'i', k: 'fire',
+        a: +(game.aim.angle * 180 / Math.PI).toFixed(1), pw: 50,
+        w: game.selectedWeapon, tg: [Math.round(wpt.x), Math.round(wpt.y)],
+      });
+    } else {
+      game.pointerAt = wpt;
+      game.tryFire(game.turnTeam, game.aim.angle, 50, game.selectedWeapon);
     }
     return;
   }
