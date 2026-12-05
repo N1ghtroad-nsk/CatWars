@@ -93,23 +93,53 @@ function toast(msg) {
 }
 game.onToast = toast;
 
-/* ---------- оружие: док-меню справа ---------- */
+/* ---------- оружие: док-меню справа (сетка ячеек) ---------- */
 const wdockList = $('wdock-list');
+/* подсказка к оружию: появляется при наведении на ячейку, живёт слева от дока */
+const wdockTip = document.createElement('div');
+wdockTip.id = 'wdock-tip';
+wdockTip.className = 'hidden';
+$('wdock').appendChild(wdockTip);
+let tipIdx = -1; // индекс оружия под курсором (-1 — подсказки нет)
+function showWeaponTip(i, b) {
+  tipIdx = i;
+  updateWeaponTip();
+  wdockTip.classList.remove('hidden');
+  // центрируем у ячейки по вертикали, держим в пределах экрана
+  const dockR = $('wdock').getBoundingClientRect();
+  const bR = b.getBoundingClientRect();
+  let top = bR.top + bR.height / 2 - wdockTip.offsetHeight / 2;
+  top = clamp(top, 8, window.innerHeight - wdockTip.offsetHeight - 8);
+  wdockTip.style.top = (top - dockR.top) + 'px';
+}
+function hideWeaponTip() { tipIdx = -1; wdockTip.classList.add('hidden'); }
+function updateWeaponTip() {
+  if (tipIdx < 0 || !WEAPONS[tipIdx]) return;
+  const w = WEAPONS[tipIdx];
+  const c = game.cats.length ? game.activeCat() : null;
+  const n = c ? c.ammo[tipIdx] : w.ammo;
+  wdockTip.innerHTML = '<div class="t-h"><span>' + w.icon + '</span> ' + w.name + '</div>' +
+    '<div class="t-hint">' + w.hint + '</div>' +
+    '<div class="t-am">Заряды: ' + (n === Infinity ? '∞' : String(Math.max(0, n | 0))) + '</div>';
+}
 function buildWeaponDock() {
+  hideWeaponTip();
   wdockList.innerHTML = '';
   WEAPONS.forEach((w, i) => {
     const b = document.createElement('button');
     b.className = 'witem';
-    b.title = w.hint;
     const keyHint = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
     b.innerHTML = '<span class="ic">' + w.icon + '</span>' +
-      '<span class="tx"><span class="nm">' + w.name + ' <b class="ct"></b></span><span class="hint">' + w.hint + '</span></span>' +
+      '<b class="ct"></b>' +
       (keyHint ? '<span class="k">' + keyHint + '</span>' : '');
     b.addEventListener('click', () => selectWeapon(i));
+    b.addEventListener('mouseenter', () => showWeaponTip(i, b));
+    b.addEventListener('mouseleave', hideWeaponTip);
     wdockList.appendChild(b);
   });
 }
 buildWeaponDock();
+$('wdock').addEventListener('mouseleave', hideWeaponTip);
 $('wdock-cur').addEventListener('click', () => $('wdock').classList.toggle('open'));
 function selectWeapon(i) {
   i = clamp(i, 0, WEAPONS.length - 1);
@@ -140,6 +170,7 @@ function refreshWeaponBtns() {
   const w = WEAPONS[game.selectedWeapon];
   $('wdock-icon').textContent = w.icon;
   $('wdock-name').textContent = w.name;
+  if (tipIdx >= 0) updateWeaponTip(); // подсказка открыта — обновить заряды в ней
 }
 
 /* ---------- HUD ---------- */

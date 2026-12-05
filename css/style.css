@@ -224,24 +224,26 @@ html, body {
 #wdock-cur #wdock-icon { font-size: 18px; }
 #wdock-list {
   display: none;
-  flex-direction: column; gap: 4px;
+  grid-template-columns: repeat(5, 46px);
+  gap: 5px;
   max-height: 62vh; overflow-y: auto;
   padding: 8px;
   background: rgba(14, 17, 28, .92);
   border: 1px solid #2c3550;
   border-radius: 12px;
-  width: 230px;
 }
-#wdock:hover #wdock-list, #wdock.open #wdock-list { display: flex; }
+#wdock:hover #wdock-list, #wdock.open #wdock-list { display: grid; }
+/* ячейка-кнопка: иконка по центру, заряды и клавиша в углах */
 .witem {
-  display: flex; align-items: center; gap: 9px;
-  padding: 6px 9px;
+  position: relative;
+  width: 46px; height: 46px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0;
   background: rgba(30, 36, 56, .6);
   border: 1px solid transparent;
   border-radius: 9px;
   cursor: pointer;
   color: #cdd5ea;
-  text-align: left;
   font-family: inherit;
 }
 .witem:hover { background: rgba(48, 58, 88, .8); }
@@ -250,20 +252,41 @@ html, body {
   background: rgba(60, 48, 20, .85);
   color: #fff;
 }
-.witem .ic { font-size: 17px; flex: 0 0 auto; }
-.witem .tx { display: flex; flex-direction: column; line-height: 1.25; }
-.witem .nm { font-size: 13px; font-weight: 600; }
-.witem .hint { font-size: 10px; opacity: .65; }
+.witem .ic { font-size: 22px; line-height: 1; }
 .witem .k {
-  margin-left: auto;
-  font-size: 10px; color: #77839f;
+  position: absolute; left: 3px; top: 2px;
+  font-size: 9px; color: #77839f;
   border: 1px solid #3a4361; border-radius: 4px;
-  padding: 1px 5px;
+  padding: 0 3px; line-height: 1.3;
 }
-/* заряды: счётчик у названия и затемнение исчерпанных */
-.witem .ct { font-size: 10px; font-weight: 700; color: #ffd479; margin-left: 3px; }
+/* заряды: счётчик в углу ячейки и затемнение исчерпанных */
+.witem .ct {
+  position: absolute; right: 4px; bottom: 2px;
+  font-size: 10px; font-weight: 700; color: #ffd479;
+}
 .witem.out { opacity: .38; filter: grayscale(.9); cursor: not-allowed; }
 .witem.out:hover { background: rgba(30, 36, 56, .6); }
+/* подсказка к оружию при наведении: слева от дока */
+#wdock-tip {
+  position: absolute;
+  right: calc(100% + 10px);
+  top: 0;
+  width: 215px;
+  padding: 8px 11px;
+  background: rgba(14, 17, 28, .95);
+  border: 1px solid #2c3550;
+  border-radius: 10px;
+  color: #cdd5ea;
+  font-size: 12px;
+  line-height: 1.35;
+  text-align: left;
+  pointer-events: none;
+  z-index: 7;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, .45);
+}
+#wdock-tip .t-h { font-size: 13px; font-weight: 600; color: #ffe9b0; margin-bottom: 3px; }
+#wdock-tip .t-hint { opacity: .8; }
+#wdock-tip .t-am { margin-top: 4px; font-size: 11px; font-weight: 700; color: #ffd479; }
 
 #toast {
   position: absolute;
