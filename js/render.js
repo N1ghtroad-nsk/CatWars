@@ -358,6 +358,15 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
+    if (p.kind === 'lava') {
+      // капля лавы в полёте: светящийся шар
+      ctx.fillStyle = '#ff8c3a';
+      ctx.beginPath(); ctx.ellipse(0, 0, 9, 7, 0, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffd479';
+      ctx.beginPath(); ctx.ellipse(-2, -2, 4, 3, 0, 0, TAU); ctx.fill();
+      ctx.restore();
+      continue;
+    }
     if (p.kind === 'bomb') {
       ctx.fillStyle = '#3a3f4d';
       ctx.beginPath(); ctx.ellipse(0, 0, 7, 5, 0, 0, TAU); ctx.fill();
@@ -423,6 +432,8 @@ Game.prototype.drawProjectiles = function (ctx) {
   for (const pl of this.planes) this.drawPlane(ctx, pl);
   /* ящики развозки припасов */
   for (const cr of this.crates) this.drawCrate(ctx, cr);
+  /* горящие лужи лавы */
+  for (const lv of this.lavas) this.drawLava(ctx, lv);
   /* точка лазерной указки */
   if (this.pointer) this.drawPointer(ctx, this.pointer);
 };
@@ -600,6 +611,24 @@ Game.prototype.drawCrate = function (ctx, cr) {
   ctx.fillStyle = '#ffd479';
   ctx.font = '13px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   ctx.fillText('★', 0, 0);
+  ctx.restore();
+};
+
+/* горящая лава: тёмная корка с огненными прожилками и пульсирующим
+   свечением — видно, что место опасно */
+Game.prototype.drawLava = function (ctx, lv) {
+  const fl = 0.5 + 0.5 * Math.sin(this.time * 9 + lv.x);
+  ctx.save();
+  ctx.translate(lv.x, lv.y);
+  ctx.fillStyle = 'rgba(255,110,40,' + (0.22 + 0.14 * fl).toFixed(3) + ')';
+  ctx.beginPath(); ctx.ellipse(0, 2, lv.r + 6, 10, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#3a1608';
+  ctx.beginPath(); ctx.ellipse(0, 0, lv.r, 8, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,140,50,' + (0.6 + 0.35 * fl).toFixed(3) + ')';
+  ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.ellipse(0, -1, lv.r - 4, 5, 0, 0, TAU); ctx.stroke();
+  ctx.fillStyle = 'rgba(255,200,90,' + (0.45 + 0.4 * fl).toFixed(3) + ')';
+  ctx.beginPath(); ctx.ellipse(0, -1, lv.r - 8, 3, 0, 0, TAU); ctx.fill();
   ctx.restore();
 };
 
