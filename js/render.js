@@ -122,9 +122,12 @@ Game.prototype.drawBridge = function (ctx) {
     if (bt[x] < 0) { x++; continue; }
     let xe = x;
     while (xe + 1 <= x1 && bt[xe + 1] >= 0) xe++;
-    // опоры: колышки-сваи в воде под настилом
+    // опоры: сваи только у берегов пролёта — в середине им не во что
+    // упереться (под мостом открытая вода до дна)
     ctx.fillStyle = '#3f2c1a';
-    for (let px = x + 10; px < xe - 6; px += 46) {
+    for (let k = 0; k < 4; k++) {
+      const px = k < 2 ? x + 10 + k * 22 : xe - 10 - (k - 2) * 22;
+      if (px < x + 4 || px > xe - 4) continue;
       if (!t.isSolid(px, bt[px] + 6)) continue;
       ctx.fillRect(px - 3, bt[px] + 12, 6, 120);
     }
