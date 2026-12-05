@@ -45,6 +45,11 @@
       <h1>КОТО&#8209;ВОЙНЫ</h1>
       <p class="subtitle">Пошаговая «Worms»-стратегия, где воюют… коты 🐟🧶🥛</p>
 
+      <div class="record-line">
+        <span id="record-text">🏆 Серия: —</span>
+        <button id="btn-rec-reset" class="btn tiny link" title="Обнулить победы и поражения">сбросить</button>
+      </div>
+
       <label class="field">Твоё имя
         <input id="inp-name" type="text" maxlength="16" placeholder="Барсик" value="Барсик">
       </label>
@@ -105,6 +110,7 @@
       <h1 id="go-title">🏆 Победили …</h1>
       <p id="go-sub" class="subtitle"></p>
       <p id="go-stats" class="go-stats"></p>
+      <p id="go-record" class="go-record"></p>
       <button id="btn-rematch" class="btn big">🔄 Реванш</button>
       <button id="btn-menu" class="btn">В меню</button>
       <div id="go-status" class="status"></div>

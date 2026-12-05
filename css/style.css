@@ -338,3 +338,24 @@ html, body {
   line-height: 1.7;
   margin-bottom: 14px;
 }
+
+/* ---------- серия матчей (рекорд побед/поражений) ---------- */
+.record-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: -10px 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+  color: #ffd479;
+}
+.record-line .btn.link { color: #8fa2d8; font-weight: 400; }
+.go-record {
+  color: #ffd479;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+  margin-bottom: 14px;
+  min-height: 20px;
+}

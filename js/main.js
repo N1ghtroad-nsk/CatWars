@@ -19,6 +19,7 @@ const els = {
   joinBox: $('join-box'), joinStatus: $('join-status'),
   roomCode: $('room-code'), lobbyStatus: $('lobby-status'),
   goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'), goStats: $('go-stats'),
+  goRecord: $('go-record'), recordText: $('record-text'), btnRecReset: $('btn-rec-reset'),
   btnRematch: $('btn-rematch'),
 };
 
@@ -313,6 +314,84 @@ function updateHUD() {
   refreshWeaponBtns();
 }
 
+/* ---------- серия матчей (личный рекорд) ----------
+ * победы/поражения этого игрока копятся между матчами и живут в
+ * localStorage. «Свой» для счёта: в гостевом мультиплеере — команда 1,
+ * во всех остальных режимах — команда 0 (в хот-ситах профиль/имя у
+ * первого игрока, значит и его рекорд). streak > 0 — подряд побед,
+ * < 0 — подряд поражений; недоигранные матчи (вышел в меню, оборвалась
+ * связь) в рекорд не пишутся. */
+const REC_KEY = 'catz-record';
+let record = { w: 0, l: 0, streak: 0 };
+
+/* русская множественность: plural(5, ['победа','победы','побед']) */
+function plural(n, forms) {
+  const a = Math.abs(n) % 100, b = a % 10;
+  if (a > 10 && a < 20) return forms[2];
+  if (b > 1 && b < 5) return forms[1];
+  if (b === 1) return forms[0];
+  return forms[2];
+}
+
+function loadRecord() {
+  try {
+    const r = JSON.parse(localStorage.getItem(REC_KEY));
+    if (r && isFinite(r.w) && isFinite(r.l)) {
+      record = { w: Math.max(0, r.w | 0), l: Math.max(0, r.l | 0), streak: r.streak | 0 };
+    }
+  } catch (e) {}
+}
+
+function saveRecord() {
+  try { localStorage.setItem(REC_KEY, JSON.stringify(record)); } catch (e) {}
+}
+
+function resetRecord() {
+  record = { w: 0, l: 0, streak: 0 };
+  saveRecord();
+}
+
+/* результат матча в рекорд; null — если режим не игровой (защита) */
+function recordMatchResult(winner) {
+  const modes = ['ai', 'hotseat', 'host', 'guest'];
+  if (modes.indexOf(game.mode) < 0) return null;
+  const myTeam = game.mode === 'guest' ? 1 : 0;
+  const win = winner === myTeam;
+  if (win) { record.w++; record.streak = record.streak > 0 ? record.streak + 1 : 1; }
+  else { record.l++; record.streak = record.streak < 0 ? record.streak - 1 : -1; }
+  saveRecord();
+  return win;
+}
+
+const WORDS_WIN = ['победа', 'победы', 'побед'];
+const WORDS_LOSE = ['поражение', 'поражения', 'поражений'];
+
+/* «· 🔥 3 победы подряд» / «· ❄️ 2 поражения подряд» / '' */
+function streakSuffix() {
+  if (record.streak >= 2) return ' · 🔥 ' + record.streak + ' ' + plural(record.streak, WORDS_WIN) + ' подряд';
+  if (record.streak <= -2) return ' · ❄️ ' + (-record.streak) + ' ' + plural(record.streak, WORDS_LOSE) + ' подряд';
+  return '';
+}
+
+function recordLineText() {
+  if (!record.w && !record.l) return '🐾 Серии пока нет — сыграй первый бой!';
+  return '🏆 Серия: ' + record.w + ' ' + plural(record.w, WORDS_WIN) +
+    ' · ' + record.l + ' ' + plural(record.l, WORDS_LOSE) + streakSuffix();
+}
+
+function updateRecordLine() {
+  els.recordText.textContent = recordLineText();
+}
+
+loadRecord();
+updateRecordLine();
+els.btnRecReset.addEventListener('click', () => {
+  Sfx.click();
+  resetRecord();
+  updateRecordLine();
+  toast('Рекорд обнулён — впереди новая серия!');
+});
+
 /* ---------- конец матча ---------- */
 game.onOver = winner => {
   els.goTitle.textContent = '🏆 Победили ' + TEAM_NAMES[winner] + '!';
@@ -326,6 +405,12 @@ game.onOver = winner => {
       '<br>Фраги: 🔴 ' + s.kills[0] + ' · 🔵 ' + s.kills[1] +
       '<br>Выстрелов: 🔴 ' + s.shots[0] + ' · 🔵 ' + s.shots[1]
     : '';
+  // личный рекорд серии: обновляем и показываем на финальном экране
+  const recWin = recordMatchResult(winner);
+  els.goRecord.textContent = recWin === null ? '' :
+    (recWin ? '😸 Победа! ' : '😿 Поражение. ') +
+    'Рекорд: ' + record.w + ' ' + plural(record.w, WORDS_WIN) + ' — ' +
+    record.l + ' ' + plural(record.l, WORDS_LOSE) + streakSuffix();
   els.goStatus.textContent = '';
   if (game.mode === 'guest') els.btnRematch.disabled = false;
   setTimeout(() => showScreen('gameover'), 900);
@@ -368,6 +453,7 @@ function backToMenu() {
   Sfx.rain(false);
   Sfx.holeHum(false);
   Sfx.planeHum(false);
+  updateRecordLine(); // серия могла измениться этим матчем
   showScreen('menu');
 }
 
