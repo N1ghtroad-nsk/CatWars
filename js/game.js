@@ -67,7 +67,9 @@ function rollNames(n, exclude) {
 /* ============================ Кот ============================ */
 
 class Cat {
-  constructor(team, idx, x, y, name) {
+  /* ammoArr — общий инвентарь команды: у обоих котов одной команды одна
+     и та же ссылка на массив (не копия!), тратят из общего запаса */
+  constructor(team, idx, x, y, name, ammoArr) {
     this.team = team; this.idx = idx; this.name = name;
     this.x = x; this.y = y; this.vx = 0; this.vy = 0;
     this.hp = 100; this.alive = true;
@@ -78,7 +80,7 @@ class Cat {
     this.hurtT = 0;         // мигание после урона
     this.lockT = 0;         // блокировка управления (отбросило взрывом)
     this.sleeping = false;  // валерьянка: спит до первого урона
-    this.ammo = WEAPONS.map(w => w.ammo); // заряды оружия на кота (конечные)
+    this.ammo = ammoArr || WEAPONS.map(w => w.ammo); // заряды: общий пул команды
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -170,6 +172,8 @@ class Game {
     this.bugSteer = 0;   // поворот супер-жука в полёте (A/D)
     this.pointer = null; this.pointerAt = null;
     this.aim.charging = false; this.aim.power = 0;
+    // инвентарь общий на команду: оба кота команды получают ОДИН массив
+    this.teamAmmo = [WEAPONS.map(w => w.ammo), WEAPONS.map(w => w.ammo)];
     this.spawnCats();
     this.state = 'playing';
     this.phase = 'aim';
@@ -201,7 +205,7 @@ class Game {
         } else {
           name = rolled[i - 1];
         }
-        this.cats.push(new Cat(t, i, x, y, name));
+        this.cats.push(new Cat(t, i, x, y, name, this.teamAmmo[t]));
       }
     }
   }
@@ -234,6 +238,15 @@ class Game {
 
   catAt(team, idx) { return this.cats[team * CATS_PER_TEAM + idx]; }
   activeCat() { return this.catAt(this.turnTeam, this.turnIdx); }
+
+  /* чей инвентарь показывать доку: в мультиплеере — всегда локальной команды
+     (кот мёртв не важен: пул общий на команду и живёт пока матч),
+     в хот-сите/ИИ — активный кот (его командный пул) */
+  invCat() {
+    if (this.mode === 'host') return this.cats[0];
+    if (this.mode === 'guest') return this.cats[CATS_PER_TEAM];
+    return this.activeCat();
+  }
   pushEvent(e) { this.net.pendingEvents.push(e); }
   toast(msg) { if (this.onToast) this.onToast(msg); }
 

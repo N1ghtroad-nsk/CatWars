@@ -116,7 +116,7 @@ function hideWeaponTip() { tipIdx = -1; wdockTip.classList.add('hidden'); }
 function updateWeaponTip() {
   if (tipIdx < 0 || !WEAPONS[tipIdx]) return;
   const w = WEAPONS[tipIdx];
-  const c = game.cats.length ? game.activeCat() : null;
+  const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
   const n = c ? c.ammo[tipIdx] : w.ammo;
   wdockTip.innerHTML = '<div class="t-h">' + iconHTML(w, '') + ' ' + w.name + '</div>' +
     '<div class="t-hint">' + w.hint + '</div>' +
@@ -164,7 +164,7 @@ $('wdock').addEventListener('mouseleave', hideWeaponTip);
 $('wdock-cur').addEventListener('click', () => $('wdock').classList.toggle('open'));
 function selectWeapon(i) {
   i = clamp(i, 0, WEAPONS.length - 1);
-  const c = game.cats.length ? game.activeCat() : null;
+  const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
   if (c && !(c.ammo[i] > 0)) { toast(WEAPONS[i].name + ' — заряды кончились'); return; }
   game.selectedWeapon = i;
   Sfx.click();
@@ -172,7 +172,7 @@ function selectWeapon(i) {
   updateBeamSpin();
 }
 function refreshWeaponBtns() {
-  const c = game.cats.length ? game.activeCat() : null;
+  const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
   // выбранное оружие кончилось — автопереход к следующему доступному
   if (c && !(c.ammo[game.selectedWeapon] > 0)) {
     for (let k = 1; k <= WEAPONS.length; k++) {
