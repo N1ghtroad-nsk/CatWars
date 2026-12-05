@@ -10,6 +10,7 @@ const game = new Game();
 
 const els = {
   hud: $('hud'), menu: $('menu'), lobby: $('lobby'), gameover: $('gameover'), connLost: $('conn-lost'),
+  pause: $('pause'),
   name0: $('name0'), name1: $('name1'), cats0: $('cats0'), cats1: $('cats1'),
   windArrow: $('wind-arrow'), windVal: $('wind-val'),
   turnName: $('turn-name'), turnTimer: $('turn-timer'),
@@ -139,6 +140,9 @@ function showScreen(name) {
   els.gameover.classList.toggle('hidden', name !== 'gameover');
   els.connLost.classList.toggle('hidden', name !== 'connlost');
   els.hud.classList.toggle('hidden', name !== 'hud');
+  /* оверлей паузы гасится ЛЮБЫМ переходом между экранами (безопасный сброс:
+     старт матча, возврат в меню, конец боя) */
+  els.pause.classList.toggle('hidden', name !== 'pause');
 }
 
 let toastTimer = 0;
@@ -448,14 +452,70 @@ $('btn-lost-menu').addEventListener('click', () => { Sfx.click(); backToMenu(); 
 function backToMenu() {
   Net.reset();
   game.state = 'menu';
+  game.paused = false;
   game.terrain = null;
   game.weather = 'clear'; // дождь прошлой партии в меню не продолжаем
+  Sfx.muffle(false); // выход из паузы в меню: звук не должен остаться приглушённым
   Sfx.rain(false);
   Sfx.holeHum(false);
   Sfx.planeHum(false);
+  Sfx.bugBuzz(false); game._bugBuzzOn = false; // жук прошлой партии в меню не жужжит
+  Sfx.wind(-1); game._windLvl = -1; // ветер прошлой партии в меню не воет
   updateRecordLine(); // серия могла измениться этим матчем
   showScreen('menu');
 }
+
+/* ---------- пауза (одиночные режимы: ИИ / хот-сит) ----------
+ * Esc замораживает всю симуляцию (game.paused): таймер хода, ИИ, снаряды и
+ * камера стоят; рендер продолжается, картина за размытым оверлеем видна.
+ * В мультиплеере пауза НЕ ставится: симулирует машина того, ЧЕЙ ХОЙ (жетон),
+ * и заморозка одной стороны сорвала бы бой обеим. */
+function pauseGame() {
+  game.paused = true;
+  game.aim.charging = false; // заряд не должен выстрелить после снятия паузы
+  game.aim.power = 0;
+  game.keyJump = false;
+  Sfx.muffle(true);  // весь бой глухнет — пауза слышна, а не только видна
+  Sfx.planeHum(false); // лупы самолёта/чёрной дыры на паузе замолкают
+  Sfx.holeHum(false);
+  Sfx.bugBuzz(false); game._bugBuzzOn = false; // и жужжание жука (после «Продолжить» update перезапустит)
+  /* вой ветра на паузе НЕ останавливается: это фоновая атмосфера, а не
+     событие боя — приглушённый и «дышащий» (LFO в muffle) он и есть тот
+     самый подводный призвук паузы. Уровни/панорама замораживаются как
+     всё в симуляции; после «Продолжить» update перезацелит луп свежими
+     значениями (resumeGame сбрасывает _windLvl) */
+  els.pause.classList.remove('hidden');
+}
+
+function resumeGame() {
+  game.paused = false;
+  Sfx.muffle(false);  // фильтр открыт — бой зазвучал в полную силу
+  els.pause.classList.add('hidden');
+  // лупы возвращаются, если действие всё ещё в разгаре
+  if (game.planes.length) Sfx.planeHum(true);
+  const hole = game.projectiles.some(p => p.st === 3 && WEAPONS[p.w] && WEAPONS[p.w].field === 'suck');
+  if (hole) Sfx.holeHum(true);
+  game._windLvl = -1; // вой ветра перезацелится свежими значениями на следующем кадре (луп на паузе жив)
+  game._bugBuzzOn = false; // жужжание жука перезапустится, если жук всё ещё в полёте
+}
+
+function togglePause() {
+  if (game.state !== 'playing') return;
+  if (game.paused) { resumeGame(); return; }
+  if (game.mode === 'host' || game.mode === 'guest') {
+    toast('Пауза в мультиплеере недоступна — бой идёт у обеих сторон');
+    return;
+  }
+  pauseGame();
+}
+
+/* клики «Продолжить»/«В меню» — ПОСЛЕ снятия приглушения: сама кнопка
+   звенит в полную силу и «пробуждает» бой, а не глухо глохнет под оверлеем */
+$('btn-resume').addEventListener('click', () => { resumeGame(); Sfx.click(); });
+$('btn-pause-menu').addEventListener('click', () => { backToMenu(); Sfx.click(); });
+/* кнопка паузы в HUD — для тач-устройств, где клавиатуры (и Esc) нет;
+   в мультиплеере togglePause покажет тост-подсказку, как и Esc */
+$('btn-pause').addEventListener('click', () => { Sfx.click(); togglePause(); });
 
 /* ---------- реванш ---------- */
 els.btnRematch.addEventListener('click', () => {
@@ -527,6 +587,10 @@ window.addEventListener('keydown', e => {
   const c = e.code;
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'].includes(c)) e.preventDefault();
   const isNew = !e.repeat;
+  /* Esc: снятие/установка паузы (в мультиплеере — подсказка). Работает
+     всегда, пока идёт бой; остальные клавиши на паузе игру не тревожат */
+  if (isNew && c === 'Escape') { togglePause(); return; }
+  if (game.paused) return;
   keysDown.add(c);
   updateBeamSpin();
   updateBugSteer();
@@ -566,6 +630,11 @@ window.addEventListener('blur', () => {
   updateBugSteer();
   game.keyDir = 0;
   game.aim.charging = false;
+  /* автопауза: окно потеряло фокус (alt-tab, звонок на телефоне) — в
+     одиночных режимах замораживаем бой, чтобы таймер хода не сгорел, пока
+     игрока нет; вернувшись, игрок снимает паузу сам. В мультиплеере не
+     ставим: симулирует машина того, ЧЕЙ ХОЙ, заморозка сорвала бы бой */
+  if (game.state === 'playing' && !game.paused && (game.mode === 'ai' || game.mode === 'hotseat')) pauseGame();
 });
 
 /* ============================ Ввод: мышь/палец ============================ */
@@ -598,7 +667,7 @@ let lastPtSend = 0;
    останавливалась. Здесь же — toWorld/aim.angle для дока не важны,
    но и не вредны: прицел продолжает смотреть туда, где курсор */
 window.addEventListener('pointermove', e => {
-  if (!game.terrain || game.state !== 'playing') return;
+  if (!game.terrain || game.state !== 'playing' || game.paused) return;
   game.aim.screen = { x: e.clientX, y: e.clientY };
   game.beamAt = clampAimPoint(toWorld(e));   // превью балки следует за курсором
   // авиаудар/лава/молния/телепорт: прицел тянется курсором

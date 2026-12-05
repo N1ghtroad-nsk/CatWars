@@ -23,11 +23,29 @@ function mulberry32(seed) {
 
 /* ============================ Звук (WebAudio, всё синтезируется) ============================ */
 
+/* Частоты lowpass-фильтра мастер-шины: открытая (обычный звук, невидимый
+   потолок — не влияет на тембр) и приглушённая (пауза: весь бой слышен
+   как «под водой»). Смена — плавно, через setTargetAtTime */
+const SFX_F_OPEN = 18000;
+const SFX_F_MUFFLE = 420;
+
+/* «Дыхание» приглушения: на паузе к частоте muffle-фильтра добавляется
+   медленный LFO (0.2 Гц, ±60 Гц — частота плавает 360..480) — приглушённый
+   бой «дышит» как под водой, а не висит статичной массой. Глубина мягко
+   нарастает при закрытии фильтра и так же плавно уходит в ноль при
+   открытии; осциллятор после этого сам останавливается и отсоединяется
+   (на параметре не висит, в следующий раз создаётся свежий) */
+const SFX_MUFFLE_LFO_HZ = 0.2;
+const SFX_MUFFLE_LFO_DEPTH = 60;
+
 const Sfx = {
   ctx: null,
   master: null,
+  filter: null,
   muted: false,
   _noiseBuf: null,
+  _muffOsc: null,   // LFO «дыхания» приглушения (null — не дышит)
+  _muffDepth: null, // глубина LFO (gain перед фильтром)
 
   ensure() {
     if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return true; }
@@ -37,7 +55,15 @@ const Sfx = {
       this.ctx = new AC();
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.5;
-      this.master.connect(this.ctx.destination);
+      /* мастер-шина: сюда сходятся ВСЕ звуки (разовые и лупы). За ней —
+         lowpass-фильтр: на паузе Sfx.muffle закрывает его (бой глухнет),
+         «Продолжить»/выход в меню открывают обратно */
+      this.filter = this.ctx.createBiquadFilter();
+      this.filter.type = 'lowpass';
+      this.filter.frequency.value = SFX_F_OPEN;
+      this.filter.Q.value = 0.7;
+      this.master.connect(this.filter);
+      this.filter.connect(this.ctx.destination);
       return true;
     } catch (e) { return false; }
   },
@@ -46,6 +72,59 @@ const Sfx = {
     this.muted = !this.muted;
     if (this.master) this.master.gain.value = this.muted ? 0 : 0.5;
     return this.muted;
+  },
+
+  /* «Приглушение» на паузе: lowpass мастер-шины глушит ВСЕ звуки сразу —
+     вой ветра, дождь, лупы (самолёт, жук, чёрная дыра) и разовые — и пауза
+     становится слышна, а не только видимой. Снимается «Продолжить» или
+     выходом в меню из паузы. Если контекст ещё не создан (звук ни разу не
+     прозвучал) — приглушать нечему, no-op; фильтр создаст ensure() открытым.
+     Вместе с фильтром запускается/останавливается «дыхание» (_muffleBreathe) */
+  muffle(on) {
+    if (!this.ctx || !this.filter) return;
+    const t0 = this.ctx.currentTime;
+    const f = this.filter.frequency;
+    f.cancelScheduledValues(t0);
+    f.setTargetAtTime(on ? SFX_F_MUFFLE : SFX_F_OPEN, t0, 0.12);
+    this._muffleBreathe(on, t0);
+  },
+
+  /* LFO «дыхания» приглушения: синус 0.2 Гц через gain-глубину (±60 Гц)
+     подключён к частоте мастер-фильтра — значение параметра суммируется с
+     автоматикой setTargetAtTime, поэтому «дыхание» живёт поверх и закрытого,
+     и открытого фильтра. Вкл — глубина нарастает (τ=0.5, дыхание входит
+     плавно, а не щёлкает); выкл — глубина уходит в ноль (τ=0.15), затем
+     осциллятор останавливается (+1.2 с) и в onended отсоединяется.
+     Повторные вызовы безопасны: вкл-на-вкл — один осциллятор, выкл-без-LFO
+     — no-op (дешёвый путь для backToMenu/resume вне паузы) */
+  _muffleBreathe(on, t0) {
+    if (on) {
+      if (this._muffOsc) return; // уже дышит
+      try {
+        const osc = this.ctx.createOscillator();
+        osc.type = 'sine';
+        osc.frequency.value = SFX_MUFFLE_LFO_HZ;
+        const depth = this.ctx.createGain();
+        depth.gain.value = 0;
+        osc.connect(depth);
+        depth.connect(this.filter.frequency);
+        depth.gain.setTargetAtTime(SFX_MUFFLE_LFO_DEPTH, t0, 0.5);
+        osc.start(t0);
+        this._muffOsc = osc;
+        this._muffDepth = depth;
+      } catch (e) { /* без дыхания — не страшно: само приглушение уже работает */ }
+    } else {
+      const osc = this._muffOsc, depth = this._muffDepth;
+      if (!osc) return; // не дышит — глушить нечего
+      this._muffOsc = null;
+      this._muffDepth = null;
+      depth.gain.cancelScheduledValues(t0);
+      depth.gain.setTargetAtTime(0, t0, 0.15); // глубина плавно в ноль
+      osc.stop(t0 + 1.2);                      // и осциллятор сам останавливается
+      osc.onended = () => {
+        try { osc.disconnect(); depth.disconnect(); } catch (e) {}
+      };
+    }
   },
 
   _noise() {
@@ -129,6 +208,29 @@ const Sfx = {
     o.start(t0); o.stop(t0 + 0.14);
   },
 
+  // Приземление кота: глухой удар о землю + сухой шорох грунта.
+  // strength 0..1 — сила удара: тихий шорох при сползании с камешка,
+  // тяжёлый двойной удар (тело + грунт) при падении с высоты
+  thud(strength = 1) {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const v = 0.08 + 0.2 * clamp(strength, 0, 1);
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(150, t0);
+    o.frequency.exponentialRampToValueAtTime(46, t0 + 0.11);
+    this._env(o, t0, 0.004, v, 0.13);
+    o.start(t0); o.stop(t0 + 0.18);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    src.playbackRate.value = rand(0.8, 1.1);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = 620; f.Q.value = 0.7;
+    src.connect(f);
+    this._env(f, t0, 0.003, v * 0.55, 0.09);
+    src.start(t0); src.stop(t0 + 0.12);
+  },
+
   // Пшик молока
   splash() {
     if (!this.ensure() || this.muted) return;
@@ -197,6 +299,67 @@ const Sfx = {
     o.start(t0); o.stop(t0 + 0.08);
   },
 
+  // Тяжёлый выстрел (базука/тяжёлый корм/клубок/мина): низкий гул ствола
+  // поверх «п-фр!» — выстрел ощущается даже без прицела на противнике
+  heavyShot() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(110, t0);
+    o.frequency.exponentialRampToValueAtTime(38, t0 + 0.16);
+    this._env(o, t0, 0.004, 0.3, 0.2);
+    o.start(t0); o.stop(t0 + 0.24);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(700, t0);
+    f.frequency.exponentialRampToValueAtTime(120, t0 + 0.12);
+    src.connect(f);
+    this._env(f, t0, 0.003, 0.22, 0.14);
+    src.start(t0); src.stop(t0 + 0.18);
+  },
+
+  /* Установка балки: короткий металлический «шшш-звинг» — шорох стали,
+     вгрызающейся в грунт, и нисходящий звон (шум + тон по образцу
+     heavyShot). Играет у обеих сторон MP: симулятор — из placeBeam,
+     наблюдатель — из операции 'beam' в снапшоте */
+  beamSet() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    // «шшш»: шумовой шорох — балка врезается в землю
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    src.playbackRate.value = rand(0.9, 1.1);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.frequency.value = rand(1150, 1450); f.Q.value = 0.8;
+    src.connect(f);
+    this._env(f, t0, 0.004, 0.2, 0.15);
+    src.start(t0); src.stop(t0 + 0.19);
+    // «звинг»: нисходящий стальной тон
+    const o = this.ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(rand(840, 920), t0);
+    o.frequency.exponentialRampToValueAtTime(215, t0 + 0.2);
+    this._env(o, t0, 0.004, 0.15, 0.24);
+    o.start(t0); o.stop(t0 + 0.28);
+    // расстроенный обертон — металл звенит, а не «пищит»
+    const o2 = this.ctx.createOscillator();
+    o2.type = 'sine';
+    o2.frequency.setValueAtTime(1330, t0);
+    o2.frequency.exponentialRampToValueAtTime(330, t0 + 0.16);
+    this._env(o2, t0, 0.003, 0.06, 0.18);
+    o2.start(t0); o2.stop(t0 + 0.22);
+    // глухой осадочный удар о грунт
+    const o3 = this.ctx.createOscillator();
+    o3.type = 'sine';
+    o3.frequency.setValueAtTime(145, t0);
+    o3.frequency.exponentialRampToValueAtTime(50, t0 + 0.1);
+    this._env(o3, t0, 0.004, 0.22, 0.13);
+    o3.start(t0); o3.stop(t0 + 0.17);
+  },
+
   _hum: null,
 
   // Гул двигателя: тянется, пока летит самолёт (on = запустить, off = затухание)
@@ -231,6 +394,51 @@ const Sfx = {
       h.g.gain.setValueAtTime(Math.max(0.0002, h.g.gain.value), t0);
       h.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3);
       for (const n of h.nodes) { try { n.stop(t0 + 0.35); } catch (e) {} }
+    }
+  },
+
+  /* Жужжание супер-жука в полёте: тянется, пока жук в режимном полёте
+     (on = запустить, off = затухание). Пила ~110 Гц со слегка расстроенной
+     копией (биение взмахов), тремоло-LFO 24 Гц (трепет крыльев) и медленным
+     вибрато (гул не механический). Состояние читается из снарядов (st=2 +
+     w.bug) обеими сторонами — жук слышен как видно (протокол не тронут) */
+  _bug: null,
+  bugBuzz(on) {
+    if (!this.ensure()) return;
+    if (on && !this._bug) {
+      const t0 = this.ctx.currentTime;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.085, t0 + 0.22);
+      g.connect(this.master);
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 820; f.Q.value = 1.6;
+      const o1 = this.ctx.createOscillator();
+      o1.type = 'sawtooth'; o1.frequency.value = 110;
+      const o2 = this.ctx.createOscillator();
+      o2.type = 'sawtooth'; o2.frequency.value = 113.5; // расстройка — «биение» взмахов
+      const g2 = this.ctx.createGain(); g2.gain.value = 0.5;
+      o1.connect(f); o2.connect(g2); g2.connect(f);
+      f.connect(g);
+      // трепет крыльев: быстрый LFO на громкости
+      const lfo = this.ctx.createOscillator();
+      lfo.type = 'sine'; lfo.frequency.value = 24;
+      const lfoG = this.ctx.createGain(); lfoG.gain.value = 0.03;
+      lfo.connect(lfoG); lfoG.connect(g.gain);
+      // медленное вибрато высоты — жужжание живое, не пилотажный тон
+      const lfo2 = this.ctx.createOscillator();
+      lfo2.type = 'sine'; lfo2.frequency.value = 5.2;
+      const lfo2G = this.ctx.createGain(); lfo2G.gain.value = 3.5;
+      lfo2.connect(lfo2G); lfo2G.connect(o1.frequency);
+      o1.start(t0); o2.start(t0); lfo.start(t0); lfo2.start(t0);
+      this._bug = { g: g, nodes: [o1, o2, lfo, lfo2] };
+    } else if (!on && this._bug) {
+      const t0 = this.ctx.currentTime;
+      const b = this._bug; this._bug = null;
+      b.g.gain.cancelScheduledValues(t0);
+      b.g.gain.setValueAtTime(Math.max(0.0002, b.g.gain.value), t0);
+      b.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.28);
+      for (const n of b.nodes) { try { n.stop(t0 + 0.33); } catch (e) {} }
     }
   },
 
@@ -337,6 +545,71 @@ const Sfx = {
       r.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.8);
       try { r.src.stop(t0 + 0.9); } catch (e) {}
     }
+  },
+
+  /* Ветер: фоновый вой на весь матч. Громкость и яркость растут с силой
+     ветра (level 0..1), медленные порывы — LFO на громкости и на фильтре
+     (несоразмерные периоды, чтобы вой не был механическим).
+     pan (-1..1) — стереопанорама: вой слышен со стороны, куда дует ветер
+     (в браузерах без StereoPanner — старьё вроде старых Safari — остаётся
+     по центру, без падений). boost (0..1) — порыв: пока летят снаряды,
+     ветер «свистит» громче и звонче вместе с бомбой. level < 0 — затухание
+     и остановка. Сила ветра синхронизируется снапшотом (поле w), поэтому
+     вой одинаков у обеих сторон */
+  _wind: null,
+  wind(level = 0, pan = 0, boost = 0) {
+    if (!this.ensure()) return;
+    if (level < 0) {
+      if (!this._wind) return;
+      const t0 = this.ctx.currentTime;
+      const wd = this._wind; this._wind = null;
+      wd.g.gain.cancelScheduledValues(t0);
+      wd.g.gain.setValueAtTime(Math.max(0.0002, wd.g.gain.value), t0);
+      wd.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.8);
+      for (const n of wd.nodes) { try { n.stop(t0 + 0.9); } catch (e) {} }
+      return;
+    }
+    const lv = clamp(level, 0, 1);
+    const bn = clamp(boost, 0, 1);
+    if (!this._wind) {
+      const t0 = this.ctx.currentTime;
+      // свой шум подлиннее (~2.7 с): луп в одну секунду слышен как повторяющийся вой
+      const len = Math.floor(this.ctx.sampleRate * 2.7);
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const d = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+      const src = this.ctx.createBufferSource();
+      src.buffer = buf; src.loop = true;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 240; f.Q.value = 0.9;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      src.connect(f); f.connect(g);
+      // стереопанорама в цепь: если StereoPanner недоступен — вой по центру
+      const p = this.ctx.createStereoPanner ? this.ctx.createStereoPanner() : null;
+      if (p) { g.connect(p); p.connect(this.master); } else { g.connect(this.master); }
+      // порывы: дыхание громкости (lfo) и медленный сдвиг фильтра (lfo2)
+      const lfo = this.ctx.createOscillator();
+      lfo.type = 'sine'; lfo.frequency.value = 0.13;
+      const lfoG = this.ctx.createGain(); lfoG.gain.value = 0;
+      lfo.connect(lfoG); lfoG.connect(g.gain);
+      const lfo2 = this.ctx.createOscillator();
+      lfo2.type = 'sine'; lfo2.frequency.value = 0.047;
+      const lfo2G = this.ctx.createGain(); lfo2G.gain.value = 0;
+      lfo2.connect(lfo2G); lfo2G.connect(f.frequency);
+      src.start(t0); lfo.start(t0); lfo2.start(t0);
+      this._wind = { src: src, f: f, g: g, p: p, lfoG: lfoG, lfo2G: lfo2G, nodes: [src, lfo, lfo2] };
+    }
+    const t0 = this.ctx.currentTime;
+    const wd = this._wind;
+    const vol = (0.010 + 0.070 * Math.pow(lv, 1.3)) * (1 + 0.55 * bn); // тихий бриз → гроза; порыв громче
+    wd.g.gain.cancelScheduledValues(t0);
+    wd.g.gain.setTargetAtTime(vol, t0, 0.4);
+    wd.lfoG.gain.setTargetAtTime(vol * 0.45, t0, 0.4); // глубина порывов — от силы
+    wd.f.frequency.cancelScheduledValues(t0);
+    wd.f.frequency.setTargetAtTime(220 + 520 * lv + 240 * bn, t0, 0.4); // сильный ветер/порыв ярче и звонче
+    wd.lfo2G.gain.setTargetAtTime(60 + 160 * lv, t0, 0.4);
+    if (wd.p) wd.p.pan.setTargetAtTime(clamp(pan, -1, 1) * 0.65, t0, 0.6); // панорама плывёт за ветром
   },
 
   // Свист бомбы: характерный нисходящий тон, громкий и пронзительный

@@ -14,10 +14,16 @@ const JUMP_VY = -430;
 const COYOTE_T = 0.12;         // льгота прыжка после схода с края/склона (сек)
 const JUMP_BUF_T = 0.15;       // буфер нажатия: прыжок чуть раньше приземления тоже засчитается
 const SLIDE_FRICTION = 6;      // трение о землю (1/сек): инерция откидки гасится, а не уводит через уровень
+const LAND_FX_VY = 260;        // скорость касания земли: тише — пыль и глухой удар не нужны (сполз с камешка беззвучен)
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
 const MIMIC_CHANCE = 0.24;        // шанс, что ящик развозки — ящик-мимик (едва заметный зуб на верхнем крае)
 const WEATHER_RAIN_CHANCE = 0.3;  // шанс дождя на матч (передаётся гостю в start-сообщении)
+const WIND_MAX = 3;               // максимальная сила ветра (nextTurn рандомит в ±WIND_MAX)
+const TRAIL_SPEED = 240;          // минимальная скорость снаряда для «хвоста кометы» (px/с)
+const TRAIL_RATE = 34;            // точек хвоста в секунду на снаряд (вероятностный спавн)
+const RECOIL_T = 0.22;            // длительность отдачи тяжёлого выстрела (сек; чистый визуал)
+const HEAVY_DMG = 50;             // «тяжёлое» оружие = урон ≥ 50 (базука/клубок/мина/тяжёлый корм): вспышка крупнее + отдача
 
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
@@ -94,6 +100,8 @@ class Cat {
     this.ammo = ammoArr || WEAPONS.map(w => w.ammo); // заряды: общий пул команды
     this.hat = 0;           // косметика: шляпа команды (0 — без шляпы), рисуется render.drawHatOn
     this.squashT = 0;       // приседание при приземлении (squash & stretch, визуал)
+    this.recoilT = 0;       // отдача тяжёлого выстрела (визуал: render.drawCat дёргает кота назад)
+    this.recoilA = 0;       // угол выстрела (отдача направлена ПРОТИВ него)
     this.stepT = 0;         // таймер пыли из-под лап (визуал)
     this.lastHitBy = -1;    // команда, нанесшая последний урон (статистика фрагов)
     this.blinkT = rand(2, 6); this.blink = 0;
@@ -111,6 +119,7 @@ class Game {
     this.ctx = this.canvas.getContext('2d');
     this.mode = 'ai';            // 'ai' | 'hotseat' | 'host' | 'guest'
     this.state = 'menu';         // 'menu' | 'playing' | 'over'
+    this.paused = false;         // пауза (одиночные режимы): симуляция заморожена
     this.phase = 'aim';          // 'aim' | 'flight' | 'over'
     this.terrain = null;
     this.cats = [];
@@ -129,6 +138,10 @@ class Game {
     this.supplyPhaseT = 0; // фаза припасов: сколько длится
     this.supplyEndT = 0;   // фаза припасов: отсчёт до начала хода (ящик упал)
     this.wind = 0;
+    this._windLvl = -1;   // текущий уровень звука ветра (-1 — луп не запущен)
+    this._windPan = 0;    // текущая стереопанорама ветра (-1..1, куда дует)
+    this._windBoost = 0;  // порыв ветра в полёте снарядов (0/1)
+    this._bugBuzzOn = false; // жужжание летящего супер-жука (луп Sfx.bugBuzz)
     this.turnTeam = 0; this.turnIdx = 0;
     this.timer = TURN_TIME;
     this.lastIdx = [-1, -1];
@@ -204,9 +217,11 @@ class Game {
     this.chestFx = []; // анимации смерти сундуков (открыл/кусил) — чисто визуальные
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
+    Sfx.bugBuzz(false); this._bugBuzzOn = false; // жук прошлой партии не жужжит в новой
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
-    this.wind = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false;
+    this.wind = 0; this._windLvl = -1; this._windPan = 0; this._windBoost = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false;
+    this.paused = false;
     this.lastIdx = [-1, -1];
     this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiLastW = -1;
     this.aiGoalX = WORLD_W / 2; this.aiNoCrate = false; this.aiBlockedT = 0; this.aiChaseT = 0; this.aiWanderT = 0;
@@ -223,6 +238,7 @@ class Game {
     this.phase = 'aim';
     this.turnTeam = 0;
     this.nextTurn(true);
+    this._updateWindSound(); // вой ветра — с силы первого хода
     const c = this.activeCat();
     if (c) {
       this.cam.x = clamp(c.x - VIEW_W / 2, 0, WORLD_W - VIEW_W);
@@ -495,7 +511,7 @@ class Game {
     this.turnTeam = team; this.turnIdx = idx;
     this.phase = 'aim';
     this.timer = TURN_TIME;
-    this.wind = (Math.random() * 2 - 1) * 3;
+    this.wind = (Math.random() * 2 - 1) * WIND_MAX;
     this.aim.charging = false; this.aim.power = 0;
     this.airTarget = null;
     this.net.guestJump = false; // без призрачных прыжков от прошлого хода
@@ -598,7 +614,8 @@ class Game {
     this.net.pendingAmmo.push([c.team * CATS_PER_TEAM + c.idx, BEAM_WI, c.ammo[BEAM_WI]]);
     this.net.pendingOps.push(['beam', Math.round(wx), Math.round(wy), +ang.toFixed(3)]);
     this.spawnParticles('dirt', wx, wy, 5);
-    Sfx.click();
+    this.spawnBeamFx(wx, wy, ang);      // искры с торцов балки + толчок кадра
+    Sfx.beamSet();   // металлический «шшш-звинг» установки (слышат обе стороны MP)
     this.endTurnOnSettle(this.activeCat());   // построил — ход противнику
     return true;
   }
@@ -699,9 +716,11 @@ class Game {
     }
 
     const v = lerp(w.minV, w.maxV, pw / 100);
+    const mx = c.x + Math.cos(angle) * 24, my = c.y - 4 + Math.sin(angle) * 24;
+    const heavy = (w.dmg || 0) >= HEAVY_DMG; // базука/клубок/мина/тяжёлый корм
     this.projectiles.push({
       kind: w.key, w: weaponIdx,
-      x: c.x + Math.cos(angle) * 24, y: c.y - 4 + Math.sin(angle) * 24,
+      x: mx, y: my,
       vx: Math.cos(angle) * v, vy: Math.sin(angle) * v,
       fuse: w.bug ? w.fly.fuse : ((w.runner || w.mine || w.cuke) ? 0 : w.fuse), owner: team, ownerIdx: c.idx, t: 0, st: 0,
     });
@@ -709,8 +728,14 @@ class Game {
     this.phase = 'flight';
     this.waitT = 0;
     this.aim.charging = false; this.aim.power = 0;
+    // сочность выстрела: вспышка у дула; у тяжёлого — крупнее, низкий гул
+    // ствола и отдача (кота дёргает назад; чистый визуал, физику не трогает)
+    this.spawnMuzzleFx(mx, my, angle, heavy);
+    if (heavy) { c.recoilT = RECOIL_T; c.recoilA = angle; Sfx.heavyShot(); }
     Sfx.meow(1.35, 0.16, 0.14); // «п-фр!»
-    this.pushEvent({ k: 'shot', team });
+    // событие для наблюдателя расширено координатами дула и флагом тяжести
+    // (старый клиент лишние поля проигнорирует; старый формат — guard в applySnapshot)
+    this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: heavy ? 1 : 0 });
     return true;
   }
 
@@ -808,6 +833,9 @@ class Game {
   /* ---------- главный тик ---------- */
 
   update(dt) {
+    /* пауза (одиночные режимы): замораживаем ВСЁ — таймер хода, ИИ, снаряды,
+       частицы и камеру. Рендер продолжается (картина за оверлеем стоит). */
+    if (this.paused) return;
     this.time += dt;
     for (const cl of this.clouds) {
       cl.x += cl.v * dt;
@@ -833,6 +861,14 @@ class Game {
         // сторож хоста: гость взял жетон, но молчит > 4 с по часам (вкладка зависла/умерла) — забираем обратно
         if (this.mode === 'host' && Net.connected && performance.now() - this.net.tkAt > 4000) this.reclaimToken();
       }
+      // «хвост кометы» у быстрых снарядов: у обеих сторон и во всех режимах
+      // (у наблюдателя позиции едут экстраполяцией снапшотов)
+      this._spawnCometTrails(dt);
+      // вой ветра: громкость/тон следуют за ветром текущего хода (у обеих
+      // сторон; у гостя wind прилетает снапшотом)
+      this._updateWindSound();
+      // жужжание супер-жука: пока на поле есть жук в режимном полёте (st=2)
+      this._updateBugBuzz();
     }
     this.updateParticles(dt);
     this.updateChestFx(dt);
@@ -861,6 +897,46 @@ class Game {
       b.x += b.v * dt;
       if (b.x < -320 || b.x > VIEW_W + 320) this.birds.splice(i, 1);
     }
+  }
+
+  /* Звук ветра: луп (Sfx.wind) следует за силой ветра этого хода и воет со
+     стороны, куда дует (панорама = знак ветра). Пока в воздухе есть живые
+     снаряды (лежащие мины/огурцы — не полёт), к вюду добавляется порыв:
+     ветер «свистит» громче и звонче вместе с бомбой — выстрел слышен даже
+     в тихом ходу. Условие полёта читается из массива снарядов так же, как
+     жужжание жука: у наблюдателя массив пересобирается снапшотом, поэтому
+     обе стороны MP слышат одно и то же (протокол не тронут). Ветер меняется
+     раз в ход (nextTurn) или снапшотом (у гостя), поэтому проверка дешёвая:
+     в Sfx идём только при реальном изменении уровня/панорамы/порыва */
+  _updateWindSound() {
+    const lv = clamp(Math.abs(this.wind) / WIND_MAX, 0, 1);
+    const pan = clamp(this.wind / WIND_MAX, -1, 1);
+    const boost = this._liveShots() ? 1 : 0;
+    if (Math.abs(lv - this._windLvl) < 0.004 && Math.abs(pan - this._windPan) < 0.004 && boost === this._windBoost) return;
+    this._windLvl = lv; this._windPan = pan; this._windBoost = boost;
+    Sfx.wind(lv, pan, boost);
+  }
+
+  /* Живые снаряды в воздухе: все, кроме лежащих мин/огурцов (то же условие,
+     что ждёт затихания хода; guard на неизвестный индекс оружия — у гостя
+     kind пересобирается из таблицы, мусорного индекса там быть не должно,
+     но падать из-за звука нельзя) */
+  _liveShots() {
+    return this.projectiles.some(p => !(WEAPONS[p.w] && (WEAPONS[p.w].mine || WEAPONS[p.w].cuke) && p.st === 2));
+  }
+
+  /* Звук супер-жука: луп жужжания (Sfx.bugBuzz) звучит, пока на поле есть
+     жук в режимном полёте (st=2 + w.bug). Состояние читается из массива
+     снарядов одинаково у симулятора (launchBug/взрыв) и у наблюдателя
+     (поля снапшота: p[6] — st, p.w — оружие), поэтому жук слышен на обеих
+     сторонах MP и во всех режимах; лежащие мины/огурцы (тоже st=2) и
+     брошенный жук (st=0) исключены. Вызывается из update() рядом с
+     _updateWindSound — по сети ничего не едет (протокол не тронут) */
+  _updateBugBuzz() {
+    const on = this.projectiles.some(p => WEAPONS[p.w] && WEAPONS[p.w].bug && p.st === 2);
+    if (on === this._bugBuzzOn) return;
+    this._bugBuzzOn = on;
+    Sfx.bugBuzz(on);
   }
 
   updateSim(dt) {
@@ -969,7 +1045,8 @@ class Game {
     if (jump) c.jumpBufT = JUMP_BUF_T;
     if (c.jumpBufT > 0 && (c.onGround || c.coyoteT > 0)) {
       c.vy = JUMP_VY; c.onGround = false; c.coyoteT = 0; c.jumpBufT = 0;
-      Sfx.meow(1.6, 0.13, 0.10);
+      Sfx.meow(1.6, 0.13, 0.12); // короткий «мяу» при отрыве (был почти неслышен)
+      this.pushEvent({ k: 'jump', team: c.team, idx: c.idx }); // наблюдателю тоже слышен прыжок противника
     }
     this.keyJump = false; this.net.guestJump = false; this.aiJump = false;
   }
@@ -988,6 +1065,7 @@ class Game {
       c.hurtT = Math.max(0, c.hurtT - dt);
       c.lockT = Math.max(0, c.lockT - dt);
       c.squashT = Math.max(0, c.squashT - dt);
+      c.recoilT = Math.max(0, c.recoilT - dt);
       c.blinkT -= dt;
       if (c.blinkT <= 0) { c.blink = 0.13; c.blinkT = rand(2.5, 6); }
       c.blink = Math.max(0, c.blink - dt);
@@ -1025,6 +1103,12 @@ class Game {
           if (!wasGround && c.vy > 820) this.damageCat(c, Math.round((c.vy - 820) * 0.055));
           // приземление с разгона — приседание (squash & stretch, визуал)
           if (!wasGround && c.vy > 300) c.squashT = 0.18;
+          // вес приземления: облачко пыли из-под лап + глухой удар; чем выше
+          // упал, тем гуще пыль и громче звук (событие 'land' — наблюдателю)
+          if (!wasGround && c.vy > LAND_FX_VY) {
+            this.spawnLandFx(c, c.vy);
+            this.pushEvent({ k: 'land', team: c.team, idx: c.idx, v: Math.round(c.vy) });
+          }
           ny = gy - c.r - 1;
           c.vy = 0; c.onGround = true;
           if (!wasGround) c.lockT = 0;
@@ -1095,6 +1179,49 @@ class Game {
   }
 
   /* ---------- снаряды ---------- */
+
+  /* «хвост кометы»: быстро летящие снаряды (бомбы авиаудара, ракеты базуки,
+     рыба, кластерные рыбки — и брошенная, и осколки после дробления) тянут
+     по траектории затухающие светящиеся точки; режимный полёт супер-жука
+     (st=2) — зелёный: жук несётся 520 px/с и маневрирует, шлейф делает
+     траекторию читаемой. Падающие сгустки лавы — огненный хвост: его виден
+     только бросающему (падающие сгустки по сети не едут, у наблюдателя
+     массив пуст — цикл просто ничего не делает).
+     Точки — чисто локальный визуал: симулятор спавнит их из физики,
+     наблюдатель — из экстраполированных снапшотом позиций; каждая сторона
+     рисует свой хвост, по сети ничего не едет (протокол не тронут) */
+  _spawnCometTrails(dt) {
+    if (this.particles.length > 380) return; // запас под частицы взрывов
+    for (const p of this.projectiles) {
+      const w = WEAPONS[p.w];
+      /* только летящие: брошенные (st=0) и режимный полёт жука (st=2);
+         лежащие мины/огурцы, поля, бегуны и пули — мимо */
+      if (p.kind === 'bullet' || (p.st && !(p.st === 2 && w.bug))) continue;
+      // кластерные — и родитель, и осколки: флаг small в снапшот не едет,
+      // поэтому условие по оружию — хвост одинаков у обеих сторон MP
+      const isTrail = p.kind === 'bomb' || w.bazooka || w.key === 'fish' || w.cluster || (p.st === 2 && w.bug);
+      if (!isTrail) continue;
+      if (Math.hypot(p.vx, p.vy) < TRAIL_SPEED) continue;
+      // вероятностный спавн без состояния: массив снарядов наблюдатель
+      // пересобирает снапшотом, свой счётчик в объекте снаряда хранить нельзя
+      if (Math.random() >= dt * TRAIL_RATE) continue;
+      const color = p.kind === 'bomb' ? '#cdd3de' : (w.bazooka ? '#ffb054' : (w.bug ? '#7fdd66' : (w.cluster ? '#4fe8c5' : '#9fd4ff')));
+      this.particles.push({
+        kind: 'trail', x: p.x + rand(-2, 2), y: p.y + rand(-2, 2),
+        vx: p.vx * 0.1 + rand(-9, 9), vy: p.vy * 0.1 + rand(-9, 9),
+        life: 0, max: rand(0.26, 0.44), size: rand(2.2, 4.2), color,
+      });
+    }
+    for (const b of this.lavaBlobs) { // огненный хвост падающего сгустка лавы
+      if (b.vy < TRAIL_SPEED) continue; // только когда сгусток реально летит
+      if (Math.random() >= dt * TRAIL_RATE) continue;
+      this.particles.push({
+        kind: 'trail', x: b.x + rand(-3, 3), y: b.y + rand(-2, 2),
+        vx: rand(-9, 9), vy: b.vy * 0.1 + rand(-9, 9),
+        life: 0, max: rand(0.26, 0.44), size: rand(2.4, 4.4), color: '#ff7a33',
+      });
+    }
+  }
 
   updateProjectiles(dt) {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
@@ -1397,7 +1524,7 @@ class Game {
     }
     // лежащая мина не держит ход: передача после затихания её отскоков;
     // самолёт-развозка тоже не держит — он летит поперёк карты независимо от хода
-    const liveShots = this.projectiles.some(p => !((WEAPONS[p.w].mine || WEAPONS[p.w].cuke) && p.st === 2));
+    const liveShots = this._liveShots();
     const busyPlanes = this.planes.some(pl => pl.kind !== 'supply');
     if (this.phase === 'flight' && !liveShots &&
         this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0) {
@@ -1834,7 +1961,9 @@ class Game {
     this.phase = 'over';
     this.aim.charging = false;
     Sfx.planeHum(false);
+    Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
     Sfx.holeHum(false);
+    Sfx.wind(-1); this._windLvl = -1; this._windPan = 0; this._windBoost = 0; // ветер замолкает вместе с матчем
     Sfx.win();
     // конфетти, если победила команда локального игрока (чисто у него на экране)
     if (this.localTeam() === winner) {
@@ -2032,9 +2161,13 @@ class Game {
       c.blink = Math.max(0, c.blink - dt);
       c.hurtT = Math.max(0, c.hurtT - dt);
       c.squashT = Math.max(0, c.squashT - dt);
+      c.recoilT = Math.max(0, c.recoilT - dt);
     }
     for (const p of this.projectiles) { // экстраполяция между снапшотами
-      if (p.st) continue; // приземлившиеся/якоренные стоят
+      /* приземлившиеся/якоренные стоят; летящий супер-жук (st=2) несётся
+         постоянной скоростью по курсу — экстраполируем, иначе у наблюдателя
+         жук дёргался бы рывками по 26 px на каждый снапшот (520 px/с × 50 мс) */
+      if (p.st && !(p.st === 2 && WEAPONS[p.w].bug)) continue;
       p.x += (p.vx || 0) * dt;
       p.y += (p.vy || 0) * dt;
     }
@@ -2229,6 +2362,97 @@ class Game {
     this.addFloater(cat.x, OCEAN_Y - 56, cat.name + ' — утонул!', '#9fd8ff');
   }
 
+  /* Приземление кота: облачко пыли из-под лап + глухой удар о землю.
+     vy — скорость касания: чем тяжелее падение, тем гуще пыль и громче звук;
+     падение с уроном (порог 820, как в updateCats) ещё и коротко трясёт кадр.
+     Вызывается симулятором сразу (updateCats) и наблюдателем по событию
+     'land' (applySnapshot) — эффект видят обе стороны мультиплеера. */
+  spawnLandFx(c, vy) {
+    const hard = clamp((vy - LAND_FX_VY) / 600, 0, 1); // 0 — мягкий спуск, 1 — падение с неба
+    const n = 3 + Math.round(hard * 5);
+    for (let i = 0; i < n; i++) {
+      if (this.particles.length > 420) break; // тот же потолок, что у spawnParticles
+      const side = i % 2 === 0 ? -1 : 1; // пыль разлетается в обе стороны от лап
+      this.particles.push({
+        kind: 'puff', x: c.x + side * rand(3, 11), y: c.y + c.r - 2,
+        vx: side * rand(24, 80) * (0.6 + hard), vy: rand(-38, -10) * (0.7 + hard * 0.6),
+        life: 0, max: rand(0.35, 0.6), size: rand(3, 5) + hard * 2, color: '#c9b28c',
+      });
+    }
+    if (vy > 700) this.spawnParticles('dirt', c.x, c.y + c.r - 4, 5); // тяжёлое падение — горстка земли
+    Sfx.thud(0.25 + hard * 0.75);
+    if (vy > 820) this.shake = Math.min(20, this.shake + 5);
+  }
+
+  /* Вспышка выстрела у дула: конус искр из ствола + тёплая вспышка + дымок.
+     heavy — тяжёлое оружие (базука/тяжёлый корм/клубок/мина): ярче и крупнее,
+     дыма гуще, и кадр коротко толкает (отдача читается периферийным зрением).
+     Вызывается симулятором сразу (tryFire) и наблюдателем по событию 'shot'
+     (applySnapshot) — картинка одинакова у обеих сторон мультиплеера. */
+  spawnMuzzleFx(x, y, ang, heavy) {
+    const n = heavy ? 7 : 4;
+    for (let i = 0; i < n; i++) {
+      if (this.particles.length > 420) break; // тот же потолок, что у spawnParticles
+      const a = ang + rand(-0.5, 0.5);
+      const sp = rand(heavy ? 130 : 80, heavy ? 330 : 210);
+      this.particles.push({
+        kind: 'spark', x, y,
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        life: 0, max: rand(0.12, 0.28), size: rand(2, heavy ? 4.5 : 3.5),
+        color: pick(['#ffd25c', '#ff9d3c', '#ffe9a0']),
+      });
+    }
+    this.particles.push({ kind: 'flash', x, y, vx: 0, vy: 0, life: 0, max: heavy ? 0.2 : 0.14, size: heavy ? 26 : 15, color: '#fff3c0' });
+    /* Дымок из ствола: тонкие клубы тянутся по направлению выстрела и взмывают
+       (тип 'smoke' — подъём и рост в updateParticles); у тяжёлого гуще и живёт
+       дольше. Светло-серый — читается и на небе, и в тьме пещеры. */
+    const ns = heavy ? 3 : 2;
+    for (let i = 0; i < ns; i++) {
+      if (this.particles.length > 420) break; // тот же потолок
+      const a = ang + rand(-0.3, 0.3);
+      const sp = rand(heavy ? 40 : 26, heavy ? 88 : 58);
+      this.particles.push({
+        kind: 'smoke',
+        x: x + Math.cos(a) * rand(2, 9), y: y + Math.sin(a) * rand(2, 9),
+        vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - rand(8, 20),
+        life: 0, max: rand(heavy ? 0.7 : 0.55, heavy ? 1.15 : 0.85),
+        size: rand(heavy ? 4 : 3, heavy ? 6.5 : 4.5),
+        color: pick(['#9aa0ab', '#b3b8c1']),
+      });
+    }
+    // короткий толчок кадра под тяжёлый выстрел (затухает за ~0.1 с)
+    if (heavy) this.shake = Math.min(20, this.shake + 3);
+  }
+
+  /* Искры с торцов балки при установке: визуальное продолжение стального
+     «шшш-звинга» (Sfx.beamSet) — из обоих торцов балки вылетают искры,
+     а кадр коротко толкает (±2 px): установка чувствуется даже
+     периферийным зрением. Вызывается симулятором сразу (placeBeam) и наблюдателем по
+     операции 'beam' (applySnapshot) — картинка одинакова у обеих сторон
+     мультиплеера, протокол не тронут. */
+  spawnBeamFx(x, y, ang) {
+    const cos = Math.cos(ang), sin = Math.sin(ang);
+    for (const s of [-1, 1]) { // оба торца балки
+      const ex = x + cos * s * BEAM_LEN / 2;
+      const ey = y + sin * s * BEAM_LEN / 2;
+      for (let i = 0; i < 4; i++) {
+        if (this.particles.length > 420) break; // тот же потолок, что у spawnParticles
+        // искры сыплются наружу от торца: вдоль продолжения балки + разлёт,
+        // с лёгким подбросом вверх — осыпаются с гравитацией (ветка spark)
+        const a = ang + (s > 0 ? 0 : Math.PI) + rand(-0.9, 0.9);
+        const sp = rand(90, 260);
+        this.particles.push({
+          kind: 'spark', x: ex, y: ey,
+          vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - rand(20, 90),
+          life: 0, max: rand(0.18, 0.4), size: rand(1.5, 3.5),
+          color: pick(['#ffe9a0', '#ffd25c', '#fff7d6', '#ff9d3c']),
+        });
+      }
+    }
+    // лёгкий толчок кадра: тяжёлую балку забивали в грунт (затухает за ~0.06 с)
+    this.shake = Math.min(20, this.shake + 2);
+  }
+
   /* всплеск в воде (снаряд тонул или кот падал) */
   spawnWaterSplashFx(x, y, n) {
     n = n || 10;
@@ -2270,6 +2494,7 @@ class Game {
       if (p.life >= p.max) { this.particles.splice(i, 1); continue; }
       if (p.kind === 'fire') { p.vy += 300 * dt; p.vx *= 1 - 1.5 * dt; }
       else if (p.kind === 'smoke') { p.vy -= 20 * dt; p.size += 14 * dt; }
+      else if (p.kind === 'trail') { p.vx *= 1 - 3 * dt; p.vy *= 1 - 3 * dt; } // точка хвоста тормозит, не улетает с траектории
       else if (p.kind === 'spark') { p.vy += 500 * dt; p.vx *= 1 - 2 * dt; }
       else if (p.kind === 'confetti') {
         p.vy = Math.min(240, p.vy + 160 * dt);
@@ -2394,7 +2619,8 @@ class Game {
       if (op[0] === 'beam') {          // балка: гость крадит те же пиксели
         this.terrain.paintBeam(op[1], op[2], op[3], BEAM_LEN, BEAM_TH);
         this.spawnParticles('dirt', op[1], op[2], 5);
-        Sfx.click();
+        this.spawnBeamFx(op[1], op[2], op[3]); // искры с торцов + толчок кадра
+        Sfx.beamSet();                 // тот же звон установки, что у симулятора
         continue;
       }
       if (op[0] === 'deposit') {       // остывшая лава: слой земли (оп[4] — вода)
@@ -2426,8 +2652,23 @@ class Game {
         Sfx.splash();
       } else if (e.k === 'gas') {
         this.gasSplash(e.x, e.y, { radius: e.r });
+      } else if (e.k === 'jump') { // прыжок: короткий «мяу» слышен и наблюдателю (как у симулятора)
+        Sfx.meow(1.6, 0.13, 0.12);
+      } else if (e.k === 'land') { // приземление: облачко пыли и глухой удар у кота (e.v — скорость касания)
+        const c = this.catAt(e.team, e.idx);
+        if (c) this.spawnLandFx(c, e.v);
       } else if (e.k === 'shot') {
         Sfx.meow(1.35, 0.16, 0.14);
+        // выстрел снарядом (новый формат события): вспышка у дула, у тяжёлого —
+        // низкий гул и отдача у стрелявшего; старый симулятор шлёт без координат
+        if (e.x !== undefined) {
+          this.spawnMuzzleFx(e.x, e.y, e.a || 0, !!e.hv);
+          if (e.hv) {
+            Sfx.heavyShot();
+            const c = this.catAt(e.team, e.idx);
+            if (c) { c.recoilT = RECOIL_T; c.recoilA = e.a || 0; }
+          }
+        }
       } else if (e.k === 'mg') {
         Sfx.mgShot();
       } else if (e.k === 'supply') {

@@ -244,8 +244,16 @@ Game.prototype.drawBridge = function (ctx) {
   }
 };
 
+/* частота «дыхания» красной подсветки отказа (Гц) — спокойно предупреждающая */
+const BEAM_PULSE_HZ = 1.8;
+
 /* превью стройки: полупрозрачная балка у курсора, повёрнутая beamAng;
-   если кот мешает встать — красная подсветка. Внутри world-трансляции,
+   если кот мешает встать — красная подсветка С ПУЛЬСАЦИЕЙ (альфа заправки
+   и обводка дышат ~1.8 Гц): отказ «кот на месте» виден ещё ДО клика.
+   Пульсация считается от this.time — чисто локальный визуал (превью рисует
+   только своя сторона в фазе прицела), протокол не трогает; на паузе
+   this.time замирает и пульсация застывает вместе с картинкой. Свободная
+   установка — как раньше, статичная серая балка. Внутри world-трансляции,
    после прицельного UI. */
 Game.prototype.drawBeamPreview = function (ctx) {
   if (!WEAPONS[this.selectedWeapon].build) return;
@@ -254,15 +262,17 @@ Game.prototype.drawBeamPreview = function (ctx) {
   const at = this.beamAt;
   if (!at) return;
   const bad = this.beamBlocked(at.x, at.y, this.beamAng);
+  /* фаза дыхания 0..1 — только при отказе; иначе preview статичен */
+  const pulse = bad ? 0.5 + 0.5 * Math.sin(this.time * TAU * BEAM_PULSE_HZ) : 0;
   ctx.save();
   ctx.translate(at.x, at.y);
   ctx.rotate(this.beamAng);
-  ctx.globalAlpha = 0.7;
+  ctx.globalAlpha = bad ? 0.45 + 0.4 * pulse : 0.7;
   ctx.fillStyle = bad ? '#a05252' : '#8b90a0';
   ctx.fillRect(-BEAM_LEN / 2, -BEAM_TH / 2, BEAM_LEN, BEAM_TH);
-  ctx.globalAlpha = 0.9;
+  ctx.globalAlpha = bad ? 0.55 + 0.45 * pulse : 0.9;
   ctx.strokeStyle = bad ? 'rgba(255,130,130,0.9)' : 'rgba(28,31,42,0.85)';
-  ctx.lineWidth = 2;
+  ctx.lineWidth = bad ? 2 + 1.6 * pulse : 2;
   ctx.strokeRect(-BEAM_LEN / 2, -BEAM_TH / 2, BEAM_LEN, BEAM_TH);
   ctx.restore();
 };
@@ -504,7 +514,15 @@ Game.prototype.drawCat = function (ctx, c) {
   const teamCol = c.team === 0 ? '#e05555' : '#4d8fe0';
 
   ctx.save();
-  ctx.translate(c.x, c.y);
+  /* отдача тяжёлого выстрела: кот дёргается назад против направления выстрела
+     и плавно возвращается (чистый визуал — позиции и физику не трогает) */
+  let rcx = 0, rcy = 0;
+  if (c.recoilT > 0) {
+    const rp = c.recoilT / RECOIL_T;
+    rcx = -Math.cos(c.recoilA) * 6 * rp;
+    rcy = -Math.sin(c.recoilA) * 4 * rp;
+  }
+  ctx.translate(c.x + rcx, c.y + rcy);
   if (c.hurtT > 0 && ((t * 18) | 0) % 2 === 0) ctx.globalAlpha = 0.5;
   /* squash & stretch: при приземлении кот приседает (pivot — лапки),
      в быстром падении — вытягивается; анимация делает бой живым */
@@ -1375,6 +1393,14 @@ Game.prototype.drawParticles = function (ctx) {
       ctx.globalAlpha = alpha;
       ctx.fillStyle = p.color;
       ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(0.5, p.size * (1 - k * 0.6)), 0, TAU); ctx.fill();
+    } else if (p.kind === 'trail') {
+      // «хвост кометы»: мягкая светящаяся точка — ореол + ядро, сжимаются и тают
+      const r = Math.max(0.6, p.size * (1 - k * 0.7));
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = (1 - k) * 0.28;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r * 2.1, 0, TAU); ctx.fill();
+      ctx.globalAlpha = (1 - k) * 0.85;
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, TAU); ctx.fill();
     } else {
       ctx.globalAlpha = alpha;
       ctx.fillStyle = p.color;
