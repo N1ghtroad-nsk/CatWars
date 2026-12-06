@@ -23,6 +23,8 @@ Game.prototype.render = function () {
     ctx.drawImage(this.terrain.canvas, 0, 0);
     this.drawOceanFront(ctx);
     this.drawBridge(ctx);
+    // скользкие слои мыла — под котами: коты ходят по плёнке
+    for (const s of this.slips) this.drawSlipPatch(ctx, s);
     this.drawCats(ctx);
     this.drawProjectiles(ctx);
     this.drawZaps(ctx);
@@ -837,22 +839,11 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
-    if (w.soap && p.st === 2) {
-      // скользкое мыло: холодное пульсирующее кольцо зоны скольжения +
-      // лужа с бруском и восходящими пузырями (пузыри детерминированы от
-      // this.time — одинаковы у обеих сторон, p.t в снапшотах не едет)
-      const pr = 0.5 + 0.5 * Math.sin(this.time * 3.2);
-      ctx.strokeStyle = 'rgba(190,230,255,' + (0.10 + 0.09 * pr).toFixed(3) + ')';
-      ctx.lineWidth = 1.5;
-      ctx.beginPath(); ctx.arc(0, 0, w.zone * (0.95 + 0.05 * pr), 0, TAU); ctx.stroke();
-      this.drawSoap(ctx, p, true);
-      ctx.restore();
-      continue;
-    }
     if (w.soap) {
       // мыло в полёте: брусок кувыркается (прецедент клубка), пузыри следом
+      // (лежащего мыла больше нет — лопнувший брусок рассыпает слой пикселей)
       ctx.rotate((p.t || this.time) * 7 * Math.sign(p.vx || 1));
-      this.drawSoap(ctx, p, false);
+      this.drawSoap(ctx, p);
       ctx.restore();
       continue;
     }
@@ -1254,43 +1245,21 @@ Game.prototype.drawSpring = function (ctx, p, lying) {
   ctx.restore();
 };
 
-/* Скользкое мыло: ВЕКТОРНО (прецедент пружины/жука — эмодзи на canvas часть
-   систем рисует непредсказуемо). Лежащая лужа — бело-голубая пена (два
-   эллипса: кромка и пена) с бликом, в центре брусок мыла с отпечатком лапы,
-   из пены поднимаются пузыри; в полёте — кувыркающийся брусок с пузырями
-   следом. Пузыри детерминированы от this.time (p.t в снапшотах не едет) —
-   одинаковы у симулятора и наблюдателя */
-Game.prototype.drawSoap = function (ctx, p, lying) {
-  if (lying) {
-    // лужа: кромка и пена (два эллипса) + блик, мерцающий от this.time
-    const shim = 0.5 + 0.5 * Math.sin(this.time * 2.2 + p.x * 0.11);
-    ctx.fillStyle = 'rgba(150,195,235,0.4)';
-    ctx.beginPath(); ctx.ellipse(0, 4.5, 30, 7.5, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = 'rgba(242,248,255,0.88)';
-    ctx.beginPath(); ctx.ellipse(0, 3.5, 26, 6, 0, 0, TAU); ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,' + (0.45 + 0.35 * shim).toFixed(2) + ')';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath(); ctx.ellipse(-7, 2.5, 9, 2.2, -0.12, 0, TAU); ctx.stroke();
-    // брусок мыла в центре лужи
-    this._soapBar(ctx, 1, -2, 0);
-    // пузыри, поднимающиеся из пены (фаза от x лужи — у обеих сторон одинакова)
-    for (let k = 0; k < 3; k++) {
-      const ph = (this.time * 0.45 + k * 0.37 + p.x * 0.013) % 1;
-      const bx = -15 + k * 14 + Math.sin(this.time * 2 + k * 2.1) * 3;
-      const by = -3 - ph * 22;
-      ctx.fillStyle = 'rgba(235,245,255,' + (0.65 * (1 - ph)).toFixed(2) + ')';
-      ctx.beginPath(); ctx.arc(bx, by, 1.6 + k * 0.7, 0, TAU); ctx.fill();
-    }
-  } else {
-    this._soapBar(ctx, 0, 0, 0);
-    // пузыри-хвост за кувыркающимся бруском
-    for (let k = 0; k < 3; k++) {
-      const ph = (this.time * 1.7 + k * 0.33) % 1;
-      ctx.fillStyle = 'rgba(235,245,255,' + (0.5 * (1 - ph)).toFixed(2) + ')';
-      ctx.beginPath();
-      ctx.arc(-11 - ph * 15, (k - 1) * 4.5 + Math.sin(this.time * 6 + k * 2.4) * 2, 1.4 + ph * 1.8, 0, TAU);
-      ctx.fill();
-    }
+/* Скользкое мыло в полёте: ВЕКТОРНО (прецедент пружины/жука — эмодзи на
+   canvas часть систем рисует непредсказуемо) — кувыркающийся брусок с
+   пузырями-хвостом. Пузыри детерминированы от this.time (p.t в снапшотах
+   не едет) — одинаковы у симулятора и наблюдателя. Лежащего мыла больше
+   нет: лопнувший брусок рассыпает тонкий скользкий слой пикселей
+   (drawSlipPatch), скольжение наступает наступлением на пиксель */
+Game.prototype.drawSoap = function (ctx, p) {
+  this._soapBar(ctx, 0, 0, 0);
+  // пузыри-хвост за кувыркающимся бруском
+  for (let k = 0; k < 3; k++) {
+    const ph = (this.time * 1.7 + k * 0.33) % 1;
+    ctx.fillStyle = 'rgba(235,245,255,' + (0.5 * (1 - ph)).toFixed(2) + ')';
+    ctx.beginPath();
+    ctx.arc(-11 - ph * 15, (k - 1) * 4.5 + Math.sin(this.time * 6 + k * 2.4) * 2, 1.4 + ph * 1.8, 0, TAU);
+    ctx.fill();
   }
 };
 
@@ -1622,6 +1591,40 @@ Game.prototype.drawLavaPatch = function (ctx, lv) {
   }
   ctx.fillStyle = 'rgba(255,110,40,' + (0.16 + 0.10 * fl).toFixed(3) + ')';
   ctx.beginPath(); ctx.ellipse(lv.x, lv.y + 2, prof.hw + 6, 8, 0, 0, TAU); ctx.fill();
+  ctx.restore();
+};
+
+/* Скользкий слой мыла: тонкая бледно-голубая плёнка из пикселей по
+   поверхности (прецедент drawLavaPatch — форма из seed, но тоньше и шире:
+   это «покрытие» рельефа, а не сгусток). Пиксели ложатся на МЕСТНУЮ
+   поверхность колонки — взрыв смыл грунт, смывает и плёнку; колонок
+   вне кадра не рисуем (слой широкий). Сверху — мерцающий блик и редкие
+   восходящие пузыри (фаза детерминирована от this.time и x слоя —
+   одинакова у обеих сторон MP) */
+Game.prototype.drawSlipPatch = function (ctx, s) {
+  const prof = s.prof || this.terrain.slipProfile(s.seed, soapSpread());
+  const shim = 0.5 + 0.5 * Math.sin(this.time * 2.4 + s.x * 0.07);
+  const cx0 = this.cam.x - 8, cx1 = this.cam.x + VIEW_W + 8; // колонки за кадром не рисуем
+  ctx.save();
+  for (let x = Math.max(Math.ceil(s.x - prof.hw), Math.floor(cx0)); x <= Math.min(s.x + prof.hw, cx1); x++) {
+    const hgt = prof.heights[x - s.x + prof.hw];
+    const gy = this.terrain.groundY(x, s.y - 40, 80);
+    if (gy === null) continue;
+    ctx.fillStyle = 'rgba(173,214,246,0.60)';
+    ctx.fillRect(x, gy - hgt + 1, 1, hgt);
+    ctx.fillStyle = 'rgba(238,247,255,' + (0.5 + 0.35 * shim).toFixed(2) + ')';
+    ctx.fillRect(x, gy - hgt + 1, 1, 1);
+  }
+  // редкие пузыри, поднимающиеся над плёнкой (фаза от x слоя — у обеих сторон одинакова)
+  for (let k = 0; k < 5; k++) {
+    const bx = s.x - prof.hw + ((k * 137) % (prof.hw * 2));
+    if (bx < cx0 || bx > cx1) continue;
+    const gy = this.terrain.groundY(bx, s.y - 40, 80);
+    if (gy === null) continue;
+    const ph = (this.time * 0.4 + k * 0.41 + s.x * 0.013) % 1;
+    ctx.fillStyle = 'rgba(235,245,255,' + (0.5 * (1 - ph)).toFixed(2) + ')';
+    ctx.beginPath(); ctx.arc(bx, gy - 4 - ph * 16, 1.4 + (k % 3) * 0.6, 0, TAU); ctx.fill();
+  }
   ctx.restore();
 };
 
