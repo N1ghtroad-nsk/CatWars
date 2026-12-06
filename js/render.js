@@ -741,6 +741,38 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
+    if (w.meteor) {
+      /* КОТАКЛИЗМ: горящий метеорит — векторно (эмодзи ☄️ на canvas часть
+         систем превращает в пустой квадрат, как и жук): тёмное каменное ядро
+         с раскалённой кромкой по полёту, огненный ореол и сужающийся хвост
+         вдоль вектора скорости; пламя хвоста мерцает */
+      const ang = Math.atan2(p.vy || 0, p.vx || 1);
+      ctx.rotate(ang);
+      const fl = 0.75 + 0.25 * Math.sin(this.time * 31 + p.x * 0.13);
+      const tg = ctx.createLinearGradient(-52 * fl, 0, 2, 0);
+      tg.addColorStop(0, 'rgba(255,107,53,0)');
+      tg.addColorStop(0.6, 'rgba(255,157,60,0.55)');
+      tg.addColorStop(1, 'rgba(255,233,160,0.9)');
+      ctx.fillStyle = tg;
+      ctx.beginPath();
+      ctx.moveTo(-52 * fl, 0);
+      ctx.quadraticCurveTo(-22, -8, 2, -6.5);
+      ctx.lineTo(2, 6.5);
+      ctx.quadraticCurveTo(-22, 8, -52 * fl, 0);
+      ctx.closePath(); ctx.fill();
+      const hg = ctx.createRadialGradient(0, 0, 2, 0, 0, 17);
+      hg.addColorStop(0, 'rgba(255,243,192,0.95)');
+      hg.addColorStop(0.55, 'rgba(255,157,60,0.7)');
+      hg.addColorStop(1, 'rgba(255,107,53,0)');
+      ctx.fillStyle = hg;
+      ctx.beginPath(); ctx.arc(0, 0, 17, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#4a2c17'; // каменное ядро
+      ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#ffdf9e'; // раскалённая кромка навстречу полёту
+      ctx.beginPath(); ctx.arc(2, -1, 3.2, 0, TAU); ctx.fill();
+      ctx.restore();
+      continue;
+    }
     if (p.kind === 'yarn') {
       // клубок с нитками + искра фьюза
       ctx.rotate((p.t || this.time) * 7 * Math.sign(p.vx || 1));
@@ -1091,12 +1123,20 @@ Game.prototype.drawCrate = function (ctx, cr) {
   ctx.save();
   ctx.translate(cr.x, cr.y + bob);
   const g = 0.5 + 0.5 * Math.sin(this.time * 4);
-  ctx.fillStyle = 'rgba(255,212,121,' + (0.08 + 0.10 * g).toFixed(3) + ')';
-  ctx.beginPath(); ctx.arc(0, 2, 26 + g * 5, 0, TAU); ctx.fill();
+  if (cr.golden) {
+    /* золотой ящик: ореол ярче и крупнее + искорки над крышкой — редкий
+       дроп должен замечаться с другой стороны карты */
+    ctx.fillStyle = 'rgba(255,212,121,' + (0.16 + 0.14 * g).toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(0, 2, 30 + g * 6, 0, TAU); ctx.fill();
+  } else {
+    ctx.fillStyle = 'rgba(255,212,121,' + (0.08 + 0.10 * g).toFixed(3) + ')';
+    ctx.beginPath(); ctx.arc(0, 2, 26 + g * 5, 0, TAU); ctx.fill();
+  }
   if (!cr.landed) ctx.rotate(Math.sin(cr.t * 6) * 0.06); // в полёте покачивается
-  this._chestBody(ctx);
-  this._chestLid(ctx, 0, false);
-  this._chestLock(ctx);
+  this._chestBody(ctx, false, cr.golden);
+  this._chestLid(ctx, 0, false, cr.golden);
+  this._chestLock(ctx, cr.golden);
+  if (cr.golden) this._chestGlitter(ctx);
   if (cr.mimic) { // едва заметный зуб из-под крышки
     ctx.fillStyle = 'rgba(242,238,228,0.8)';
     ctx.beginPath();
@@ -1106,9 +1146,10 @@ Game.prototype.drawCrate = function (ctx, cr) {
   ctx.restore();
 };
 
-/* корпус сундука: дерево, доски, оковки; полость с зубами рисуется до
-   корпуса (jaw — пасть мимика, видна только при открытой крышке) */
-Game.prototype._chestBody = function (ctx, jaw) {
+/* корпус сундука: дерево, доски, оковки; gold — золотой ящик (секретное
+   оружие): литой металл вместо дерева, светлые оковки; полость с зубами
+   рисуется до корпуса (jaw — пасть мимика, видна только при открытой крышке) */
+Game.prototype._chestBody = function (ctx, jaw, gold) {
   if (jaw) { // пасть: тёмный зев и зубы верхнего края корпуса
     ctx.fillStyle = '#4a1420';
     ctx.fillRect(-13, -7, 26, 5);
@@ -1119,32 +1160,33 @@ Game.prototype._chestBody = function (ctx, jaw) {
       ctx.closePath(); ctx.fill();
     }
   } else {
-    ctx.fillStyle = '#3a2417';
+    ctx.fillStyle = gold ? '#7a4d10' : '#3a2417';
     ctx.fillRect(-13, -7, 26, 5);
   }
-  ctx.fillStyle = '#a9743f';
+  ctx.fillStyle = gold ? '#e2a63d' : '#a9743f';
   ctx.fillRect(-16, -4, 32, 18);
-  ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 2;
+  ctx.strokeStyle = gold ? '#a06a1c' : '#6e4623'; ctx.lineWidth = 2;
   ctx.strokeRect(-16, -4, 32, 18);
   ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(-16, 5); ctx.lineTo(16, 5); ctx.stroke();
-  ctx.fillStyle = '#8f97a6'; // оковки
+  ctx.fillStyle = gold ? '#fff0c0' : '#8f97a6'; // оковки
   ctx.fillRect(-13, -4, 3, 18);
   ctx.fillRect(10, -4, 3, 18);
 };
 
 /* крышка: свод с окованной кромкой; open 0..1 — приоткрыта/открыта (шарнир
-   у верхнего края корпуса); jaw — зубы на внутренней стороне крышки */
-Game.prototype._chestLid = function (ctx, open, jaw) {
+   у верхнего края корпуса); jaw — зубы на внутренней стороне крышки;
+   gold — золотой ящик */
+Game.prototype._chestLid = function (ctx, open, jaw, gold) {
   ctx.save();
   ctx.translate(0, -6 - open * 10);
   ctx.rotate(-open * 0.3);
-  ctx.fillStyle = '#b57e46';
+  ctx.fillStyle = gold ? '#f0b84e' : '#b57e46';
   ctx.beginPath();
   ctx.moveTo(-16, 0); ctx.quadraticCurveTo(0, -14, 16, 0);
   ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 2; ctx.stroke();
-  ctx.fillStyle = '#8f97a6';
+  ctx.strokeStyle = gold ? '#a06a1c' : '#6e4623'; ctx.lineWidth = 2; ctx.stroke();
+  ctx.fillStyle = gold ? '#fff0c0' : '#8f97a6';
   ctx.fillRect(-16, -1, 32, 3);
   if (jaw && open > 0.2) { // зубы нижней стороны крышки
     ctx.fillStyle = '#f2eee4';
@@ -1157,15 +1199,33 @@ Game.prototype._chestLid = function (ctx, open, jaw) {
   ctx.restore();
 };
 
-/* замок на корпусе — вместо звезды: «внутри тайна» */
-Game.prototype._chestLock = function (ctx) {
-  ctx.fillStyle = '#ffd479';
+/* замок на корпусе — вместо звезды: «внутри тайна»; gold — золотой ящик */
+Game.prototype._chestLock = function (ctx, gold) {
+  ctx.fillStyle = gold ? '#fff3c0' : '#ffd479';
   ctx.fillRect(-4, -5, 8, 9);
-  ctx.strokeStyle = '#6e4623'; ctx.lineWidth = 1;
+  ctx.strokeStyle = gold ? '#8a5a17' : '#6e4623'; ctx.lineWidth = 1;
   ctx.strokeRect(-4, -5, 8, 9);
-  ctx.fillStyle = '#6e4623';
+  ctx.fillStyle = gold ? '#8a5a17' : '#6e4623';
   ctx.beginPath(); ctx.arc(0, -1, 1.6, 0, TAU); ctx.fill();
   ctx.fillRect(-0.8, -1, 1.6, 4);
+};
+
+/* искорки над золотым ящиком: три мерцающие искры-звёздочки всплывают и
+   тают — сверкание видно с другой стороны карты (золотой ящик редкий,
+   его должны замечать). Чисто декоративный слой поверх крышки */
+Game.prototype._chestGlitter = function (ctx) {
+  ctx.fillStyle = '#fff3c0';
+  for (let i = 0; i < 3; i++) {
+    const ph = this.time * 1.9 + i * 2.1;
+    const sx = Math.sin(ph * 1.3 + i) * 13;
+    const rise = (ph * 9) % 16;               // всплывает и обнуляется
+    const sy = -12 - rise;
+    ctx.globalAlpha = Math.max(0, (1 - rise / 16)) * (0.5 + 0.5 * Math.cos(ph * 2.2));
+    ctx.beginPath();
+    ctx.moveTo(sx, sy - 2.6); ctx.lineTo(sx + 1.3, sy); ctx.lineTo(sx, sy + 2.6); ctx.lineTo(sx - 1.3, sy);
+    ctx.closePath(); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 };
 
 /* золотые искорки из открытого сундука (анимация подбора) */
@@ -1183,7 +1243,8 @@ Game.prototype._chestSparkle = function (ctx, t) {
 
 /* анимация смерти сундука: open — крышка открывается, сундук тает с
    искорками; bite — зубастая крышка раскрывается, дрожит и ХЛОПАЕТ как
-   челюсть, потом сундук тает. Тикается в updateChestFx у обеих сторон */
+   челюсть, потом сундук тает. Тикается в updateChestFx у обеих сторон.
+   gold — золотой ящик (цвет сундука при открытии совпадает с подобраничным) */
 Game.prototype.drawChestFx = function (ctx, fx) {
   const t = fx.t;
   const bite = fx.kind === 'bite';
@@ -1205,9 +1266,9 @@ Game.prototype.drawChestFx = function (ctx, fx) {
   ctx.save();
   ctx.globalAlpha = alpha;
   ctx.translate(fx.x + dx, fx.y);
-  this._chestBody(ctx, bite);
-  this._chestLid(ctx, open, bite);
-  if (!bite) this._chestLock(ctx);
+  this._chestBody(ctx, bite, fx.gold);
+  this._chestLid(ctx, open, bite, fx.gold);
+  if (!bite) this._chestLock(ctx, fx.gold);
   if (!bite && open > 0.3) this._chestSparkle(ctx, t);
   ctx.restore();
 };
@@ -1302,12 +1363,15 @@ Game.prototype.drawAimUI = function (ctx) {
   const power = this.aim.charging ? this.aim.power : 50;
   const a = this.aim.angle;
 
-  /* авиаудар, лава, молния и телепорт: прицел в точке клика по карте
-     (следует за курсором даже при прокрутке) */
-  if (w.plane || w.lava || w.zap || w.teleport) {
+  /* авиаудар, лава, молния, телепорт и котаклизм: прицел в точке клика по
+     карте (следует за курсором даже при прокрутке). У метеорита — золотой
+     перекрестие: секретное оружие должно различаться с первого взгляда */
+  if (w.plane || w.lava || w.zap || w.teleport || w.meteor) {
     const tgt = this.airTarget || this.worldFromScreen(this.aim.screen);
     if (!tgt) return;
-    ctx.strokeStyle = this.aim.charging ? 'rgba(255,212,121,0.9)' : 'rgba(255,255,255,0.5)';
+    ctx.strokeStyle = w.meteor
+      ? (this.aim.charging ? 'rgba(255,170,70,0.95)' : 'rgba(255,212,121,0.6)')
+      : (this.aim.charging ? 'rgba(255,212,121,0.9)' : 'rgba(255,255,255,0.5)');
     ctx.lineWidth = 2;
     ctx.beginPath(); ctx.arc(tgt.x, tgt.y, 26, 0, TAU); ctx.stroke();
     ctx.beginPath();

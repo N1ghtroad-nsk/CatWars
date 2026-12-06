@@ -283,6 +283,18 @@ html, body {
   background: rgba(60, 48, 20, .85);
   color: #fff;
 }
+/* секретное оружие («Котаклизм»): золотая ячейка появляется в доке только
+   после золотого ящика развозки — рамка и свечение выделяют её среди обычных */
+.witem.golden {
+  border-color: #ffd479;
+  background: rgba(84, 62, 16, .65);
+  box-shadow: 0 0 10px rgba(255, 212, 121, .35);
+}
+.witem.golden:hover { background: rgba(110, 82, 22, .8); }
+.witem.golden.sel {
+  background: rgba(120, 90, 24, .9);
+  box-shadow: 0 0 14px rgba(255, 212, 121, .55);
+}
 .witem .ic { font-size: 22px; line-height: 1; }
 /* векторная иконка жука: картинка того же размера, что эмодзи-иконки */
 .witem img.ic { width: 22px; height: 22px; }

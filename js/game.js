@@ -18,6 +18,7 @@ const LAND_FX_VY = 260;        // скорость касания земли: т
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
 const MIMIC_CHANCE = 0.24;        // шанс, что ящик развозки — ящик-мимик (едва заметный зуб на верхнем крае)
+const GOLDEN_CHANCE = 0.12;       // шанс, что ящик развозки — ЗОЛОТОЙ (единственный способ получить секретное оружие; мимиком не бывает)
 const WEATHER_RAIN_CHANCE = 0.3;  // шанс дождя на матч (передаётся гостю в start-сообщении)
 const WIND_MAX = 3;               // максимальная сила ветра (nextTurn рандомит в ±WIND_MAX)
 const TRAIL_SPEED = 240;          // минимальная скорость снаряда для «хвоста кометы» (px/с)
@@ -25,6 +26,22 @@ const TRAIL_RATE = 34;            // точек хвоста в секунду �
 const RECOIL_T = 0.22;            // длительность отдачи тяжёлого выстрела (сек; чистый визуал)
 const HEAVY_DMG = 50;             // «тяжёлое» оружие = урон ≥ 50 (базука/клубок/мина/тяжёлый корм): вспышка крупнее + отдача
 const HURT_T = 0.45;              // длительность «боли» кота (сек): мигание кота + красная виньетка по краям экрана
+const LAVA_FIRE = ['#ffd25c', '#ff9d3c', '#ff6b35', '#ffe9a0']; // тёплая палитра огня при возгорании кота (в тоне лавового пятна)
+
+/* Причины смерти кота (статистика матча, финальный экран):
+   'boom' — взрыв/прямое попадание/молния/пули, 'water' — утопление,
+   'lava' — лава, 'mimic' — ящик-мимик, 'fall' — падение (с карты или жёсткое
+   приземление). Едут наблюдателю в поле `cause` события `die` (старый клиент
+   лишнее поле проигнорирует — обратно совместимо); отображение с иконками —
+   DEATH_CAUSES в main.js */
+/* Слово причины смерти в прощальной надписи на самом поле
+   («Имя — в котский раж! (лава)»): почему кот погиб, читается сразу, а не
+   только на финальном экране. 'boom' — базовая причина (любое оружие), без
+   суффикса; утопление говорит само («— утонул!»). СЛОВО, а не эмодзи: в
+   canvas-текст эмодзи не было ни одного прецедента (на части систем
+   превращаются в пустой квадрат — поэтому жук векторный); эмодзи-подсказка
+   в тултипе HUD — DOM, там они безопасны */
+const DEATH_CAUSE_WORD = { lava: 'лава', mimic: 'мимик', fall: 'падение' };
 
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
@@ -48,12 +65,17 @@ let WEAPONS = normalizeWeapons(typeof WEAPONS_DATA !== 'undefined' ? WEAPONS_DAT
    сдвинуться; обновляются при подмене таблицы хоста */
 let BEAM_WI = WEAPONS.findIndex(w => w.build);
 let MILK_WI = WEAPONS.findIndex(w => w.heal);
+/* индекс секретного оружия (флаг secret в таблице; -1 — если в таблице его
+   нет: золотые ящики не падают, выдать секрет некому). Обновляется при
+   подмене таблицы хоста вместе с BEAM_WI/MILK_WI */
+let SECRET_WI = WEAPONS.findIndex(w => w.secret);
 
 /* гость: подменяет таблицу хостовой на время партии (локальный файл не трогаем) */
 function setWeaponsTable(data) {
   WEAPONS = normalizeWeapons(data);
   BEAM_WI = WEAPONS.findIndex(w => w.build);
   MILK_WI = WEAPONS.findIndex(w => w.heal);
+  SECRET_WI = WEAPONS.findIndex(w => w.secret);
 }
 
 /* взвешенный случайный выбор (пул оружия ИИ: конечное тяжелее бесконечного) */
@@ -105,6 +127,7 @@ class Cat {
     this.recoilA = 0;       // угол выстрела (отдача направлена ПРОТИВ него)
     this.stepT = 0;         // таймер пыли из-под лап (визуал)
     this.lastHitBy = -1;    // команда, нанесшая последний урон (статистика фрагов)
+    this.deathCause = null; // причина смерти ('boom'|'water'|'lava'|'mimic'|'fall'): прощальная надпись + тултип HUD; чисто локально, по сети не едет
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -191,8 +214,10 @@ class Game {
     this.zaps = [];            // {x, y, t, seed} — молнии (форма из seed, тает за 0.5 с)
     this.birds = [];           // стайки: {x, y, v, n, ph}
     this.birdT = rand(4, 10);
-    // статистика матча: урон/фраги/выстрелы по командам (экран конца матча)
-    this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0] };
+    // статистика матча: урон/фраги/выстрелы/потери по командам + причины
+    // смертей (финальный экран матча); _deathSeen — одна смерть на кота
+    this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0], deaths: [0, 0], causes: {} };
+    this._deathSeen = new Set();
   }
 
   /* ---------- матч ---------- */
@@ -209,7 +234,8 @@ class Game {
     Sfx.rain(this.weather === 'rain');
     Sfx.holeHum(false);
     this.zaps = [];
-    this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0] };
+    this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0], deaths: [0, 0], causes: {} };
+    this._deathSeen = new Set(); // смерти прошлой партии не считаются в новой
     // гость передаёт уже декодированный PNG-ландшафт хоста; иначе генерим из seed
     this.terrain = opts.terrain || new Terrain(WORLD_W, WORLD_H, this.seed);
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
@@ -335,11 +361,12 @@ class Game {
   _rollCrateWait() { return 1 + ((Math.random() * 3) | 0); } // раз в 1-3 хода
 
   /* содержимое ящика: случайное конечное оружие (балка-стройка исключена —
-     у неё нет урона). Определяется при сбросе; игроку скрыто до подбора
+     у неё нет урона; секретное оружие — только из золотого ящика, в обычный
+     пул не входит). Определяется при сбросе; игроку скрыто до подбора
      или подрыва: подбор даёт +1 этот заряд, детонация бьёт этим же оружием */
   _rollCrateWeapon() {
     const pool = [];
-    for (let i = 0; i < WEAPONS.length; i++) if (WEAPONS[i].ammo !== Infinity && !WEAPONS[i].build) pool.push(i);
+    for (let i = 0; i < WEAPONS.length; i++) if (WEAPONS[i].ammo !== Infinity && !WEAPONS[i].build && !WEAPONS[i].secret) pool.push(i);
     return pool.length ? pool[(Math.random() * pool.length) | 0] : 0;
   }
 
@@ -426,8 +453,9 @@ class Game {
             this.crateCamT = 1.6; // камера задержится на ящике, чтобы найти его
             this.spawnParticles('dirt', cr.x, cr.y + 10, 4);
             Sfx.bounce();
-            this.toast('Ящик с патронами приземлился!');
-            this.pushEvent({ k: 'crateLand' });
+            // золотой ящик приземляется с интригой — что внутри, узнают из тоста подбора
+            this.toast(cr.golden ? 'Приземлился ЗОЛОТОЙ ящик — что внутри?' : 'Ящик с патронами приземлился!');
+            this.pushEvent({ k: 'crateLand', g: cr.golden ? 1 : 0 });
             if (this.phase === 'supply') this.supplyEndT = 1.3;
             break;
           }
@@ -454,7 +482,8 @@ class Game {
 
   /* припасы: +1 заряд оружию из ящика (содержимое определено при сбросе;
      балка-стройка в ящики не попадает). За фазу припасов падает не больше
-     одного ящика. */
+     одного ящика. Золотой ящик даёт секретное оружие (SECRET_WI) и тост-
+     открытие; событие/анимация сундука несут флаг gold — гость повторяет */
   takeCrate(cat, cr, byName) {
     const got = [];
     const wi = cr.w;
@@ -464,11 +493,12 @@ class Game {
       this.net.pendingAmmo.push([cat.team * CATS_PER_TEAM + cat.idx, wi, cat.ammo[wi]]);
     }
     const who = byName || cat.name; // мышь «подбирает» — тост от её имени
-    this.toast(who + ': ящик! ' + (got.length ? WEAPONS[wi].name + ' +1' : 'пусто'));
+    if (cr.golden) this.toast(who + ': ЗОЛОТОЙ ящик! Секретное оружие — ' + (WEAPONS[wi] ? WEAPONS[wi].name : '?!') + ' +1');
+    else this.toast(who + ': ящик! ' + (got.length ? WEAPONS[wi].name + ' +1' : 'пусто'));
     this.spawnParticles('puff', cr.x, cr.y, 8);
     Sfx.win();
-    this.pushEvent({ k: 'crate', x: cr.x | 0, y: cr.y | 0, nm: who, got });
-    this.chestFx.push({ kind: 'open', x: cr.x, y: cr.y, t: 0 });
+    this.pushEvent({ k: 'crate', x: cr.x | 0, y: cr.y | 0, nm: who, got, gold: cr.golden ? 1 : 0 });
+    this.chestFx.push({ kind: 'open', x: cr.x, y: cr.y, t: 0, gold: cr.golden ? 1 : 0 });
     if (this.phase === 'supply') this.supplyEndT = 0.9; // кот подобрал — ход можно начинать
   }
 
@@ -476,7 +506,7 @@ class Game {
      (ящик убирает вызвавший). Гостю летит событие для тоста и эффектов; hp
      кота синхронизируется снапшотом как обычно. Укус будит спящего (damageCat) */
   mimicBite(cat, cr) {
-    this.damageCat(cat, 25);
+    this.damageCat(cat, 25, undefined, 'mimic'); // причина смерти — мимик (статистика)
     this.toast('Ящик-мимик! ' + cat.name + ' пойман за зуб: -25');
     this.spawnParticles('fur', cr.x, cr.y, 6);
     this.pushEvent({ k: 'mimicBite', x: cr.x | 0, y: cr.y | 0, team: cat.team, idx: cat.idx });
@@ -715,6 +745,24 @@ class Game {
       this.pushEvent({ k: 'shot', team });
       return true;
     }
+    /* КОТАКЛИЗМ (секретное оружие): с неба падает метеорит в точку прицела
+       (airTarget ставит main.js кликом, как у авиаудара; без клика —
+       ближайший враг). Скорость решена баллистически (dropMeteor): ветер
+       метеорит не сносит (w.wind = 0), поэтому попадание в цель гарантировано —
+       если по пути не встретятся грунт/кот/ящик (и это честно: метеорит
+       взрывается о всё, что закроет дорогу). Событие 'shot' с флагом mt:
+       наблюдателю вместо «мяу» слышен свист падения (старый клиент лишнее
+       поле проигнорирует) */
+    if (w.meteor) {
+      const tgt = this.airTarget || this.fallbackAirTarget(team, c);
+      this.airTarget = null;
+      c.face = tgt.x >= c.x ? 1 : -1;
+      this.phase = 'flight'; this.waitT = 0;
+      this.aim.charging = false; this.aim.power = 0;
+      this.dropMeteor(tgt.x, tgt.y, weaponIdx, team);
+      this.pushEvent({ k: 'shot', team, mt: 1 });
+      return true;
+    }
 
     const v = lerp(w.minV, w.maxV, pw / 100);
     const mx = c.x + Math.cos(angle) * 24, my = c.y - 4 + Math.sin(angle) * 24;
@@ -813,6 +861,28 @@ class Game {
     this.addFloater(tx, ty - 44, 'МЯУ!?', '#b7e6ff');
     Sfx.teleport();
     this.pushEvent({ k: 'tp', team: c.team, idx: c.idx, x: tx | 0, y: ty | 0 });
+  }
+
+  /* ---------- КОТАКЛИЗМ (секретное оружие) ----------
+     Метеорит рождается высоко над целью (H px) и сбоку (side — случайная
+     сторона, метеорит падает под углом, как настоящий). Скорость решена из
+     баллистики без ветра (в таблице у метеорита wind: 0, гравитация общая):
+     через T секунд метеорит РОВНО в цели — общий цикл снарядов
+     (updateProjectiles) довершает полёт и взрыв при ударе о грунт/кота/ящик.
+     Kind 'meteor' наблюдатель пересобирает из таблицы (ww.key) — как у всех
+     снарядов: новых полей снапшот не требует */
+  dropMeteor(tx, ty, weaponIdx, team) {
+    const side = Math.random() < 0.5 ? 1 : -1;
+    const T = 0.95, H = 560; // секунды падения и высота входа в атмосферу
+    const x0 = clamp(tx + side * 150, -120, WORLD_W + 120);
+    const y0 = ty - H;
+    this.projectiles.push({
+      kind: 'meteor', w: weaponIdx,
+      x: x0, y: y0,
+      vx: (tx - x0) / T, vy: (ty - y0) / T - 0.5 * GRAV * T,
+      fuse: 0, owner: team, ownerIdx: -1, t: 0, st: 0,
+    });
+    Sfx.whistle(1.25); // длинный нисходящий свист падения — слышен обеим сторонам
   }
 
   /* точка падения траектории (для авиаудара и прицела) */
@@ -1055,6 +1125,7 @@ class Game {
   /* ---------- физика котов ---------- */
 
   updateCats(dt) {
+    const drowned = []; // утонувшие в этом кадре коты — для объединённого тоста
     for (const c of this.cats) {
       /* «боль» затухает и у мёртвого кота: виньетка добивающего удара
          (и утонувшего) вспыхивает и плавно гаснет, а не висит вечно */
@@ -1103,7 +1174,7 @@ class Game {
       if (c.vy >= 0) {
         const gy = this.terrain.groundY(c.x, ny + c.r - 8, 26 + c.vy * dt);
         if (gy !== null && gy <= ny + c.r + 2) {
-          if (!wasGround && c.vy > 820) this.damageCat(c, Math.round((c.vy - 820) * 0.055));
+          if (!wasGround && c.vy > 820) this.damageCat(c, Math.round((c.vy - 820) * 0.055), undefined, 'fall');
           // приземление с разгона — приседание (squash & stretch, визуал)
           if (!wasGround && c.vy > 300) c.squashT = 0.18;
           // вес приземления: облачко пыли из-под лап + глухой удар; чем выше
@@ -1158,7 +1229,9 @@ class Game {
       // упал за карту
       if (c.y > WORLD_H + 80) {
         c.alive = false;
-        this.pushEvent({ k: 'die', team: c.team, idx: c.idx });
+        this._countDeath(c.team, c.idx, 'fall'); // падение в бездну — тоже «падение»
+        c.deathCause = 'fall'; // для тултипа HUD (прощальной надписи на поле нет — кот уже за экраном)
+        this.pushEvent({ k: 'die', team: c.team, idx: c.idx, c: 'fall' });
         this.checkWipe(c.team);
         this.endTurnOnSettle(c);
         continue;
@@ -1167,13 +1240,17 @@ class Game {
       if (c.alive && this._inWater(c.x, c.y + c.r * 0.5)) {
         c.alive = false; c.hp = 0;
         c.hurtT = HURT_T; // утонение тоже «боль»: виньетка вспыхнет у обеих сторон (наблюдателю об уроне скажет падение hp в снапшоте)
+        c.deathCause = 'water'; // для тултипа HUD (надпись «— утонул!» говорит причину сама)
         this.spawnDrownFx(c);
         Sfx.splash();
-        this.pushEvent({ k: 'die', team: c.team, idx: c.idx, water: true, x: c.x | 0 });
+        this._countDeath(c.team, c.idx, 'water');
+        this.pushEvent({ k: 'die', team: c.team, idx: c.idx, water: true, x: c.x | 0, c: 'water' });
+        drowned.push(c); // тост «уходят под воду» одной строкой за кадр
         this.checkWipe(c.team);
         this.endTurnOnSettle(c);
       }
     }
+    if (drowned.length) this.toast(this._drownToastText(drowned));
   }
 
   checkWipe(team) {
@@ -1202,14 +1279,16 @@ class Game {
          лежащие мины/огурцы, поля, бегуны и пули — мимо */
       if (p.kind === 'bullet' || (p.st && !(p.st === 2 && w.bug))) continue;
       // кластерные — и родитель, и осколки: флаг small в снапшот не едет,
-      // поэтому условие по оружию — хвост одинаков у обеих сторон MP
-      const isTrail = p.kind === 'bomb' || w.bazooka || w.key === 'fish' || w.cluster || (p.st === 2 && w.bug);
+      // поэтому условие по оружию — хвост одинаков у обеих сторон MP;
+      // метеорит «Котаклизма» тянет огненный хвост (виден обеим сторонам:
+      // kind пересобирается наблюдателем из таблицы)
+      const isTrail = p.kind === 'bomb' || w.bazooka || w.key === 'fish' || w.cluster || w.meteor || (p.st === 2 && w.bug);
       if (!isTrail) continue;
       if (Math.hypot(p.vx, p.vy) < TRAIL_SPEED) continue;
       // вероятностный спавн без состояния: массив снарядов наблюдатель
       // пересобирает снапшотом, свой счётчик в объекте снаряда хранить нельзя
       if (Math.random() >= dt * TRAIL_RATE) continue;
-      const color = p.kind === 'bomb' ? '#cdd3de' : (w.bazooka ? '#ffb054' : (w.bug ? '#7fdd66' : (w.cluster ? '#4fe8c5' : '#9fd4ff')));
+      const color = p.kind === 'bomb' ? '#cdd3de' : (w.bazooka ? '#ffb054' : (w.bug ? '#7fdd66' : (w.cluster ? '#4fe8c5' : (w.meteor ? '#ff9d3c' : '#9fd4ff'))));
       this.particles.push({
         kind: 'trail', x: p.x + rand(-2, 2), y: p.y + rand(-2, 2),
         vx: p.vx * 0.1 + rand(-9, 9), vy: p.vy * 0.1 + rand(-9, 9),
@@ -1646,6 +1725,7 @@ class Game {
   /* горящее пятно лавы: жжёт котов при касании (урон + прерывание их
      хода); отведённое число ходов оседает слоем земли */
   updateLavas(dt) {
+    const burned = []; // коты, укусившие лаву в этом кадре (для тоста «кто в огне»)
     for (const lv of this.lavas) {
       lv.t += dt;
       if (((lv.t * 20) | 0) % 6 === 0) this.spawnParticles('fire', lv.x + rand(-10, 10), lv.y - 4, 1);
@@ -1657,7 +1737,10 @@ class Game {
         if (Math.abs(c.x - lv.x) < prof.hw + c.r && c.y > lv.y - 20 - c.r && c.y < lv.y + 10 + c.r) {
           c.lavaCd = 0.9;
           const lw = WEAPONS.find(x => x.lava);
-          this.damageCat(c, lw ? lw.drops.dmg : 26);
+          this.damageCat(c, lw ? lw.drops.dmg : 26, undefined, 'lava'); // причина — лава (статистика)
+          this.pushEvent({ k: 'burn', team: c.team, idx: c.idx }); // наблюдателю тоже «кто в огне»
+          this.spawnParticles('fire', c.x, c.y - 8, 4, LAVA_FIRE); // искры в месте касания лавы
+          if (c.alive) burned.push(c); // сгоревший кот не «горит» — у смерти свой сигнал (событие die)
           // лава выбрасывает кота из лужи: радиальный удар от центра +
           // подброс (иначе кот стоит в огне и сгорает зря)
           const knock = lw && lw.drops.knock ? lw.drops.knock : 420;
@@ -1670,6 +1753,12 @@ class Game {
         }
       }
     }
+    if (burned.length) this.toast(this._burnToastText(burned));
+  }
+
+  /* тост «Лава: <кот> горит(ят)!» — общий для симулятора и наблюдателя */
+  _burnToastText(cats) {
+    return 'Лава: ' + cats.map(c => c.name).join(', ') + (cats.length > 1 ? ' горят!' : ' горит!');
   }
 
   /* остывшая лава оседает слоем земли (операция гостю) */
@@ -1758,7 +1847,11 @@ class Game {
       while (pl.done < pl.drops.length && (pl.dir > 0 ? pl.x >= pl.drops[pl.done] : pl.x <= pl.drops[pl.done])) {
         if (pl.kind === 'supply') { // развозка: сбрасываем ящик, не бомбу
           if (this.crates.length >= 2) this.crates.shift(); // на карте не больше двух
-          this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20, w: this._rollCrateWeapon(), mimic: Math.random() < MIMIC_CHANCE });
+          /* золотой ящик — редкий дроп (GOLDEN_CHANCE): единственный способ
+             получить секретное оружие. Мимиком не бывает: золотое сверкание
+             уже подсказывает «это стоит брать» */
+          const golden = SECRET_WI >= 0 && Math.random() < GOLDEN_CHANCE;
+          this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20, w: golden ? SECRET_WI : this._rollCrateWeapon(), mimic: !golden && Math.random() < MIMIC_CHANCE, golden });
           Sfx.whistle(0.5);
         } else if (WEAPONS[pl.w] && WEAPONS[pl.w].lava) { // кучка пикселей лавы
           this.lavaBlobs.push({ x: pl.x, y: pl.y + 16, vy: 40, seed: (Math.random() * 1e9) | 0 });
@@ -1834,6 +1927,11 @@ class Game {
       Sfx.bounce();
       return;
     }
+    if (w.meteor) { // КОТАКЛИЗМ: огненный залп поверх обычного взрыва (радиус 170)
+      this.spawnParticles('fire', p.x, p.y - 6, 16, LAVA_FIRE);
+      this.explode(p.x, p.y, w, knockAng, p.owner);
+      return;
+    }
     this.explode(p.x, p.y, w, knockAng, p.owner);
   }
 
@@ -1889,17 +1987,30 @@ class Game {
   }
 
   milkSplash(x, y, w) {
+    const healed = []; // [team, idx, величина] — для тоста «кого вылечили»
     for (const c of this.cats) {
       if (!c.alive) continue;
       if (dist(x, y, c.x, c.y) < w.radius * 1.35 && c.hp < 100) {
         const heal = Math.min(w.heal, 100 - c.hp);
         c.hp += heal;
         this.addFloater(c.x, c.y - 34, '+' + heal, '#bfffe0');
+        healed.push([c.team, c.idx, heal]);
       }
     }
     this.spawnMilkFx(x, y);
     Sfx.splash();
-    this.pushEvent({ k: 'heal', x: x | 0, y: y | 0 });
+    if (healed.length) this.toast(this._milkToastText(w.name, healed));
+    this.pushEvent({ k: 'heal', x: x | 0, y: y | 0, cs: healed, nm: w.name });
+  }
+
+  /* тост «Молоко: <кот> +N, …» — общий для симулятора и наблюдателя */
+  _milkToastText(nm, cs) {
+    const parts = [];
+    for (const h of cs) {
+      const c = this.catAt(h[0], h[1]);
+      parts.push((c ? c.name : 'Кот') + ' +' + h[2]);
+    }
+    return (nm || 'Молоко') + ': ' + parts.join(', ');
   }
 
   /* валерьяновый дым: усыпляет до первого урона, не калечит */
@@ -1912,21 +2023,39 @@ class Game {
         color: pick(['#b48ce0', '#9a6fd0', '#c9a6ee']),
       });
     }
+    const sleepers = []; // усыплённые дымом — для тоста «клюют носом»
     for (const c of this.cats) {
       if (!c.alive) continue;
       if (dist(x, y, c.x, c.y) < w.radius * 1.4) {
         c.sleeping = true;
         this.addFloater(c.x, c.y - 36, 'Zzz…', '#d9c2ff');
+        sleepers.push(c);
       }
     }
     Sfx.splash();
+    // тост жив внутри gasSplash: функцию зовут ровно один раз на сторону
+    // (симулятор — из impactProjectile, наблюдатель — из события 'gas'
+    // снапшота), поэтому он не дублируется, а протокол не тронут
+    if (sleepers.length) this.toast(this._gasToastText(sleepers));
     this.pushEvent({ k: 'gas', x: x | 0, y: y | 0, r: w.radius });
   }
 
+  /* тост «Валерьяновый дым: <кот> клюёт носом!» — общий для симулятора и
+     наблюдателя; имя оружия — из таблицы (в MP гость получает таблицу
+     хоста), формулировка без глаголов прошедшего времени: имена коты
+     могут быть любыми, а рода у имён нет */
+  _gasToastText(cats) {
+    const w = WEAPONS.find(x => x.key === 'valerian');
+    const nm = (w && w.name) ? w.name : 'Валерьяновый дым';
+    return nm + ': ' + cats.map(c => c.name).join(', ') + (cats.length > 1 ? ' клюют носом!' : ' клюёт носом!');
+  }
+
   /* урон коту: byTeam — команда-автор (статистика урона/фрагов; -1 — без
-     авторства: среда, ящики, лава). Урон считается только по реально
-     списанному hp, чтобы перегруз не раздувал счёт */
-  damageCat(c, dmg, byTeam) {
+     авторства: среда, ящики, лава); cause — код причины смерти для разбивки
+     финального экрана ('boom'|'water'|'lava'|'mimic'|'fall'; по умолчанию
+     'boom' — любое оружие: взрыв, молния, пули). Урон считается только по
+     реально списанному hp, чтобы перегруз не раздувал счёт */
+  damageCat(c, dmg, byTeam, cause) {
     if (!c.alive || dmg <= 0) return;
     if (c.sleeping) c.sleeping = false;   // урон будит
     if (byTeam !== undefined && byTeam >= 0 && byTeam < 2) {
@@ -1941,12 +2070,30 @@ class Game {
     if (c.hp <= 0) {
       c.hp = 0; c.alive = false;
       if (c.lastHitBy >= 0) this.stats.kills[c.lastHitBy]++;
-      this.spawnDeathFx(c);
+      const causeKey = cause || 'boom'; // без явной причины — оружие/взрыв
+      this._countDeath(c.team, c.idx, causeKey);
+      c.deathCause = causeKey; // для прощальной надписи и тултипа HUD (локально)
+      this.spawnDeathFx(c, causeKey);
       Sfx.meow(0.65, 0.8, 0.4);
-      this.pushEvent({ k: 'die', team: c.team, idx: c.idx });
+      // причина едет в событии: наблюдатель считает её же (см. applySnapshot)
+      this.pushEvent({ k: 'die', team: c.team, idx: c.idx, c: causeKey });
       this.checkWipe(c.team);
       this.endTurnOnSettle(c);
     }
+  }
+
+  /* подсчёт смерти для финального экрана: deaths[team] — потери команды,
+     causes — разбивка по причинам за весь матч. _deathSeen — одна смерть на
+     кота (страховка от двойного счёта, если событие die придёт из сети
+     повторно): симулятор считает смерть напрямую (damageCat / падение за
+     карту / утопление в updateCats), наблюдатель — по событиям снапшота и
+     своих событий не применяет, так что дублей в норме нет вовсе */
+  _countDeath(team, idx, cause) {
+    const key = team * CATS_PER_TEAM + idx;
+    if (this._deathSeen.has(key)) return;
+    this._deathSeen.add(key);
+    this.stats.deaths[team]++;
+    this.stats.causes[cause] = (this.stats.causes[cause] || 0) + 1;
   }
 
   /* событие, завершающее ход (смерть активного кота: утоп, падение,
@@ -2191,10 +2338,11 @@ class Game {
   updateCamera(dt) {
     if (this.state === 'menu' || !this.terrain) return;
     if (this.holdT > 0 || this.camFree) return; // камера стоит на месте взрыва
-    /* авиаудар/лава/молния/телепорт: камера следует за прицелом, а не за котом —
-       пропорциональная прокрутка карты за мышью: скорость ∝ отклонению курсора от центра */
+    /* авиаудар/лава/молния/телепорт/котаклизм: камера следует за прицелом,
+       а не за котом — пропорциональная прокрутка карты за мышью: скорость ∝
+       отклонению курсора от центра */
     const wAim = WEAPONS[this.selectedWeapon];
-    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport) && this.phase === 'aim' && this.canLocalControl()) {
+    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport || wAim.meteor) && this.phase === 'aim' && this.canLocalControl()) {
       const s = this.cursorNorm();
       if (s) {
         const dz = 0.06;
@@ -2213,7 +2361,7 @@ class Game {
        Если камера вне окна (прилетели с полёта/взрыва) — сначала плавно
        тянем её к окну, прокрутку за мышью в этот кадр не применяем */
     const wSel = WEAPONS[this.selectedWeapon];
-    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport) {
+    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor) {
       const s = this.cursorNorm();
       const c = this.activeCat();
       if (s && c && c.alive) {
@@ -2284,7 +2432,8 @@ class Game {
 
   /* ---------- частицы и всплывашки ---------- */
 
-  spawnParticles(kind, x, y, n) {
+  /* colors — необязательная палитра (pick из массива); без неё — дефолт по типу */
+  spawnParticles(kind, x, y, n, colors) {
     for (let i = 0; i < n; i++) {
       if (this.particles.length > 420) break;
       const a = rand(TAU), sp = rand(30, 160);
@@ -2292,7 +2441,7 @@ class Game {
         kind, x, y,
         vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - rand(20, 90),
         life: 0, max: rand(0.5, 1.1), size: rand(2, 5),
-        color: kind === 'fur' ? pick(['#e8a24c', '#d98f3e', '#f2b968', '#c9c9c9', '#eeeeee']) : '#9a7b5a',
+        color: colors ? pick(colors) : (kind === 'fur' ? pick(['#e8a24c', '#d98f3e', '#f2b968', '#c9c9c9', '#eeeeee']) : '#9a7b5a'),
       });
     }
   }
@@ -2338,10 +2487,12 @@ class Game {
     }
   }
 
-  spawnDeathFx(cat) {
+  spawnDeathFx(cat, cause) {
     this.spawnParticles('fur', cat.x, cat.y, 14);
     this.particles.push({ kind: 'soul', x: cat.x, y: cat.y - 10, vx: 0, vy: -55, life: 0, max: 1.6, size: 22, color: '#ffffff' });
-    this.addFloater(cat.x, cat.y - 52, cat.name + ' — в котский раж!', '#ffb0b0');
+    // причина смерти в скобках — чем закончился кот, видно на месте, а не только на финальном экране
+    const word = cause && DEATH_CAUSE_WORD[cause];
+    this.addFloater(cat.x, cat.y - 52, cat.name + ' — в котский раж!' + (word ? ' (' + word + ')' : ''), '#ffb0b0');
   }
 
   /* конфетти победы: сыплется сверху по всему кадру (локально, у победившей
@@ -2364,6 +2515,14 @@ class Game {
     this.spawnWaterSplashFx(cat.x, OCEAN_Y + 4, 20);
     this.particles.push({ kind: 'soul', x: cat.x, y: OCEAN_Y - 14, vx: 0, vy: -55, life: 0, max: 1.6, size: 22, color: '#ffffff' });
     this.addFloater(cat.x, OCEAN_Y - 56, cat.name + ' — утонул!', '#9fd8ff');
+  }
+
+  /* тост «<кот> уходит(ят) под воду…» — общий для симулятора и наблюдателя
+     (наблюдателю его «озвучивает» событие die с water:true). Настоящее
+     время вместо прошедшего: имена коты могут быть любыми, а рода у
+     имён нет — «утоп/утонула» честно не выбрать */
+  _drownToastText(cats) {
+    return cats.map(c => c.name).join(', ') + (cats.length > 1 ? ' уходят под воду…' : ' уходит под воду…');
   }
 
   /* Приземление кота: облачко пыли из-под лап + глухой удар о землю.
@@ -2541,7 +2700,10 @@ class Game {
          (второй клик — взлёт жука) и прочих фильтров по стороне */
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0, p.owner | 0]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
-      sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0, cr.mimic ? 1 : 0]),
+      /* 5-е поле — golden: золотой ящик (секретное оружие). Старый клиент
+         лишнее поле проигнорирует; новый со старым хостом не получит его —
+         a[4] undefined → обычный ящик */
+      sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0, cr.mimic ? 1 : 0, cr.golden ? 1 : 0]),
       lb: this.lavas.map(l => [Math.round(l.x), Math.round(l.y), l.turns, l.seed]),
       pt: this.pointer ? [Math.round(this.pointer.x), Math.round(this.pointer.y), +this.pointer.t.toFixed(1), this.pointer.team, this.pointer.idx, this.pointer.w] : null,
       o: this.net.pendingOps,
@@ -2598,7 +2760,7 @@ class Game {
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
     // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру
     const prevCrates = this.crates;
-    this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2], mimic: !!a[3] }));
+    this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2], mimic: !!a[3], golden: !!a[4] }));
     this.lavas = (m.lb || []).map(a => ({ x: a[0], y: a[1], turns: a[2], seed: a[3], t: 0 }));
     for (let i = 0; i < this.crates.length; i++) {
       if (this.crates[i].landed && !(prevCrates[i] && prevCrates[i].landed)) { this.crateCamT = 1.6; break; }
@@ -2643,19 +2805,36 @@ class Game {
       this.shake = Math.min(20, 9 + op[2] * 0.09);
       Sfx.boom(op[2] > 60 ? 1.25 : 1);
     }
+    const burns = []; // коты, укусившие лаву в этом снапшоте (для объединённого тоста)
+    const drowned = []; // утонувшие в этом снапшоте (для тоста «уходят под воду»)
     for (const e of m.e) {
       if (e.k === 'die') {
         const c = this.catAt(e.team, e.idx);
+        /* наблюдатель считает смерть для финального экрана из события:
+           e.c — причина; старый симулятор её не шлёт — утопление узнаётся
+           по флагу water, остальное считается оружием. Симулятор свои
+           события не применяет (смерть уже посчитана напрямую), так что
+           двойного счёта нет */
+        const cause = e.c || (e.water ? 'water' : 'boom');
+        this._countDeath(e.team, e.idx, cause);
+        if (c) c.deathCause = cause; // для прощальной надписи и тултипа HUD
         if (e.water) {
-          if (c) this.spawnDrownFx(c);
+          if (c) { this.spawnDrownFx(c); drowned.push(c); }
           Sfx.splash();
         } else {
-          if (c) this.spawnDeathFx(c);
+          if (c) this.spawnDeathFx(c, cause);
           Sfx.meow(0.65, 0.8, 0.4);
         }
       } else if (e.k === 'heal') {
         this.spawnMilkFx(e.x, e.y);
         Sfx.splash();
+        if (e.cs && e.cs.length) this.toast(this._milkToastText(e.nm, e.cs)); // старый симулятор шлёт без cs — только всплеск
+      } else if (e.k === 'burn') { // лава: кот горит — искры в его месте и тост (если кот жив)
+        const c = this.catAt(e.team, e.idx);
+        if (c) {
+          this.spawnParticles('fire', c.x, c.y - 8, 4, LAVA_FIRE);
+          if (c.alive) burns.push(c);
+        }
       } else if (e.k === 'splash') {
         this.spawnWaterSplashFx(e.x, OCEAN_Y + 4, 8);
         Sfx.splash();
@@ -2667,9 +2846,11 @@ class Game {
         const c = this.catAt(e.team, e.idx);
         if (c) this.spawnLandFx(c, e.v);
       } else if (e.k === 'shot') {
-        Sfx.meow(1.35, 0.16, 0.14);
         // выстрел снарядом (новый формат события): вспышка у дула, у тяжёлого —
-        // низкий гул и отдача у стрелявшего; старый симулятор шлёт без координат
+        // низкий гул и отдача у стрелявшего; старый симулятор шлёт без координат.
+        // Флаг mt (метод «Котаклизм»): вместо «мяу» — свист падающего метеорита
+        if (e.mt) Sfx.whistle(1.25);
+        else Sfx.meow(1.35, 0.16, 0.14);
         if (e.x !== undefined) {
           this.spawnMuzzleFx(e.x, e.y, e.a || 0, !!e.hv);
           if (e.hv) {
@@ -2683,15 +2864,17 @@ class Game {
       } else if (e.k === 'supply') {
         this.toast('Самолёт припасов в пути — сейчас сбросит ящик');
       } else if (e.k === 'crateLand') {
-        this.toast('Ящик с патронами приземлился!');
+        // золотой ящик приземляется с интригой (e.g — новый флаг; старый
+        // симулятор его не шлёт — обычный тост, совместимость в обе стороны)
+        this.toast(e.g ? 'Приземлился ЗОЛОТОЙ ящик — что внутри?' : 'Ящик с патронами приземлился!');
       } else if (e.k === 'bugFly') {
         this.toast('Супер-жук в полёте — A/D поворот');
       } else if (e.k === 'crate') { // ящик подобран: эффекты, тост и анимация сундука гостю
         this.spawnParticles('puff', e.x, e.y, 8);
         Sfx.win();
-        this.chestFx.push({ kind: 'open', x: e.x, y: e.y, t: 0 });
+        this.chestFx.push({ kind: 'open', x: e.x, y: e.y, t: 0, gold: e.gold ? 1 : 0 });
         const names = e.got.map(i => (WEAPONS[i] ? WEAPONS[i].name : 'оружие ' + i) + ' +1').join(', ');
-        this.toast(e.nm + ': ящик! ' + names);
+        this.toast(e.nm + (e.gold ? ': ЗОЛОТОЙ ящик! Секретное оружие — ' : ': ящик! ') + names);
       } else if (e.k === 'mimicBite') { // ящик-мимик укусил кота: тост и эффекты (hp едет снапшотом)
         const c = this.catAt(e.team, e.idx);
         this.toast('Ящик-мимик! ' + (c ? c.name : 'Кот') + ' пойман за зуб: -25');
@@ -2713,6 +2896,8 @@ class Game {
         Sfx.zap();
       }
     }
+    if (burns.length) this.toast(this._burnToastText(burns));
+    if (drowned.length) this.toast(this._drownToastText(drowned));
   }
 
   handleNetMsg(m) {

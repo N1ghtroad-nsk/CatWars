@@ -209,7 +209,10 @@ function buildWeaponDock() {
   wdockList.innerHTML = '';
   WEAPONS.forEach((w, i) => {
     const b = document.createElement('button');
-    b.className = 'witem';
+    // секретное оружие (флаг secret) — золотая ячейка: в доке её не видно,
+    // пока зарядов 0 (refreshWeaponBtns прячет пустые); после золотого ящика
+    // ячейка появляется — золотая рамка и свечение выделяют её
+    b.className = 'witem' + (w.secret ? ' golden' : '');
     const keyHint = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
     b.innerHTML = iconHTML(w, 'ic') +
       '<b class="ct"></b>' +
@@ -340,7 +343,14 @@ function updateHUD() {
       const hurt = nowMs < hudHurtUntil[t * CATS_PER_TEAM + i]; // ударило — вспыхивает красным
       const heal = !hurt && nowMs < hudHealUntil[t * CATS_PER_TEAM + i]; // вылечено — зелёная волна
       const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '') + (hurt ? ' hurt' : heal ? ' heal' : '');
-      html += '<div class="' + cls + '" title="' + c.name + '">' + (c.alive ? '🐱' : '😿') +
+      // тултип мёртвого чипа — имя + причина смерти: чем закончился кот, видно,
+      // не отводя взгляд от HUD (живым — просто имя, как раньше)
+      let tip = c.name;
+      if (!c.alive) {
+        const dl = deathCauseLabel(c.deathCause);
+        if (dl) tip += ' — ' + dl;
+      }
+      html += '<div class="' + cls + '" title="' + escAttr(tip) + '">' + (c.alive ? '🐱' : '😿') +
         '<div class="hpbar"><i style="width:' + clamp(c.hp, 0, 100) + '%"></i></div></div>';
     }
     row.innerHTML = html;
@@ -448,18 +458,53 @@ els.btnRecReset.addEventListener('click', () => {
 });
 
 /* ---------- конец матча ---------- */
+
+/* разбивка причин смертей для финального экрана: коды совпадают с полем `c`
+   события 'die' (game.js), порядок фиксированный — показываем только
+   ненулевые причины; «Взрыв» — сборная солянка оружия (взрывы, молния, пули) */
+const DEATH_CAUSES = [
+  ['boom', '💥 Взрыв'],
+  ['water', '🌊 Утопление'],
+  ['lava', '🔥 Лава'],
+  ['mimic', '🦷 Мимик'],
+  ['fall', '⬇️ Падение'],
+];
+
+/* метка причины смерти по коду — для тултипа мёртвого чипа HUD
+   («Мурка — 🔥 Лава»); неизвестный/пустой код → пустая строка (тогда просто
+   имя). Вызывается из updateHUD только в рантайме (rAF-цикл), поэтому
+   обращение к DEATH_CAUSES выше по коду безопасно */
+function deathCauseLabel(code) {
+  for (const [k, label] of DEATH_CAUSES) if (k === code) return label;
+  return '';
+}
+
+/* экранирование текста для HTML-атрибутов: имена котов — свободный ввод
+   игрока, кавычка раньше времени закрыла бы title */
+function escAttr(s) {
+  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
 game.onOver = winner => {
   els.goTitle.textContent = '🏆 Победили ' + TEAM_NAMES[winner] + '!';
   els.goSub.textContent = winner === 0
     ? 'Мяучание торжествует! 😸'
     : (game.mode === 'ai' ? 'Дворовые-боты сыграли нагло… Реванш?' : 'Было весело! Кошек не жаль. Реванш?');
-  // статистика боя: урон/фраги/выстрелы по командам
+  // статистика боя: урон/фраги/выстрелы по командам + потери и причины смертей
   const s = game.stats;
-  els.goStats.innerHTML = s
-    ? 'Урон: 🔴 ' + Math.round(s.dmg[0]) + ' · 🔵 ' + Math.round(s.dmg[1]) +
+  if (s) {
+    let html = 'Урон: 🔴 ' + Math.round(s.dmg[0]) + ' · 🔵 ' + Math.round(s.dmg[1]) +
       '<br>Фраги: 🔴 ' + s.kills[0] + ' · 🔵 ' + s.kills[1] +
-      '<br>Выстрелов: 🔴 ' + s.shots[0] + ' · 🔵 ' + s.shots[1]
-    : '';
+      '<br>Выстрелов: 🔴 ' + s.shots[0] + ' · 🔵 ' + s.shots[1] +
+      '<br>Потери: 🔴 ' + s.deaths[0] + ' · 🔵 ' + s.deaths[1];
+    const causes = [];
+    for (const [k, label] of DEATH_CAUSES) if (s.causes[k]) causes.push(label + ' ×' + s.causes[k]);
+    if (causes.length) html += '<br>Причины смертей: ' + causes.join(' · ');
+    els.goStats.innerHTML = html;
+  } else {
+    els.goStats.innerHTML = '';
+  }
   // личный рекорд серии: обновляем и показываем на финальном экране
   const recWin = recordMatchResult(winner);
   els.goRecord.textContent = recWin === null ? '' :
@@ -655,8 +700,20 @@ window.addEventListener('keydown', e => {
     if (game.mode === 'guest' && Net.connected && game.canLocalControl()) Net.send({ s: 'i', k: 'jump' });
   }
   if (isNew && /^Digit[0-9]$/.test(c)) selectWeapon(c === 'Digit0' ? 9 : +c.slice(5) - 1);
-  if (isNew && c === 'KeyQ') selectWeapon((game.selectedWeapon + WEAPONS.length - 1) % WEAPONS.length);
-  if (isNew && c === 'KeyE') selectWeapon((game.selectedWeapon + 1) % WEAPONS.length);
+  /* Q/E листают оружие ЦИКЛОМ ПО ДОСТУПНЫМ: с нулём зарядов ячейка в доке
+     спрятана, и раньше листание упиралось в неё тостом «заряды кончились»
+     (секретное оружие в конце таблицы — частый случай); теперь пустые
+     индексы перешагиваются, тост остаётся только для клика по ячейке */
+  if (isNew && (c === 'KeyQ' || c === 'KeyE')) {
+    const dir = c === 'KeyE' ? 1 : -1;
+    const inv = game.cats.length ? game.invCat() : null;
+    let j = game.selectedWeapon;
+    for (let k = 0; k < WEAPONS.length; k++) {
+      j = (j + dir + WEAPONS.length) % WEAPONS.length;
+      if (!inv || inv.ammo[j] > 0) break;
+    }
+    selectWeapon(j);
+  }
   if (isNew && c === 'Enter' && game.state === 'playing' && game.canLocalControl() && game.phase === 'aim') {
     // жетон у нас — пропускаем локально; иначе (гость без жетона) — просим хост
     if (game.isSim()) game.skipTurn();
@@ -722,8 +779,8 @@ window.addEventListener('pointermove', e => {
   if (!game.terrain || game.state !== 'playing' || game.paused) return;
   game.aim.screen = { x: e.clientX, y: e.clientY };
   game.beamAt = clampAimPoint(toWorld(e));   // превью балки следует за курсором
-  // авиаудар/лава/молния/телепорт: прицел тянется курсором
-  if (game.aim.charging && (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava || WEAPONS[game.selectedWeapon].zap || WEAPONS[game.selectedWeapon].teleport)) game.airTarget = clampAimPoint(toWorld(e));
+  // авиаудар/лава/молния/телепорт/котаклизм: прицел тянется курсором
+  if (game.aim.charging && (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava || WEAPONS[game.selectedWeapon].zap || WEAPONS[game.selectedWeapon].teleport || WEAPONS[game.selectedWeapon].meteor)) game.airTarget = clampAimPoint(toWorld(e));
   /* лазерная указка: точка едет за курсором (хост двигает сам, гость шлёт
      координаты хосту — дросселим ~20 Гц, чтобы не забивать канал) */
   if (game.phase === 'pointer' && game.pointer && (game.mode !== 'ai' || game.turnTeam === 0)) {
@@ -797,7 +854,7 @@ canvas.addEventListener('pointerdown', e => {
     }
     return;
   }
-  if (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava || WEAPONS[game.selectedWeapon].zap || WEAPONS[game.selectedWeapon].teleport) game.airTarget = clampAimPoint(toWorld(e));
+  if (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava || WEAPONS[game.selectedWeapon].zap || WEAPONS[game.selectedWeapon].teleport || WEAPONS[game.selectedWeapon].meteor) game.airTarget = clampAimPoint(toWorld(e));
   game.aim.charging = true;
   game.aim.power = 0;
   game.aim.chargeDir = 1;
