@@ -22,6 +22,7 @@ const SLIP_FRICTION_K = 0.16;  // трение на мыле: доля SLIDE_FRI
 const SLIP_CONTROL_K = 0.3;    // управление на мыле: доля скорости лерпа applyCatControl
 const SLIP_CD = 1.2;           // кулдаун юза/звука «Скользко!» на кота (сек)
 const SOAP_FOAM = ['#ffffff', '#dce8ff', '#eef4ff']; // пена мыльной лужи (палитра частиц)
+const SNOW_FX = ['#ffffff', '#e8f2ff', '#cfe2f7'];   // снежный ком: снежная пух/брызги (палитра частиц)
 const LAND_FX_VY = 260;        // скорость касания земли: тише — пыль и глухой удар не нужны (сполз с камешка беззвучен)
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
@@ -94,6 +95,17 @@ function aiWeightedPick(items, wts) {
   let r = Math.random() * sum;
   for (let i = 0; i < items.length; i++) { r -= wts[i]; if (r <= 0) return items[i]; }
   return items[items.length - 1];
+}
+
+/* Размер снежного кома (радиус, px): линейно растёт от r0 к r1, пока таит
+   fuse (sn.life секунд от броска до таяния). Выводится ИЗ FUSE — поля,
+   которое едет по сети в снапшоте: симулятор и наблюдатель видят один и тот
+   же размер без новых полей протокола (прецедент: fuse осы — время жизни
+   роя; fuse мины — счётчик ходов). Вызывается из симуляции (ветка w.snow в
+   updateProjectiles) и из отрисовки (render.drawProjectiles) */
+function snowRadius(p, sn) {
+  const f = 1 - clamp((p.fuse === undefined ? sn.life : p.fuse) / sn.life, 0, 1);
+  return sn.r0 + (sn.r1 - sn.r0) * f;
 }
 
 
@@ -835,7 +847,7 @@ class Game {
       kind: w.key, w: weaponIdx,
       x: mx, y: my,
       vx: Math.cos(angle) * v, vy: Math.sin(angle) * v,
-      fuse: w.bug ? w.fly.fuse : ((w.runner || w.mine || w.cuke) ? 0 : w.fuse), owner: team, ownerIdx: c.idx, t: 0, st: 0,
+      fuse: w.bug ? w.fly.fuse : (w.snow ? w.snow.life : ((w.runner || w.mine || w.cuke) ? 0 : w.fuse)), owner: team, ownerIdx: c.idx, t: 0, st: 0,
     });
     c.face = Math.cos(angle) >= 0 ? 1 : -1;
     this.phase = 'flight';
@@ -1849,6 +1861,114 @@ class Game {
         continue;
       }
 
+      /* СНЕЖНЫЙ КОМ (st=0 — всё время живой снаряд): летит баллистикой
+         (ветер/гравитация из таблицы — подсказка прицела точна), коснувшись
+         земли — КАТИТСЯ: следует рельефу, с горы разгоняется (ускорение от
+         перепада высот), на равнине тормозит трением, с обрыва срывается и
+         снова летит. Чем дольше живёт (fuse тикает с броска), тем БОЛЬШЕ ком
+         (snowRadius — из fuse: размер одинаков у обеих сторон MP без новых
+         полей). Стена распыляет ком, в воду тает (всплеск), остановился —
+         осыпается, fuse = 0 — тает («Растаял…»). Кот на пути — «шлепок»
+         (snowHit: урон и откидка по размеру, БЕЗ взрыва и кратера); ком не
+         разбирает — бьёт и своих. Ящики припасов игнорирует (как осы/
+         бумеранг): ком — не взрывчка. Флаг катания p.rollT — локальный
+         симулятора: после пересборки снапшотом (жетон/сторож хоста) ком
+         лежит на земле, и проверка касания в подшаге сновакатывает его за
+         один подшаг (размер от fuse не теряется) */
+      if (w.snow && p.st === 0) {
+        const sn = w.snow;
+        p.fuse -= dt;
+        if (p.rollT > 0) p.rollT += dt;
+        const melted = p.fuse <= 0; // истёк срок — тает на месте (не катается)
+        let r = snowRadius(p, sn);
+        const ssteps = clamp(Math.ceil(Math.hypot(p.vx, p.vy) * dt / 7), 1, 26);
+        const sdt = dt / ssteps;
+        let gone = false, splashed = false, hitC = null, oob = false;
+        for (let s = 0; s < ssteps && !gone && !melted; s++) {
+          r = snowRadius(p, sn);
+          if (p.rollT > 0) {
+            /* катание: ускорение с уклона + трение; бугор — заезжает,
+               стена — распыляется. Уклон: перепад высот впереди/позади;
+               знак с учётом направления (dir), иначе на левом склоне
+               ком тормозил бы «в горку» */
+            const dir = p.vx >= 0 ? 1 : -1;
+            const gb = this.terrain.groundY(p.x - dir * 10, p.y - r - 14, 64);
+            const ga = this.terrain.groundY(p.x + dir * 10, p.y - r - 14, 64);
+            if (gb !== null && ga !== null) p.vx += ((ga - gb) / 20) * sn.acc * sdt * dir;
+            const fr = sn.fric * sdt;
+            if (Math.abs(p.vx) <= fr) p.vx = 0; else p.vx -= Math.sign(p.vx) * fr;
+            if (p.vx > sn.max) p.vx = sn.max; else if (p.vx < -sn.max) p.vx = -sn.max;
+            // стена впереди: невысокий бугор ком перекатывает, высокую стену — нет
+            const ahead = p.x + dir * (r + 3);
+            if (this.terrain.isSolid(ahead, p.y - 3)) {
+              let top = p.y - 3;
+              while (top > p.y - 3 - 220 && this.terrain.isSolid(ahead, top)) top--;
+              const rise = (p.y - 3) - (top + 1);
+              if (rise <= r + 12) p.y = top + 1 - r;  // заехал на бугор
+              else { gone = true; break; }             // стена — ХЛОП!
+            }
+            p.x += p.vx * sdt;
+            p.vy = 0;
+            // прижать к земле или сорваться с обрыва
+            const gy = this.terrain.groundY(p.x, p.y - r - 26, 96);
+            if (gy === null || gy - p.y > 48) p.rollT = 0; // обрыв — снова летит
+            else p.y = gy - r;
+          } else {
+            /* полёт: гравитация + ветер (общая баллистика) */
+            p.vx += this.wind * 30 * w.wind * sdt;
+            p.vy += GRAV * w.grav * sdt;
+            p.x += p.vx * sdt;
+            p.y += p.vy * sdt;
+            if (this.terrain.isSolid(p.x, p.y)) { gone = true; break; } // врезался в стену
+            if (this.terrain.isSolid(p.x, p.y + r * 0.7)) {
+              // коснулся земли — покатился
+              p.rollT = 0.001;
+              const gy = this.terrain.groundY(p.x, p.y - r - 26, 96);
+              if (gy !== null) p.y = gy - r;
+              this.spawnParticles('puff', p.x, p.y + r * 0.5, 3, SNOW_FX);
+              Sfx.bounce();
+            }
+          }
+          // кот на пути — «шлепок» (и в полёте, и в катении)
+          for (const c of this.cats) {
+            if (c.alive && dist(p.x, p.y, c.x, c.y) < c.r + r * 0.8) { hitC = c; break; }
+          }
+          if (hitC) break;
+          if (p.y > OCEAN_Y + 6 && this._inWater(p.x, p.y)) { splashed = true; break; }
+          if (p.x < -60 || p.x > WORLD_W + 60 || p.y < -260 || p.y > WORLD_H + 60) { oob = true; break; }
+        }
+        // раскатался и остановился — осыпается (не сразу: маленький люфт 0.35 с)
+        if (!gone && !melted && p.rollT > 0.35 && Math.abs(p.vx) < 20) gone = true;
+        const cx = clamp(p.x, 0, WORLD_W), cy = clamp(p.y, 0, WORLD_H);
+        // попадание в кота ПЕРВЫМ: тающий ком (fuse ≤ 0 в этом же кадре)
+        // всё равно шлёпнуть успевает — clamp в snowHit даст полный урон
+        if (hitC) { this.snowHit(hitC, p, w); this.projectiles.splice(i, 1); continue; }
+        if (melted) { // растаял: снежный пух, «Растаял…» и мягкий «пх»
+          this.spawnParticles('puff', cx, cy, 6, SNOW_FX);
+          this.addFloater(cx, cy - 26, 'Растаял…', '#cfe6ff');
+          Sfx.snowSplat();
+          this.pushEvent({ k: 'splat', x: cx | 0, y: cy | 0, r: Math.round(sn.r1), melt: 1 });
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        if (splashed) { // в океане растаял без следа: всплеск виден обеим сторонам
+          this.spawnWaterSplashFx(p.x, OCEAN_Y + 4);
+          Sfx.splash();
+          this.pushEvent({ k: 'splash', x: p.x | 0 });
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        if (oob) { this.projectiles.splice(i, 1); continue; } // улетел за мир — тихо
+        if (gone) { // распылился о стену/остановился: белый пух и тихий «пх»
+          this.spawnParticles('puff', cx, cy, 6, SNOW_FX);
+          Sfx.snowSplat();
+          this.pushEvent({ k: 'splat', x: cx | 0, y: cy | 0, r: Math.round(r) });
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        continue; // ещё катится/летит — ждём следующего кадра
+      }
+
       /* пуля пулемёта */
       if (p.kind === 'bullet') {
         p.vy += GRAV * w.burst.grav * dt;
@@ -2215,6 +2335,37 @@ class Game {
     Sfx.bounce();
   }
 
+  /* Снежный ком прихлопнул кота: урон и откидка зависят от РАЗМЕРА кома —
+     чем дольше катился, тем он больше и тяжелеет (dmg0→dmg1, knock0→knock1
+     линейно по «наросшенности» f = 1 − fuse/life). Атрибуция стрелявшему и
+     его коту (статистика и «MVP матча»). Взрыва и кратера НЕТ (в таблице
+     radius: 0): ком просто хлопает мягким «пх» и белым пухом. Не разбирает —
+     свой кот на пути получит свою же снежинку (риск задеть своих). Паника
+     гасится (перекрыла бы vx — как у пружины), сон снимается (урон и так
+     будит). Вызывается ТОЛЬКО симулятором (ветка st=0 в updateProjectiles);
+     урон/откидка доходят до наблюдателя снапшотом, звук и пух — событием
+     'splat' */
+  snowHit(c, p, w) {
+    const sn = w.snow;
+    const f = 1 - clamp(p.fuse / sn.life, 0, 1); // «наросшенность» кома 0..1
+    const dmg = Math.round(lerp(sn.dmg0, sn.dmg1, f));
+    this.damageCat(c, dmg, p.owner, undefined, p.ownerIdx);
+    if (c.alive) {
+      const dir = p.vx >= 0 ? 1 : -1;
+      const k = lerp(sn.knock0, sn.knock1, f);
+      c.vx += dir * k;
+      c.vy -= k * 0.5;
+      c.lockT = Math.max(c.lockT, 0.3);
+      c.onGround = false;
+      c.sleeping = false;
+      c.panic = null;
+      c.jumpBufT = 0;
+    }
+    this.spawnParticles('puff', p.x, p.y, 7, SNOW_FX);
+    Sfx.snowSplat();
+    this.pushEvent({ k: 'splat', x: p.x | 0, y: p.y | 0, r: Math.round(snowRadius(p, sn)), team: c.team, idx: c.idx });
+  }
+
   /* мыло лопнуло (прямое попадание в кота или содержимое ящика припасов —
      impactProjectile): на месте разливается скользкая лужа. Лужа — обычный
      снаряд в лежащем состоянии (st=2): стареет в passTurn как огурец, ход и
@@ -2365,6 +2516,29 @@ class Game {
     if (w.soap) { // мыло: ХЛОП — без взрыва и кратера; на месте разливается
       // скользкая лужа (содержимое ящика припасов или прямое попадание в кота)
       this.spawnPuddleAt(p.x, p.y, p.w, p.owner);
+      return;
+    }
+    if (w.snow) { // снежный ком (содержимое ящика припасов): мягкий «пх» —
+      // без взрыва и кратера; волна снега скалывает котов вокруг ящика
+      // (осколки с ослабеванием к краю, вдвое слабее полного шлепка) и
+      // расталкивает их — без автора (ящик — среда, как у прочих детонаций)
+      const sn = w.snow;
+      this.spawnParticles('puff', p.x, p.y, 8, SNOW_FX);
+      for (const c of this.cats) {
+        if (!c.alive) continue;
+        const d = dist(p.x, p.y, c.x, c.y);
+        if (d >= sn.splatR) continue;
+        const k = 1 - d / sn.splatR;
+        this.damageCat(c, Math.round(lerp(10, sn.dmg1 * 0.55, k)), -1, undefined, undefined);
+        if (c.alive) {
+          const a = d > 1 ? Math.atan2(c.y - p.y, c.x - p.x) : rand(TAU);
+          c.vx += Math.cos(a) * 280 * k;
+          c.vy += Math.sin(a) * 170 * k - 120 * k;
+          c.onGround = false;
+        }
+      }
+      Sfx.snowSplat();
+      this.pushEvent({ k: 'splat', x: p.x | 0, y: p.y | 0, r: sn.splatR | 0 });
       return;
     }
     if (w.swap) { // квантовый котик (содержимое ящика припасов): менять
@@ -3488,6 +3662,12 @@ class Game {
         const c = this.catAt(e.team, e.idx);
         if (c) this.addFloater(c.x, c.y - 40, 'Поймал!', '#ffd76e');
         Sfx.boomerangCatch();
+      } else if (e.k === 'splat') { // снежный ком: белый пух и мягкий «пх»
+        // слышит и видит наблюдатель (шлепок по коту: урон/откидка прилетят
+        // снапшотом — кот поедет лерпом; e.melt — ком растаял: «Растаял…»)
+        this.spawnParticles('puff', e.x, e.y, 7, SNOW_FX);
+        if (e.melt) this.addFloater(e.x, e.y - 26, 'Растаял…', '#cfe6ff');
+        Sfx.snowSplat();
       }
     }
     if (burns.length) this.toast(this._burnToastText(burns));

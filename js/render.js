@@ -699,8 +699,10 @@ Game.prototype.drawProjectiles = function (ctx) {
 
     /* квадратик с обратным отсчётом над зарядами с задержкой; у ос
        (st=4) fuse — время жизни роя, не «заряд», и бейдж был бы шумом
-       на трёх одинаковых кружках — им не рисуем */
-    if (p.fuse !== undefined && p.fuse > 0 && !(w.hive && p.st === 4)) this.drawFuseBadge(ctx, p);
+       на трёх одинаковых кружках — им не рисуем; у снежного кома fuse —
+       время жизни кома, но индикатор роста уже есть — сам ком (размер
+       от fuse), бейдж был бы шумом */
+    if (p.fuse !== undefined && p.fuse > 0 && !(w.hive && p.st === 4) && !w.snow) this.drawFuseBadge(ctx, p);
 
     /* кольцо поля мятного шарика / пузыря / воронка чёрной дыры */
     if (w.field && p.st === 3) {
@@ -861,6 +863,52 @@ Game.prototype.drawProjectiles = function (ctx) {
          пружины: p.t в снапшотах не едет, у наблюдателя всегда 0) */
       ctx.rotate(this.time * 13 * Math.sign(p.vx || 1));
       this.drawBoomerang(ctx, p);
+      ctx.restore();
+      continue;
+    }
+    if (w.snow) {
+      /* снежный ком: ВЕКТОРНЫЙ — белый шар с голубоватой тенью и снежными
+         крапинками. Размер РАСТЁТ по мере таяния fuse (fuse едет по сети:
+         snowRadius одинаков у симулятора и наблюдателя без доп. полей);
+         вращение — от пройденного пути (p.x: у наблюдателя позиция едет
+         лерпом/экстраполяцией — крапинки крутятся так же; знак не нужен:
+         при движении влево p.x убывает и ком крутится в обратную сторону —
+         как и должно быть при качении.
+         У земли — снежные брызги из-под кома (фаза детерминирована от
+         this.time — как у пузырей мыла, одинакова у обеих сторон) */
+      const r = snowRadius(p, w.snow);
+      ctx.save();
+      ctx.rotate(p.x * 0.055);
+      // шар: белый с голубоватой тенью к нижнему краю
+      const sg = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.2, 0, 0, r * 1.05);
+      sg.addColorStop(0, '#ffffff');
+      sg.addColorStop(0.62, '#eef4ff');
+      sg.addColorStop(1, '#bcd2ea');
+      ctx.fillStyle = sg;
+      ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(140,170,205,0.65)';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      // снежные крапинки на поверхности (крутятся вместе с комом)
+      ctx.fillStyle = 'rgba(150,182,218,0.5)';
+      ctx.beginPath(); ctx.arc(r * 0.42, -r * 0.22, r * 0.15, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(-r * 0.38, r * 0.34, r * 0.12, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(-r * 0.12, -r * 0.52, r * 0.09, 0, TAU); ctx.fill();
+      ctx.restore();
+      // блик (источник света неподвижен — не вращаем)
+      ctx.fillStyle = 'rgba(255,255,255,0.95)';
+      ctx.beginPath(); ctx.ellipse(-r * 0.34, -r * 0.42, r * 0.24, r * 0.13, -0.5, 0, TAU); ctx.fill();
+      // брызги при катении: ком у земли — снежная крошка из-за борта
+      if (this.terrain && this.terrain.isSolid(p.x, p.y + r + 5)) {
+        const dir = p.vx >= 0 ? 1 : -1;
+        for (let k = 0; k < 3; k++) {
+          const ph = (this.time * 2.2 + k * 0.37) % 1;
+          ctx.fillStyle = 'rgba(240,248,255,' + (0.5 * (1 - ph)).toFixed(2) + ')';
+          ctx.beginPath();
+          ctx.arc(-dir * (r * 0.5 + ph * 15), r * 0.55 - ph * 9 + (k - 1) * 2.5, 1.4 + ph * 1.9, 0, TAU);
+          ctx.fill();
+        }
+      }
       ctx.restore();
       continue;
     }

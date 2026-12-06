@@ -749,6 +749,39 @@ const Sfx = {
     src.start(t0); src.stop(t0 + 0.09);
   },
 
+  /* «Снежный ком»: мягкий снежный «пх» — короткий шум через lowpass-фильтр,
+     сползающий вниз (разлетающийся снег) + глухой низкий удар. Разовый
+     (~0.22 с), тихий; играет симулятор при шлепке/распылении/таянии кома,
+     наблюдатель MP — из события 'splat' снапшота */
+  snowSplat() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    // снег: шум через lowpass, сползающий вниз
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(950, t0);
+    f.frequency.exponentialRampToValueAtTime(240, t0 + 0.2);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.13, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t0); src.stop(t0 + 0.22);
+    // глухой низкий «шлепок»
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(190, t0);
+    o.frequency.exponentialRampToValueAtTime(70, t0 + 0.14);
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, t0);
+    g2.gain.exponentialRampToValueAtTime(0.08, t0 + 0.012);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
+    o.connect(g2); g2.connect(this.master);
+    o.start(t0); o.stop(t0 + 0.18);
+  },
+
   // Молния: электрический треск + раскат грома
   zap() {
     if (!this.ensure() || this.muted) return;

@@ -355,11 +355,24 @@ const BOOM_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' 
   '<circle cx="20.1" cy="18.6" r="0.5" fill="#1e3a52"/></svg>';
 const BOOM_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(BOOM_SVG);
 
-/* иконка оружия: у жука и рыбного бумеранга — картинка, у остальных — символ эмодзи */
+/* снежный ком для UI: эмодзи ❄️ — снежинка (не ком), ⛄/☃️ — снеговик;
+   иконка инлайновая SVG (data-URI), прецедент жука/бумеранга: белый ком
+   с голубоватой тенью, бликом и снежными крапинками */
+const SNOW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+  '<circle cx="12" cy="12" r="9" fill="#eef4ff" stroke="#8fa9c9" stroke-width="1.2"/>' +
+  '<ellipse cx="8.8" cy="8.2" rx="2.7" ry="1.6" fill="#ffffff" transform="rotate(-28 8.8 8.2)"/>' +
+  '<circle cx="15.2" cy="10.6" r="1.35" fill="#b3c9e4"/>' +
+  '<circle cx="9.8" cy="15.2" r="1.1" fill="#b3c9e4"/>' +
+  '<circle cx="15.8" cy="15.6" r="0.85" fill="#c6d8ee"/></svg>';
+const SNOW_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(SNOW_SVG);
+
+/* иконка оружия: у жука, рыбного бумеранга и снежного кома — картинка,
+   у остальных — символ эмодзи */
 function iconHTML(w, cls) {
   const cl = cls ? ' class="' + cls + '"' : '';
   if (w.bug) return '<img' + cl + ' src="' + BUG_ICON_SRC + '" alt="Супер-жук">';
   if (w.boomerang) return '<img' + cl + ' src="' + BOOM_ICON_SRC + '" alt="Рыбный бумеранг">';
+  if (w.snow) return '<img' + cl + ' src="' + SNOW_ICON_SRC + '" alt="Снежный ком">';
   return '<span' + cl + '>' + w.icon + '</span>';
 }
 function buildWeaponDock() {
