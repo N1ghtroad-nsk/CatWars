@@ -271,8 +271,26 @@ let hudSig = '';
    DOM-local: в мультиплеере обе стороны вспыхивают своими панелями из одних
    и тех же данных снапшотов — протокол не тронут */
 const CHIP_HURT_MS = 600; // окно вспышки (CSS-анимация .55 с — с небольшим запасом)
+/* Зелёная волна чипа при ЛЕЧЕНИИ («Сочность 10»): парный отклик к красной
+   вспышке — если hp выросло (молоко, heal 30), чип получает класс .heal
+   (CSS-анимация chipHeal — мягкая зелёная пульсация без тряски) на
+   CHIP_HEAL_MS. Та же сверка hp с прошлой перерисовкой и то же окно; если
+   окна урона и лечения открыты одновременно (попадание и тут же молоко),
+   приоритет у урона — зелёная не перекрывает тревогу, а доигрывает после */
+const CHIP_HEAL_MS = 600;
 let hudPrevHp = null;     // hp на прошлой перерисовке (индексация как game.cats)
 let hudHurtUntil = null;  // до какого момента (мс, performance.now) чип держит .hurt
+let hudHealUntil = null;  // …и .heal (зелёная волна лечения)
+
+/* Новый матч (старт/реванш на любой из сторон): сбрасываем и сигнатуру,
+   и состояние вспышек. Без сброса hp павших котов прошлой партии (0) при
+   спавне новой «вылечится» до 100 — чипы ложно вспыхнули бы зелёным */
+function hudNewMatch() {
+  hudSig = '';
+  hudPrevHp = null;
+  hudHurtUntil = null;
+  hudHealUntil = null;
+}
 
 function teamLabel(t) {
   if (t === 0) return '🔴 ' + TEAM_NAMES[0] + (game.names[0] ? ' · ' + game.names[0] : '');
@@ -292,16 +310,20 @@ function updateHUD() {
   hudSig = sig;
   const nowMs = performance.now();
 
-  // падение hp с прошлой перерисовки — открыть окно .hurt (вспышка чипа)
+  // изменение hp с прошлой перерисовки — открыть окно вспышки:
+  // падение — .hurt (красная), рост у живого — .heal (зелёная волна)
   const nCats = game.cats.length;
   if (!hudPrevHp || hudPrevHp.length !== nCats) {
     // первая перерисовка (или состав котов сменился) — запоминаем hp без вспышки
     hudPrevHp = game.cats.map(c => c.hp);
     hudHurtUntil = new Array(nCats).fill(0);
+    hudHealUntil = new Array(nCats).fill(0);
   } else {
     for (let i = 0; i < nCats; i++) {
-      if (game.cats[i].hp < hudPrevHp[i]) hudHurtUntil[i] = nowMs + CHIP_HURT_MS;
-      hudPrevHp[i] = game.cats[i].hp;
+      const hp = game.cats[i].hp;
+      if (hp < hudPrevHp[i]) hudHurtUntil[i] = nowMs + CHIP_HURT_MS;
+      else if (hp > hudPrevHp[i] && game.cats[i].alive) hudHealUntil[i] = nowMs + CHIP_HEAL_MS;
+      hudPrevHp[i] = hp;
     }
   }
 
@@ -316,7 +338,8 @@ function updateHUD() {
       const c = game.catAt(t, i);
       const active = game.state === 'playing' && game.phase !== 'over' && game.turnTeam === t && game.turnIdx === i;
       const hurt = nowMs < hudHurtUntil[t * CATS_PER_TEAM + i]; // ударило — вспыхивает красным
-      const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '') + (hurt ? ' hurt' : '');
+      const heal = !hurt && nowMs < hudHealUntil[t * CATS_PER_TEAM + i]; // вылечено — зелёная волна
+      const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '') + (hurt ? ' hurt' : heal ? ' heal' : '');
       html += '<div class="' + cls + '" title="' + c.name + '">' + (c.alive ? '🐱' : '😿') +
         '<div class="hpbar"><i style="width:' + clamp(c.hp, 0, 100) + '%"></i></div></div>';
     }
@@ -449,7 +472,7 @@ game.onOver = winner => {
 };
 
 game.onRematch = () => {
-  hudSig = '';
+  hudNewMatch();
   showScreen('hud');
   toast('Новый бой! Мяу!');
 };
@@ -469,7 +492,7 @@ function startLocal(mode) {
   // своя шляпа — себе; сопернику (бот/игрок 2) — случайная для настроения
   const hats = [myHat, (Math.random() * HATS.length) | 0];
   game.startMatch({ mode, names, hats });
-  hudSig = '';
+  hudNewMatch();
   showScreen('hud');
   toast(mode === 'ai' ? 'Цель — разгромить команду бота!' : 'Игрок 1 и Игрок 2 делят клавиатуру!');
 }
@@ -838,7 +861,7 @@ $('btn-host').addEventListener('click', () => {
       // шляпы обеих сторон уезжают гостю в start-сообщении (sendStart)
       game.startMatch({ mode: 'host', names, hats: [myHat, guestHat] });
       game.sendStart(); // уровень уезжает гостю PNG-снапшотом
-      hudSig = '';
+      hudNewMatch();
       showScreen('hud');
       toast('Бой начался! Ты за команду «' + TEAM_NAMES[0] + '» 🔴');
     }, 700);
@@ -887,7 +910,7 @@ function doJoin() {
           mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'], terrain,
           hats: m.hats, weather: m.wx ? 'rain' : 'clear',
         });
-        hudSig = '';
+        hudNewMatch();
         showScreen('hud');
         toast('Подключился! Ты за команду «' + TEAM_NAMES[1] + '» 🔵');
       };

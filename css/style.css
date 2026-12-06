@@ -200,6 +200,18 @@ html, body {
    вспыхивает красным от удара), после снятия класса снова седеет */
 .cat-chip.dead.hurt { filter: none; opacity: 1; }
 
+/* Зелёная волна при ЛЕЧЕНИИ («Сочность 10»): молоко подняло hp — чип мягко
+   вспыхивает зелёным и «выдыхается» (лёгкий scale-пульс без тряски: лечение
+   не тревожит, а успокаивает). Парный отклик к chipHurt: тот же механизм окна
+   (CHIP_HEAL_MS в main.js), класс навешивается при сборке HTML. Одноразовая */
+.cat-chip.heal { animation: chipHeal .55s ease-out; }
+@keyframes chipHeal {
+  0%   { background: #1c4630; border-color: #6fdc6f; box-shadow: 0 0 12px 3px rgba(111, 220, 140, .45); transform: scale(1); }
+  35%  { transform: scale(1.1); }
+  70%  { transform: scale(.98); }
+  100% { background: #10141f; border-color: #2c3550; box-shadow: 0 0 0 0 rgba(111, 220, 140, 0); transform: scale(1); }
+}
+
 #turn-box {
   background: rgba(14, 17, 28, .78);
   border: 1px solid #2c3550;
