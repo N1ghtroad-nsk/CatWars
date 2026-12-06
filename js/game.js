@@ -827,11 +827,14 @@ class Game {
       this.doSwap(a, b);
       return true;
     }
-    /* молния: разряд бьёт с неба в цель (airTarget ставит main.js по клику
-       либо берём ближайшего врага); ландшафт цел, коты вокруг цели бьются
-       и оглушаются. УДАР С ЗАДЕРЖКОЙ ZAP_DELAY (zapPending): за это время
-       камера СРАЗУ центрируется на цели (updateCamera), наблюдателю ушло
-       событие zapWarn — выстрел виден до самого разряда; ход не уходит
+    /* молния: разряд бьёт с неба в САМУЮ ВЫСОКУЮ точку окрестности ±w.radius
+       по X от выбранной цели (airTarget ставит main.js по клику либо берём
+       ближайшего врага) — под землёй и под навесом накрыть нельзя (zapStrikePoint).
+       Ландшафт цел; во что попал разряд — тем он и резолвится: коты вокруг
+       точки удара бьются и оглушаются, ящик детонирует, голая земля остаётся
+       кучкой лавы. УДАР С ЗАДЕРЖКОЙ ZAP_DELAY (zapPending): за это время
+       камера СРАЗУ центрируется на точке удара (updateCamera), наблюдателю
+       ушло событие zapWarn — выстрел виден до самого разряда; ход не уходит
        раньше удара (zapPending держит затихание) */
     if (w.zap) {
       const tgt = this.airTarget || this.fallbackAirTarget(team, c);
@@ -839,9 +842,12 @@ class Game {
       c.face = tgt.x >= c.x ? 1 : -1;
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
-      this.zapPending = { x: tgt.x, y: tgt.y, team, byIdx: c.idx, wi: weaponIdx, t: ZAP_DELAY };
+      // точка удара фиксируется СЕЙЧАС (до zapPending): и камера, и zapWarn
+      // сразу несут финальные координаты — рельеф за 0.5 с зарядки не меняется
+      const sp = this.zapStrikePoint(tgt.x, tgt.y, w.radius);
+      this.zapPending = { x: sp.x, y: sp.y, team, byIdx: c.idx, wi: weaponIdx, t: ZAP_DELAY };
       this.pushEvent({ k: 'shot', team });
-      this.pushEvent({ k: 'zapWarn', x: tgt.x | 0, y: tgt.y | 0 });
+      this.pushEvent({ k: 'zapWarn', x: sp.x | 0, y: sp.y | 0 });
       return true;
     }
     /* телепорт: кот мгновенно переносится к точке на карте (цель — как у
@@ -913,28 +919,89 @@ class Game {
     return best ? { x: best.x, y: best.y } : { x: WORLD_W / 2, y: WORLD_H / 2 };
   }
 
+  /* точка удара молнии: разряд бьёт в САМУЮ ВЫСОКУЮ точку окрестности ±R px
+     по X от выбранной цели (пиксельный скан колонок: верхний твёрдый пиксель
+     или водная гладь каждой колонки; при равенстве высоты — колонка ближе
+     к цели). Под землёй и под навесом (парящий остров, балка, край обрыва)
+     накрыть нельзя — работает укрытие. Водная гладь остановкой скана: иначе
+     разряд уткнулся бы в морское дно, а камера ушла бы под воду. Если в
+     окрестности нет ничего (ни суши, ни воды) — бьём в выбранную точку,
+     как раньше. Вызывается ТОЛЬКО из tryFire (точка фиксируется до
+     zapPending — наблюдательский zapWarn сразу несёт финальные координаты);
+     в прицеле НЕ показывается — игрок не знает, куда именно уйдёт разряд */
+  zapStrikePoint(x, y, R) {
+    const t = this.terrain;
+    const wm = t.waterMask;
+    const x0 = clamp(Math.round(x) - R, 0, WORLD_W - 1);
+    const x1 = clamp(Math.round(x) + R, 0, WORLD_W - 1);
+    let best = null;
+    for (let xi = x0; xi <= x1; xi++) {
+      let yi = 0;
+      while (yi < t.h && !t.isSolid(xi, yi) && !(wm && wm[yi * t.w + xi])) yi++;
+      if (yi >= t.h) continue; // колонка пуста от верха до низа
+      if (!best || yi < best.y || (yi === best.y && Math.abs(xi - x) < Math.abs(best.x - x))) {
+        best = { x: xi, y: yi };
+      }
+    }
+    return best || { x: clamp(x, 0, WORLD_W), y: clamp(y, 0, WORLD_H) };
+  }
+
   /* ---------- молния ----------
-     Разряд бьёт с туч точно в цель: ландшафт цел, коты в радиусе получают
-     урон (спад к краю) и оглушение (lockT — управление постоит). Визуал
-     (молния из this.zaps) чисто локальный: гостю летит событие {k:'zap'},
-     форма разряда детерминирована от seed — у обеих сторон одинаковая.
-     Урон атрибутируется стрелявшей команде (статистика). Вызывается НЕ
-     сразу: tryFire ставит zapPending, разряд бьёт через ZAP_DELAY (update) */
+     Разряд бьёт с туч в САМУЮ ВЫСОКУЮ точку рельефа в окрестности по X
+     (zapStrikePoint считает её в tryFire — здесь x,y уже финальная точка
+     удара). Ландшафт цел, но разряд резолвится по тому, во что попал:
+     ЯЩИК припасов — содержимое детонирует как от попадания снаряда
+     (crateBoom); КОТ — урон (спад к краю) и оглушение (lockT — управление
+     постоит); ГОЛАЯ ЗЕМЛЯ — остаётся кучка лавы (горящее пятно как у
+     лавового удара, жжёт несколько ходов); в воду разряд уходит брызгами.
+     Визуал (молния из this.zaps) чисто локальный: гостю летит событие
+     {k:'zap'}, форма разряда детерминирована от seed — у обеих сторон
+     одинаковая. Урон атрибутируется стрелявшей команде (статистика).
+     Вызывается НЕ сразу: tryFire ставит zapPending, разряд бьёт через
+     ZAP_DELAY (update) */
   lightningStrike(x, y, w, team, byIdx) {
     const seed = (Math.random() * 1e9) | 0;
     this.zaps.push({ x, y, t: 0, seed });
-    for (const c of this.cats) {
-      if (!c.alive) continue;
-      const d = dist(x, y, c.x, c.y);
-      const reach = w.radius + c.r;
-      if (d >= reach) continue;
-      const f = 1 - clamp(d / reach, 0, 1) * 0.55;
-      if (w.dmg > 0) this.damageCat(c, Math.round(w.dmg * f), team, undefined, byIdx);
-      // током бьёт: коротко оглушает и подбрасывает
-      c.lockT = Math.max(c.lockT, w.stun || 0.6);
-      c.vx += rand(-150, 150);
-      c.vy -= 190;
-      c.onGround = false;
+    // во что попал разряд в точке удара? ящик — как прямое попадание снаряда
+    let crateIdx = -1;
+    for (let i = 0; i < this.crates.length; i++) {
+      if (dist(x, y, this.crates[i].x, this.crates[i].y) < 26) { crateIdx = i; break; }
+    }
+    if (crateIdx >= 0) {
+      this.crateBoom(crateIdx);
+    } else {
+      let hitAny = false;
+      for (const c of this.cats) {
+        if (!c.alive) continue;
+        const d = dist(x, y, c.x, c.y);
+        const reach = w.radius + c.r;
+        if (d >= reach) continue;
+        hitAny = true;
+        const f = 1 - clamp(d / reach, 0, 1) * 0.55;
+        if (w.dmg > 0) this.damageCat(c, Math.round(w.dmg * f), team, undefined, byIdx);
+        // током бьёт: коротко оглушает и подбрасывает
+        c.lockT = Math.max(c.lockT, w.stun || 0.6);
+        c.vx += rand(-150, 150);
+        c.vy -= 190;
+        c.onGround = false;
+      }
+      // разряд прошёл мимо всех: в воду (гладь/подводная точка) он уходит
+      // брызгами, голяя земля остаётся кучкой лавы (как у лавового удара —
+      // небольшое горящее пятно). Проверка воды — ПРЯМО по маске: _inWater
+      // гасит точки выше OCEAN_Y+10, а гладь открытого моря — ровно OCEAN_Y
+      if (!hitAny) {
+        const t = this.terrain;
+        const xi = x | 0, yi = (y | 0) + 6;
+        const wet = y > OCEAN_Y || (xi >= 0 && xi < t.w && yi < t.h && t.waterMask && t.waterMask[yi * t.w + xi] === 1);
+        if (wet) {
+          this.spawnWaterSplashFx(x, OCEAN_Y + 4);
+          Sfx.splash();
+        } else if (t.isSolid(x, y + 6)) {
+          const lw = WEAPONS.find(q => q.lava);
+          this.lavas.push({ x, y, seed: (Math.random() * 1e9) | 0, turns: lw ? lw.drops.turns : 3, t: 0 });
+          this.spawnParticles('fire', x, y - 4, 6);
+        }
+      }
     }
     // электрические искры и озарение вокруг цели (и у гостя тоже — из события)
     this.spawnZapFx(x, y);

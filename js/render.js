@@ -1717,6 +1717,19 @@ Game.prototype.drawAimUI = function (ctx) {
   if (w.plane || w.lava || w.zap || w.teleport || w.meteor) {
     const tgt = this.airTarget || this.worldFromScreen(this.aim.screen);
     if (!tgt) return;
+    /* молния: пунктирное кольцо ОКРЕСТНОСТИ удара (радиус w.radius) — разряд
+       бьёт в самую высокую точку по X внутри него (под землёй и под навесом
+       накрыть нельзя). ТОЧКУ удара НЕ показываем — игрок знает лишь ширину
+       зоны поиска, куда именно уйдёт разряд, решают рельеф и случайность */
+    if (w.zap) {
+      ctx.save();
+      ctx.strokeStyle = this.aim.charging ? 'rgba(159,208,255,0.85)' : 'rgba(159,208,255,0.5)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([7, 7]);
+      ctx.lineDashOffset = -this.time * 22;
+      ctx.beginPath(); ctx.arc(tgt.x, tgt.y, w.radius, 0, TAU); ctx.stroke();
+      ctx.restore();
+    }
     ctx.strokeStyle = w.meteor
       ? (this.aim.charging ? 'rgba(255,170,70,0.95)' : 'rgba(255,212,121,0.6)')
       : (this.aim.charging ? 'rgba(255,212,121,0.9)' : 'rgba(255,255,255,0.5)');
