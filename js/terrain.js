@@ -24,6 +24,11 @@ const OCEAN_Y = 1080;   // уровень океана: всё ниже — во
    прямоугольник на хосте и у гостя. BEAM_ROT — скорость поворота (game). */
 const BEAM_LEN = 120, BEAM_TH = 14, BEAM_ROT = 2.2;
 
+/* Скорость подъёма воды в затапливаемой пещере (px/с): пролом в море →
+   полость сообщается с океаном, уровень растёт от дна пещеры до потолка
+   (или до уровня океана). Чисто темп анимации — физика воды не нужна. */
+const FLOOD_RISE_SPEED = 220;
+
 class Terrain {
   constructor(w = WORLD_W, h = WORLD_H, seed = 1) {
     this.w = w; this.h = h;
@@ -45,6 +50,11 @@ class Terrain {
     const data = this.data;
     const surf = this.surfaceY = new Int16Array(w);
     this.props = [];   // что стоит на карте: {k, x, y} — для отладки/тестов
+    // затопление пещер: активные поднимающиеся области + служебные маски
+    // (pend — «уже поднимается», vis — посещённые при поиске связности)
+    this.floods = [];
+    this._floodPend = null;
+    this._floodVis = null;
 
     // зерно 4×4-блоками: PNG такого ландшафта жмётся в разы лучше пиксельного
     // шума, а на вид почти не отличается
@@ -333,13 +343,208 @@ class Terrain {
       }
     }
     // обновить канвас только на изменённом участке
+    let floods = null;
     if (removed > 0) {
       const rx = Math.max(0, x0 - 1), ry = Math.max(0, y0 - 1);
       const rw = Math.min(w, x1 + 2) - rx, rh = Math.min(h, y1 + 2) - ry;
       this.ctx.putImageData(this.imageData, 0, 0, rx, ry, rw, rh);
       this._patchOceanHole(x0, y0, cw, ch, changed);
+      // пролом ниже ватерлинии мог сообщиться с морем — ищем затопления
+      floods = this._floodCheck(x0, y0, cw, ch, changed);
     }
-    return removed;
+    return { removed, floods };
+  }
+
+  /*----- затопление пещер после пролома -----
+     Взрыв съел грунт ниже ватерлинии: если пролом соединил полость с
+     открытым морем (маской воды) или с уже поднимающейся водой, собранные
+     пустые ячейки становятся ОБЛАСТЬЮ ПОДЪЁМА — уровень в ней растёт в
+     updateFloods, по пути записывая маску воды (кот тонет по мере
+     прихода воды). Ячейки областей помечаются «поднимается» (pend), чтобы
+     второй взрыв в ту же пещеру не собрал их повторно. Ищем только от
+     пролома: связность с морем проверяется касанием маски/pend — полный
+     recompute карты не нужен. Гейт: взятие ячейки ниже OCEAN_Y (иначе
+     взрывы на холмах вообще не трогают эту проверку). */
+  _floodCheck(x0, y0, rw, rh, changed) {
+    const { w, h, data, waterMask: mask } = this;
+    if (!mask) return null;
+    let deep = false;
+    for (let k = 0; k < changed.length; k++) {
+      if (changed[k] && y0 + ((k / rw) | 0) >= OCEAN_Y) { deep = true; break; }
+    }
+    if (!deep) return null;
+    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] > 100;
+    let pend = this._floodPend;
+    if (!pend) pend = this._floodPend = new Uint8Array(w * h);
+    let vis = this._floodVis;
+    if (!vis) vis = this._floodVis = new Uint8Array(w * h);
+    const queue = [];
+    let reached = false;
+    // засев: сами съеденные ячейки (стали пустыми — в кратере у моря вода
+    // есть сразу) и их пустые соседи
+    const trySeed = (x, y) => {
+      if (x < 0 || y < 0 || x >= w || y >= h) return;
+      const i = y * w + x;
+      if (mask[i] || pend[i] || vis[i] || data[(i << 2) | 3] > 100) return;
+      vis[i] = 1; queue.push(i);
+    };
+    for (let k = 0; k < changed.length; k++) {
+      if (!changed[k]) continue;
+      const x = x0 + (k % rw), y = y0 + ((k / rw) | 0);
+      trySeed(x, y);
+      trySeed(x - 1, y); trySeed(x + 1, y);
+      trySeed(x, y - 1); trySeed(x, y + 1);
+    }
+    /* обход — те же правила, что у computeWater: горизонтально только не
+       выше ватерлинии, вверх — только из-под неё; касание маски/pend =
+       сообщение с водой (reached), в сами маска/pend не входим */
+    let head = 0;
+    while (head < queue.length) {
+      const i = queue[head++];
+      const x = i % w, y = (i / w) | 0;
+      if (x > 0) {
+        const j = i - 1;
+        if (mask[j] || pend[j]) reached = true;
+        else if (!vis[j] && y >= OCEAN_Y && !solidAt(x - 1, y)) { vis[j] = 1; queue.push(j); }
+      }
+      if (x < w - 1) {
+        const j = i + 1;
+        if (mask[j] || pend[j]) reached = true;
+        else if (!vis[j] && y >= OCEAN_Y && !solidAt(x + 1, y)) { vis[j] = 1; queue.push(j); }
+      }
+      if (y > OCEAN_Y) {
+        const j = i - w;
+        if (mask[j] || pend[j]) reached = true;
+        else if (!vis[j] && !solidAt(x, y - 1)) { vis[j] = 1; queue.push(j); }
+      }
+      if (y < h - 1) {
+        const j = i + w;
+        if (mask[j] || pend[j]) reached = true;
+        else if (!vis[j] && !solidAt(x, y + 1)) { vis[j] = 1; queue.push(j); }
+      }
+    }
+    for (let k = 0; k < queue.length; k++) vis[queue[k]] = 0;
+    if (!reached || !queue.length) return null;   // полость герметична — сухо
+    // собранные ячейки не выше ватерлинии — в области подъёма
+    let mnx = w, mxx = -1, mny = h, mxy = -1;
+    for (let k = 0; k < queue.length; k++) {
+      const i = queue[k];
+      const y = (i / w) | 0;
+      if (y < OCEAN_Y) continue;
+      const x = i % w;
+      if (x < mnx) mnx = x;
+      if (x > mxx) mxx = x;
+      if (y < mny) mny = y;
+      if (y > mxy) mxy = y;
+    }
+    if (mxx < 0) return null;
+    const per = [];
+    for (let k = 0; k < queue.length; k++) {
+      const i = queue[k];
+      const y = (i / w) | 0;
+      if (y < OCEAN_Y) continue;
+      const xi = (i % w) - mnx;
+      (per[xi] || (per[xi] = [])).push(y);
+    }
+    // ячейки колонок → непрерывные отрезки (пол/потолок пещеры рвут прогон)
+    const cols = [];
+    for (let xi = 0; xi < per.length; xi++) {
+      const ys = per[xi];
+      if (!ys) continue;
+      ys.sort((a, b) => a - b);
+      let s = ys[0], p = ys[0];
+      for (let k = 1; k <= ys.length; k++) {
+        if (k < ys.length && ys[k] === p + 1) { p = ys[k]; continue; }
+        cols.push([mnx + xi, s, p, p + 1]);   // уровень стартует под низом отрезка
+        if (k < ys.length) { s = ys[k]; p = ys[k]; }
+      }
+    }
+    for (let ci = 0; ci < cols.length; ci++) {
+      const c = cols[ci];
+      for (let y = c[1]; y <= c[2]; y++) pend[y * w + c[0]] = 1;
+    }
+    const f = { x0: mnx, x1: mxx, yTop: mny, yBot: mxy, cols, t: 0 };
+    this.floods.push(f);
+    return [f];
+  }
+
+  /* Подъём затопления: уровень каждого отрезка колонки растёт от дна к
+     потолку с постоянной скоростью; пройденные ячейки сразу пишутся в
+     маску воды (геймплей честный: кот в пещере тонет по мере прихода
+     воды, снаряды всплывают, ИИ не идёт в затапливаемое). Полностью
+     заполненная область закрашивается в слои океана и убирается.
+     Возвращает завершённые области (для всплеска пены у game). */
+  updateFloods(dt) {
+    const fs = this.floods;
+    if (!fs || !fs.length) return null;
+    const mask = this.waterMask, w = this.w;
+    const done = [];
+    for (let fi = fs.length - 1; fi >= 0; fi--) {
+      const f = fs[fi];
+      f.t += dt;
+      let all = true;
+      for (let ci = 0; ci < f.cols.length; ci++) {
+        const c = f.cols[ci];
+        const lev0 = c[3];
+        if (lev0 <= c[1]) continue;            // отрезок уже заполнен
+        all = false;
+        let lev = lev0 - FLOOD_RISE_SPEED * dt;
+        if (lev < c[1]) lev = c[1];
+        // ячейки, которые уровень прошёл с прошлого кадра: [lev, lev0)
+        const ya = Math.max(0, Math.ceil(lev));
+        const yb = Math.min(c[2], Math.ceil(lev0) - 1);
+        for (let y = ya; y <= yb; y++) mask[y * w + c[0]] = 1;
+        c[3] = lev;
+      }
+      if (all) {
+        this._finishFlood(f);
+        done.push(f);
+        fs.splice(fi, 1);
+      }
+    }
+    return done.length ? done : null;
+  }
+
+  /* затопление завершилось: добить маску и закрасить слои океана по
+     области (вода в заднем, тонировка в переднем — те же формулы, что при
+     построении слоёв), снять отметку «поднимается» */
+  _finishFlood(f) {
+    const { w, h, waterMask: mask } = this;
+    const depth = h - OCEAN_Y;
+    if (this.oceanBack) {
+      const x0 = Math.max(0, f.x0), y0 = Math.max(0, f.yTop);
+      const rw = Math.min(w, f.x1 + 1) - x0, rh = Math.min(h, f.yBot + 1) - y0;
+      if (rw > 0 && rh > 0) {
+        const bCtx = this.oceanBack.getContext('2d');
+        const fCtx = this.oceanFront.getContext('2d');
+        const bImg = bCtx.getImageData(x0, y0, rw, rh);
+        const fImg = fCtx.getImageData(x0, y0, rw, rh);
+        const bd = bImg.data, fd = fImg.data;
+        for (let y = y0; y < y0 + rh; y++) {
+          const t = clamp((y - OCEAN_Y) / depth, 0, 1);
+          const bw = Math.round(lerp(63, 14, t)), bg = Math.round(lerp(143, 63, t)), bb = Math.round(lerp(181, 99, t));
+          const fa = Math.round(lerp(66, 150, t));
+          const fr = Math.round(lerp(56, 8, t)), fg = Math.round(lerp(140, 44, t)), fb = Math.round(lerp(185, 76, t));
+          const row = y * w;
+          for (let x = x0; x < x0 + rw; x++) {
+            if (!mask[row + x]) continue;      // только вода (своя и уже морская)
+            const i = ((y - y0) * rw + (x - x0)) << 2;
+            bd[i] = bw; bd[i + 1] = bg; bd[i + 2] = bb; bd[i + 3] = 255;
+            fd[i] = fr; fd[i + 1] = fg; fd[i + 2] = fb; fd[i + 3] = fa;
+          }
+        }
+        bCtx.putImageData(bImg, x0, y0);
+        fCtx.putImageData(fImg, x0, y0);
+      }
+    }
+    const pend = this._floodPend;
+    for (let ci = 0; ci < f.cols.length; ci++) {
+      const c = f.cols[ci];
+      for (let y = c[1]; y <= c[2]; y++) {
+        mask[y * w + c[0]] = 1;
+        if (pend) pend[y * w + c[0]] = 0;
+      }
+    }
   }
 
   /* Слои океана строятся один раз при создании карты, и в кратере
@@ -1152,6 +1357,9 @@ Terrain.fromPNG = function (buf, w = WORLD_W, h = WORLD_H) {
       t.data.set(t.ctx.getImageData(0, 0, w, h).data);
       t.ctx.putImageData(t.imageData, 0, 0);
       t.props = [];
+      t.floods = [];           // затопление: карта только что декодирована — подъёмов нет
+      t._floodPend = null;
+      t._floodVis = null;
       t.computeWater();
       t._buildOceanLayers();
       t.computeBridges();

@@ -22,6 +22,7 @@ Game.prototype.render = function () {
     ctx.translate(Math.round(-this.cam.x + this.shakeX), Math.round(-this.cam.y + this.shakeY));
     ctx.drawImage(this.terrain.canvas, 0, 0);
     this.drawOceanFront(ctx);
+    this.drawFloodWater(ctx);
     this.drawBridge(ctx);
     // скользкие слои мыла — под котами: коты ходят по плёнке
     for (const s of this.slips) this.drawSlipPatch(ctx, s);
@@ -239,6 +240,39 @@ Game.prototype.drawOceanFront = function (ctx) {
       if (!pen) { ctx.moveTo(x, y); pen = true; } else ctx.lineTo(x, y);
     }
     ctx.stroke();
+  }
+};
+
+/* затопление проломанных пещер: растущая вода в полостях, сообщившихся
+   с морем. Уровни живут в terrain.floods (растут в terrain.updateFloods —
+   обе стороны MP из тех же операций); рисуется полупрозрачной колонной
+   по каждому отрезку (ячейки отрезка пусты — поверх скалы ничего не
+   ляжет) со светлой качающейся кромкой поверхности; когда область
+   полностью заполняется, её закрашивают слои океана и колонна
+   исчезает — переход маскирует всплеск пены (game._floodFx). Фаза
+   качания от x и this.time — одинакова у обеих сторон и замирает на
+   паузе. Вызывается внутри world-трансляции, сразу после тонировки
+   океана, до мостов и котов. */
+Game.prototype.drawFloodWater = function (ctx) {
+  const t = this.terrain;
+  if (!t || !t.floods || !t.floods.length) return;
+  const depth = t.h - OCEAN_Y;
+  for (const f of t.floods) {
+    for (const c of f.cols) {
+      const x = c[0], yA = c[1], yB = c[2];
+      const lev = Math.max(c[3], yA);
+      if (lev >= yB + 1) continue;             // отрезок ещё пуст
+      const hgt = yB - lev + 1;
+      // цвет воды по глубине — та же палитра, что у слоёв океана
+      const td = clamp(((lev + yB) / 2 - OCEAN_Y) / depth, 0, 1);
+      const r = Math.round(lerp(63, 14, td)), g = Math.round(lerp(143, 63, td)), b = Math.round(lerp(181, 99, td));
+      ctx.fillStyle = 'rgba(' + r + ',' + g + ',' + b + ',0.88)';
+      ctx.fillRect(x, lev, 1, hgt);
+      // светлая кромка поверхности с лёгким качанием
+      const wob = Math.sin(x * 0.21 + this.time * 7) * 1.4;
+      ctx.fillStyle = 'rgba(225,245,255,0.7)';
+      ctx.fillRect(x, lev + wob - 1, 1, 2);
+    }
   }
 };
 

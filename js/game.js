@@ -1205,6 +1205,13 @@ class Game {
     }
     this.updateParticles(dt);
     this.updateChestFx(dt);
+    /* затопление проломанных пещер: уровень растёт у обеих сторон (те же
+       операции — протокол не тронут); полностью заполнившаяся область
+      сопровождается всплеском пены у поверхности */
+    if (this.terrain && this.terrain.floods && this.terrain.floods.length) {
+      const done = this.terrain.updateFloods(dt);
+      if (done) for (const f of done) this.spawnWaterSplashFx((f.x0 + f.x1) / 2, f.yTop + 6, 6);
+    }
     this.updateCamera(dt);
     this.crateCamT = Math.max(0, this.crateCamT - dt);
     this.shake = Math.max(0, this.shake - dt * 34);
@@ -2091,7 +2098,8 @@ class Game {
           }
         }
         if (!hit && this.terrain.isSolid(p.x, p.y)) {
-          this.terrain.explode(p.x, p.y, 7);   // пули понемногу косят землю
+          const fl = this.terrain.explode(p.x, p.y, 7);   // пули понемногу косят землю
+          this._floodFx(fl, p.x, p.y);
           this.net.pendingOps.push([p.x | 0, p.y | 0, 7, 1]);
           this.spawnParticles('dirt', p.x, p.y, 3);
           hit = true;
@@ -2741,7 +2749,8 @@ class Game {
      статистика; -1/undefined — без атрибуции: ящики, лава, обвалы;
      ownerIdx — idx кота-автора для «MVP матча», undefined — безличная) */
   explode(x, y, w, knockAng, owner, ownerIdx) {
-    this.terrain.explode(x, y, w.radius);
+    const fl = this.terrain.explode(x, y, w.radius);
+    this._floodFx(fl, x, y);   // пролом в море — пещеру затапливает
     this.net.pendingOps.push([x | 0, y | 0, w.radius | 0]);
     for (const c of this.cats) {
       if (!c.alive) continue;
@@ -3463,6 +3472,23 @@ class Game {
     this.shake = Math.min(20, this.shake + 2);
   }
 
+  /* Пролом в море: взрыв соединил полость с океаном — брызги у места
+     пролома и вдоль верха затапливаемой пещеры + всплеск. Сам уровень
+     растёт в terrain.updateFloods (тикает из update — обе стороны MP
+     детектят затопление локально из тех же операций, протокол не тронут);
+     кот в затапливаемой пещере тонет по мере прихода воды (маска) */
+  _floodFx(fl, x, y) {
+    if (!fl || !fl.length) return;
+    Sfx.splash();
+    this.spawnWaterSplashFx(x, Math.max(y, OCEAN_Y + 4), 12);
+    for (const f of fl) {
+      const n = clamp(((f.x1 - f.x0) / 70) | 0, 2, 7);
+      for (let i = 0; i < n; i++) {
+        this.spawnWaterSplashFx(rand(f.x0 + 6, f.x1 - 6), f.yTop + 8, 3);
+      }
+    }
+  }
+
   /* всплеск в воде (снаряд тонул или кот падал) */
   spawnWaterSplashFx(x, y, n) {
     n = n || 10;
@@ -3672,7 +3698,8 @@ class Game {
         this.spawnParticles('dirt', op[1], op[2], 4);
         continue;
       }
-      this.terrain.explode(op[0], op[1], op[2]);
+      const fl = this.terrain.explode(op[0], op[1], op[2]);
+      this._floodFx(fl, op[0], op[1]);   // гость детектит затопление из той же операции
       if (op[3]) { this.spawnParticles('dirt', op[0], op[1], 3); continue; }
       this.spawnExplosionFx(op[0], op[1], op[2]);
       this.shake = Math.min(20, 9 + op[2] * 0.09);
