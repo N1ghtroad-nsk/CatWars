@@ -699,6 +699,56 @@ const Sfx = {
     src.start(t0); src.stop(t0 + 0.34);
   },
 
+  /* «Рыбный бумеранг»: свист броска — шум через полосовой фильтр с
+     «доплерным» съездом высоты вверх и обратно (бумеранг свистит, пролетая
+     мимо уха). Разовый (~0.55 с); играет симулятор в tryFire, наблюдатель —
+     из флага bm события 'shot' снапшота */
+  boomerang() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.Q.value = 1.7;
+    f.frequency.setValueAtTime(420, t0);
+    f.frequency.exponentialRampToValueAtTime(1500, t0 + 0.18);
+    f.frequency.exponentialRampToValueAtTime(460, t0 + 0.5);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.16, t0 + 0.07);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.52);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t0); src.stop(t0 + 0.55);
+  },
+
+  /* Бумеранг пойман в лапы: мягкий глухой «хлоп» (короткий синус с быстрым
+     съездом высоты) + сухой шлёп ладони по рыбьему телу. Разовый (~0.25 с);
+     играет симулятор при ловле, наблюдатель — из события 'boomerang' */
+  boomerangCatch() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(680, t0);
+    o.frequency.exponentialRampToValueAtTime(210, t0 + 0.13);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.11, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.19);
+    o.connect(g); g.connect(this.master);
+    o.start(t0); o.stop(t0 + 0.21);
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.frequency.value = 1700; f.Q.value = 1.1;
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, t0);
+    g2.gain.exponentialRampToValueAtTime(0.07, t0 + 0.01);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.07);
+    src.connect(f); f.connect(g2); g2.connect(this.master);
+    src.start(t0); src.stop(t0 + 0.09);
+  },
+
   // Молния: электрический треск + раскат грома
   zap() {
     if (!this.ensure() || this.muted) return;

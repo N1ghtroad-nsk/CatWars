@@ -816,9 +816,10 @@ class Game {
     this.spawnMuzzleFx(mx, my, angle, heavy);
     if (heavy) { c.recoilT = RECOIL_T; c.recoilA = angle; Sfx.heavyShot(); }
     Sfx.meow(1.35, 0.16, 0.14); // «п-фр!»
+    if (w.boomerang) Sfx.boomerang(); // свист броска (наблюдатель слышит его из флага bm события 'shot')
     // событие для наблюдателя расширено координатами дула и флагом тяжести
     // (старый клиент лишние поля проигнорирует; старый формат — guard в applySnapshot)
-    this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: heavy ? 1 : 0 });
+    this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: heavy ? 1 : 0, bm: w.boomerang ? 1 : 0 });
     return true;
   }
 
@@ -1350,13 +1351,13 @@ class Game {
       // поэтому условие по оружию — хвост одинаков у обеих сторон MP;
       // метеорит «Котаклизма» тянет огненный хвост (виден обеим сторонам:
       // kind пересобирается наблюдателем из таблицы)
-      const isTrail = p.kind === 'bomb' || w.bazooka || w.key === 'fish' || w.cluster || w.meteor || (p.st === 2 && w.bug);
+      const isTrail = p.kind === 'bomb' || w.bazooka || w.key === 'fish' || w.cluster || w.meteor || w.boomerang || (p.st === 2 && w.bug);
       if (!isTrail) continue;
       if (Math.hypot(p.vx, p.vy) < TRAIL_SPEED) continue;
       // вероятностный спавн без состояния: массив снарядов наблюдатель
       // пересобирает снапшотом, свой счётчик в объекте снаряда хранить нельзя
       if (Math.random() >= dt * TRAIL_RATE) continue;
-      const color = p.kind === 'bomb' ? '#cdd3de' : (w.bazooka ? '#ffb054' : (w.bug ? '#7fdd66' : (w.cluster ? '#4fe8c5' : (w.meteor ? '#ff9d3c' : (w.hive ? '#ffd76a' : '#9fd4ff')))));
+      const color = p.kind === 'bomb' ? '#cdd3de' : (w.bazooka ? '#ffb054' : (w.boomerang ? '#ffcf6e' : (w.bug ? '#7fdd66' : (w.cluster ? '#4fe8c5' : (w.meteor ? '#ff9d3c' : (w.hive ? '#ffd76a' : '#9fd4ff'))))));
       this.particles.push({
         kind: 'trail', x: p.x + rand(-2, 2), y: p.y + rand(-2, 2),
         vx: p.vx * 0.1 + rand(-9, 9), vy: p.vy * 0.1 + rand(-9, 9),
@@ -1672,6 +1673,80 @@ class Game {
           } else {
             this.spawnParticles('puff', clamp(p.x, 0, WORLD_W), clamp(p.y, 0, WORLD_H), 3);
           }
+          this.projectiles.splice(i, 1);
+        }
+        continue;
+      }
+
+      /* РЫБНЫЙ БОМЕРАНГ (st=0 — всё время полёта): плечо «туда» — обычная
+         баллистика (ветер/гравитация из таблицы — подсказка прицела точна),
+         в апогее (vy >= 0, но не раньше 0.25 с) разворачивается: плечо
+         «обратно» — самонаведение на бросающего без гравитации (ускорение
+         pull, скорость не выше speed). Попадание в кота — урон + откидка
+         (boomerangHit: БЕЗ взрыва и кратера); о грунт — puff; в воду —
+         всплеск; до лап бросающего — ЛОВЛЯ («Поймал!», бросивший цел:
+         catchR больше хитбокса c.r + 8, и проверка ловли идёт раньше).
+         Флаг фазы p.ret — локальный симулятора: после пересборки снапшотом
+         (передача жетона/сторож хоста) фаза восстанавливается тем же
+         условием, так что бумеранг развернётся и на машине-получателе.
+         Ящики припасов игнорирует (как осы): бумеранг — не взрывчка */
+      if (w.boomerang && p.st === 0) {
+        const bw = w.boomerang;
+        const th = this.catAt(p.owner, p.ownerIdx); // бросающий = цель обратного плеча
+        if (!p.ret && p.t > 0.25 && p.vy >= 0) p.ret = true;
+        const bsteps = clamp(Math.ceil(Math.hypot(p.vx, p.vy) * dt / 7), 1, 26);
+        const bdt = dt / bsteps;
+        let gone = false, splash = false, caught = false, hitCat = false;
+        for (let s = 0; s < bsteps && !gone; s++) {
+          if (p.ret && th && th.alive) {
+            // обратное плечо: доводим бросившего с ограниченной скоростью
+            const d = dist(p.x, p.y, th.x, th.y);
+            if (d < bw.catchR) { caught = true; break; }
+            const a = Math.atan2(th.y - p.y, th.x - p.x);
+            p.vx += Math.cos(a) * bw.pull * bdt;
+            p.vy += Math.sin(a) * bw.pull * bdt;
+            const sp = Math.hypot(p.vx, p.vy);
+            if (sp > bw.speed) { p.vx *= bw.speed / sp; p.vy *= bw.speed / sp; }
+          } else if (!p.ret) {
+            // плечо «туда»: обычная баллистика (ветер + гравитация)
+            p.vx += this.wind * 30 * w.wind * bdt;
+            p.vy += GRAV * w.grav * bdt;
+          }
+          // else: бросающего уже нет — бумеранг летит прямо (сил нет)
+          p.x += p.vx * bdt;
+          p.y += p.vy * bdt;
+          for (const c of this.cats) {
+            if (c.alive && dist(p.x, p.y, c.x, c.y) < c.r + 8) {
+              this.boomerangHit(c, p, w);
+              gone = true; hitCat = true;
+              break;
+            }
+          }
+          if (gone) break;
+          if (this.terrain.isSolid(p.x, p.y)) { gone = true; break; }
+          if (p.y > OCEAN_Y + 6 && this._inWater(p.x, p.y)) { splash = true; gone = true; break; }
+        }
+        if (caught) {
+          // пойман в лапы: puff, «Поймал!» и мягкий хлоп — бросивший цел
+          this.spawnParticles('puff', p.x, p.y, 5);
+          if (th) this.addFloater(th.x, th.y - 40, 'Поймал!', '#ffd76e');
+          Sfx.boomerangCatch();
+          this.pushEvent({ k: 'boomerang', x: p.x | 0, y: p.y | 0, team: p.owner, idx: p.ownerIdx });
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        if (splash) {
+          this.spawnWaterSplashFx(p.x, OCEAN_Y + 4);
+          Sfx.splash();
+          this.pushEvent({ k: 'splash', x: p.x | 0 });
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        // врезался в грунт (не в кота) — облачко пыли; за мир/по лимиту — тихо
+        if (gone && !hitCat && p.x > -60 && p.x < WORLD_W + 60 && p.y > -260 && p.y < WORLD_H + 60) {
+          this.spawnParticles('puff', clamp(p.x, 0, WORLD_W), clamp(p.y, 0, WORLD_H), 3);
+        }
+        if (gone || p.t > bw.life || p.x < -500 || p.x > WORLD_W + 500 || p.y > WORLD_H + 300 || p.y < -260) {
           this.projectiles.splice(i, 1);
         }
         continue;
@@ -2022,6 +2097,27 @@ class Game {
     this.pushEvent({ k: 'slip', team: c.team, idx: c.idx });
   }
 
+  /* Прямое попадание рыбного бумеранга: урон атрибутирован стрелявшему
+     и его коту (статистика и «MVP матча»), откидка по направлению полёта
+     и короткий стан. БЕЗ взрыва и кратера (в таблице radius: 0): рыба
+     просто отскакивает puff'ом. Своего бросившего бумеранг на обратном
+     плече не бьёт: проверка ловли (catchR = 40) шире хитбокса (c.r + 8)
+     и стоит в подшаге раньше — бумеранг ловится в лапы раньше, чем
+     достаёт кота. Вызывается ТОЛЬКО симулятором (ветка st=0 в
+     updateProjectiles); наблюдателю урон/откидка прилетают снапшотом */
+  boomerangHit(c, p, w) {
+    this.damageCat(c, w.dmg, p.owner, undefined, p.ownerIdx);
+    if (c.alive) {
+      const ka = Math.atan2(p.vy || 0.001, p.vx || 0.001);
+      c.vx += Math.cos(ka) * 300;
+      c.vy += Math.sin(ka) * 180 - 140;
+      c.lockT = Math.max(c.lockT, 0.3);
+      c.onGround = false;
+    }
+    this.spawnParticles('puff', p.x, p.y, 4);
+    Sfx.bounce();
+  }
+
   /* мыло лопнуло (прямое попадание в кота или содержимое ящика припасов —
      impactProjectile): на месте разливается скользкая лужа. Лужа — обычный
      снаряд в лежащем состоянии (st=2): стареет в passTurn как огурец, ход и
@@ -2172,6 +2268,23 @@ class Game {
     if (w.soap) { // мыло: ХЛОП — без взрыва и кратера; на месте разливается
       // скользкая лужа (содержимое ящика припасов или прямое попадание в кота)
       this.spawnPuddleAt(p.x, p.y, p.w, p.owner);
+      return;
+    }
+    if (w.boomerang) { // рыбный бумеранг (содержимое ящика припасов): БЕЗ
+      // взрыва и кратера — рыба беспорядно хлопает хвостом и отпугивает
+      // котов вокруг ящика (лёгкая откидка без урона — как у пузыря, но толчок)
+      this.spawnParticles('puff', p.x, p.y, 6);
+      for (const c of this.cats) {
+        if (!c.alive) continue;
+        const d = dist(p.x, p.y, c.x, c.y);
+        if (d >= 100) continue;
+        const a = d > 1 ? Math.atan2(c.y - p.y, c.x - p.x) : rand(TAU);
+        const k = 1 - (d / 100) * 0.5;
+        c.vx += Math.cos(a) * 300 * k;
+        c.vy += Math.sin(a) * 200 * k - 120 * k;
+        c.onGround = false;
+      }
+      Sfx.bounce();
       return;
     }
     if (w.plane) { // бомба самолёта
@@ -3185,6 +3298,7 @@ class Game {
           Sfx.whistle(1.25);
           this.stats.secrets[e.team]++;
         } else Sfx.meow(1.35, 0.16, 0.14);
+        if (e.bm) Sfx.boomerang(); // рыбный бумеранг: свист поверх «п-фр!» (старый симулятор флаг не шлёт)
         if (e.x !== undefined) {
           this.spawnMuzzleFx(e.x, e.y, e.a || 0, !!e.hv);
           if (e.hv) {
@@ -3237,6 +3351,13 @@ class Game {
         Sfx.slip();
         const c = this.catAt(e.team, e.idx);
         if (c) this.addFloater(c.x, c.y - 34, 'Скользко!', '#bfe9ff');
+      } else if (e.k === 'boomerang') { // рыбный бумеранг пойман в лапы:
+        // puff, «Поймал!» и мягкий хлоп слышит наблюдатель (сам бумеранг
+        // уже исчез из снапшота — лететь к бросившему ему не надо)
+        this.spawnParticles('puff', e.x, e.y, 5);
+        const c = this.catAt(e.team, e.idx);
+        if (c) this.addFloater(c.x, c.y - 40, 'Поймал!', '#ffd76e');
+        Sfx.boomerangCatch();
       }
     }
     if (burns.length) this.toast(this._burnToastText(burns));

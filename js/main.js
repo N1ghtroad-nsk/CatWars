@@ -341,11 +341,26 @@ const BUG_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
   '<circle cx="20.8" cy="9" r="1.1" fill="#fff"/></svg>';
 const BUG_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(BUG_SVG);
 
-/* иконка оружия: у жука — картинка, у остальных — символ эмодзи */
+/* рыбный бумеранг для UI: эмодзи 🪃 (Unicode 13) есть не на всех системах —
+   иконка инлайновая SVG (data-URI), прецедент жука: деревянная дуга с
+   красными концами и рыбкой на леске */
+const BOOM_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+  '<path d="M4 5 Q8 15 13 16 Q18 17 21 12" fill="none" stroke="#6e4623" stroke-width="5.5" stroke-linecap="round"/>' +
+  '<path d="M4 5 Q8 15 13 16 Q18 17 21 12" fill="none" stroke="#c98d4b" stroke-width="3" stroke-linecap="round"/>' +
+  '<circle cx="4.8" cy="5.8" r="1.3" fill="#e05545"/>' +
+  '<circle cx="20.2" cy="12.8" r="1.3" fill="#e05545"/>' +
+  '<path d="M20 14 L19.4 17.4" stroke="#e8e8e8" stroke-width="0.8"/>' +
+  '<ellipse cx="19.2" cy="19" rx="2.5" ry="1.5" fill="#6fb7e8"/>' +
+  '<path d="M16.9 19 L15.2 17.8 L15.2 20.2 Z" fill="#6fb7e8"/>' +
+  '<circle cx="20.1" cy="18.6" r="0.5" fill="#1e3a52"/></svg>';
+const BOOM_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(BOOM_SVG);
+
+/* иконка оружия: у жука и рыбного бумеранга — картинка, у остальных — символ эмодзи */
 function iconHTML(w, cls) {
   const cl = cls ? ' class="' + cls + '"' : '';
-  return w.bug ? '<img' + cl + ' src="' + BUG_ICON_SRC + '" alt="Супер-жук">' :
-    '<span' + cl + '>' + w.icon + '</span>';
+  if (w.bug) return '<img' + cl + ' src="' + BUG_ICON_SRC + '" alt="Супер-жук">';
+  if (w.boomerang) return '<img' + cl + ' src="' + BOOM_ICON_SRC + '" alt="Рыбный бумеранг">';
+  return '<span' + cl + '>' + w.icon + '</span>';
 }
 function buildWeaponDock() {
   hideWeaponTip();

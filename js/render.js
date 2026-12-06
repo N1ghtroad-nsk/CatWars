@@ -854,6 +854,16 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
+    if (w.boomerang) {
+      /* рыбный бумеранг: векторный (эмодзи 🪃 — Unicode 13, на части систем
+         пустой квадрат — прецедент жука); накручивается вокруг своей оси
+         (вращение от ГЛОБАЛЬНОГО времени со знаком скорости — как у клубка/
+         пружины: p.t в снапшотах не едет, у наблюдателя всегда 0) */
+      ctx.rotate(this.time * 13 * Math.sign(p.vx || 1));
+      this.drawBoomerang(ctx, p);
+      ctx.restore();
+      continue;
+    }
     if (w.mine && p.st === 2) {
       ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('💣', 0, 0);
@@ -1258,6 +1268,48 @@ Game.prototype._soapBar = function (ctx, x, y, rot) {
   ctx.beginPath(); ctx.arc(-1.4, -0.8, 0.9, 0, TAU); ctx.fill();
   ctx.beginPath(); ctx.arc(1.5, -1.4, 0.9, 0, TAU); ctx.fill();
   ctx.beginPath(); ctx.arc(4.4, -0.8, 0.9, 0, TAU); ctx.fill();
+  ctx.restore();
+};
+
+/* «Рыбный бумеранг»: векторный — две деревянные лапы-V (тёмный контур +
+   светлая сердцевина + красные полоски у концов) и маленькая рыба
+   на леске у правого конца («рыбный» в названии); рыба покачивается от
+   this.time и x снаряда (прецедент фазы bubbles мыла — одинакова у обеих
+   сторон). Вызывается уже в транслейте (и повёрнутым накруткой) — не
+   транслируем и не крутим повторно! */
+Game.prototype.drawBoomerang = function (ctx, p) {
+  ctx.lineCap = 'round';
+  // лапы-V: из центра вверх-влево и вверх-вправо (квадратичные кривые — лёгкий изгиб)
+  const arms = () => {
+    ctx.beginPath();
+    ctx.moveTo(-12, -9);
+    ctx.quadraticCurveTo(-5, -4, 0, 3);
+    ctx.quadraticCurveTo(5, -4, 12, -9);
+    ctx.stroke();
+  };
+  ctx.strokeStyle = '#6e4623'; // тёмное дерево — контур
+  ctx.lineWidth = 7;
+  arms();
+  ctx.strokeStyle = '#c98d4b'; // светлое дерево — сердцевина
+  ctx.lineWidth = 4;
+  arms();
+  // красные полоски у концов
+  ctx.strokeStyle = '#e05545';
+  ctx.lineWidth = 4.2;
+  ctx.beginPath(); ctx.moveTo(-11.6, -8.8); ctx.lineTo(-10, -7.7); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(11.6, -8.8); ctx.lineTo(10, -7.7); ctx.stroke();
+  // рыбка на леске у правого конца (покачивается)
+  ctx.strokeStyle = 'rgba(240,240,240,0.7)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(12, -9); ctx.lineTo(14.6, -3.6); ctx.stroke();
+  ctx.save();
+  ctx.translate(15.2, -1.6);
+  ctx.rotate(0.5 + Math.sin(this.time * 9 + p.x * 0.11) * 0.25);
+  ctx.fillStyle = '#6fb7e8';
+  ctx.beginPath(); ctx.ellipse(0, 0, 3.4, 2, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-3, 0); ctx.lineTo(-5.6, -1.8); ctx.lineTo(-5.6, 1.8); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#1e3a52';
+  ctx.beginPath(); ctx.arc(1.6, -0.5, 0.6, 0, TAU); ctx.fill();
   ctx.restore();
 };
 
