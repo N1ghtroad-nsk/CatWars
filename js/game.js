@@ -33,6 +33,8 @@ const GOLDEN_CHANCE = 0.12;       // шанс, что ящик развозки 
 const SUPPLY_PLANE_V = 560;       // скорость самолёта развозки (px/с)
 const SUPPLY_FLY_T = 2;           // время полёта от рождения до точки сброса (сек): камера успевает показать весь полёт
 const SUPPLY_CAT_GAP = 60;        // точка сброса не ближе этого к живому коту (px): ящик не падает на кота
+const BOMBER_PLANE_V = 430;       // скорость бомбардировщика (px/с)
+const BOMBER_FLY_T = 2;           // время полёта бомбардировщика от рождения до ЦЕЛИ (сек): камера успевает показать весь полёт (по образцу развозки)
 const WEATHER_RAIN_CHANCE = 0.3;  // шанс дождя на матч (передаётся гостю в start-сообщении)
 const WIND_MAX = 3;               // максимальная сила ветра (nextTurn рандомит в ±WIND_MAX)
 const TRAIL_SPEED = 240;          // минимальная скорость снаряда для «хвоста кометы» (px/с)
@@ -779,18 +781,22 @@ class Game {
       // бомба падает ~324 px и сносит ветром: сброс с упреждением, чтобы лечь в цель
       const h = 324;
       const tFall = (Math.sqrt(40 * 40 + 2 * GRAV * h) - 40) / GRAV;
-      const lead = Math.abs(430 * 0.3) * tFall;
+      const lead = Math.abs(BOMBER_PLANE_V * 0.3) * tFall;
       const cfg = w.bombs || w.drops; // авиаудар — бомбы, лавовый удар — сгустки лавы
       const drops = [];
       for (let i = 0; i < cfg.count; i++) {
         drops.push(tgt.x - dir * lead + (i - (cfg.count - 1) / 2) * cfg.gap * dir);
       }
       this.airTarget = null;
+      /* бомбардировщик рождается в BOMBER_FLY_T секундах полёта от ЦЕЛИ (по
+         образцу самолёта развозки): камера успевает показать весь полёт.
+         У края карты рождение может уйти за край — самолёт просто влетит в
+         кадр (клампа к границам мира больше нет) */
       this.planes.push({
         w: weaponIdx, dir, done: 0, drops, t: 0, owner: team, ownerIdx: c.idx,
-        x: clamp(tgt.x - dir * 1200, -260, WORLD_W + 260),
+        x: tgt.x - dir * BOMBER_PLANE_V * BOMBER_FLY_T,
         y: clamp(tgt.y - 340, 40, WORLD_H - 200),
-        vx: dir * 430,
+        vx: dir * BOMBER_PLANE_V,
       });
       c.face = dir;
       this.phase = 'flight'; this.waitT = 0;
@@ -2188,8 +2194,13 @@ class Game {
     // лежащая мина не держит ход: передача после затихания её отскоков;
     // самолёт-развозка тоже не держит — он летит поперёк карты независимо от хода
     const liveShots = this._liveShots();
-    const busyPlanes = this.planes.some(pl => pl.kind !== 'supply');
-    if (this.phase === 'flight' && !liveShots &&
+    /* ход держат только самолёты, которым ещё ЕСТЬ что сбрасывать: опустошённый
+       бомбардировщик ход не держит — он улетит сам и исчезнет вне вида камеры
+       (общая ветка удаления в updatePlanes); падающие сгустки лавы — НЕ снаряды
+       (в _liveShots не попадают), их считают отдельно — раньше их держал сам
+       самолёт, пока не улетит за карту */
+    const busyPlanes = this.planes.some(pl => pl.kind !== 'supply' && pl.done < pl.drops.length);
+    if (this.phase === 'flight' && !liveShots && this.lavaBlobs.length === 0 &&
         this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0 && !this.zapPending) {
       // всё затихло: камера замирает СРАЗУ на месте последнего удара
       // (иначе в окне settle она уезжала бы к коту), стоит holdT секунд;
@@ -3257,8 +3268,14 @@ class Game {
       f = this.lavaBlobs[0]; // падающие сгустки лавы
     } else {
       // самолёт-развозку камера ведёт только во время её фазы (до сброса);
-      // в других фазах она бы уводила камеру от кота
-      const airPlanes = this.planes.filter(pl => pl.kind !== 'supply' || this.phase === 'supply');
+      // в других фазах она бы уводила камеру от кота. Самолёт, сбросивший
+      // ВСЁ, камера тоже не ведёт: та остаётся на месте удара (бомбы/сгустки/
+      // ящик), а опустошённый бомбардировщик вылетает из кадра сам и исчезает
+      // вне вида (updatePlanes) — по образцу развозки, без «погони за пустым
+      // небом». У самолёта наблюдателя drops по сети не едет (пустой массив) —
+      // такой ведём как раньше, иначе наблюдатель не увидел бы подлёт удара
+      const airPlanes = this.planes.filter(pl => !pl.drops.length ||
+        ((pl.kind !== 'supply' || this.phase === 'supply') && pl.done < pl.drops.length));
       if (airPlanes.length) { f = airPlanes[0]; }
       else {
         // иначе за последним ЛЕТЯЩИМ снарядом; лежащая мина камеру не удерживает
