@@ -20,7 +20,7 @@ const els = {
   joinBox: $('join-box'), joinStatus: $('join-status'),
   roomCode: $('room-code'), lobbyStatus: $('lobby-status'),
   goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'), goStats: $('go-stats'),
-  goCats: $('go-cats'), pauseStats: $('pause-stats'),
+  goCats: $('go-cats'), pauseStats: $('pause-stats'), pauseTurn: $('pause-turn'),
   goRecord: $('go-record'), recordText: $('record-text'), btnRecReset: $('btn-rec-reset'),
   btnRematch: $('btn-rematch'),
 };
@@ -136,6 +136,92 @@ els.inpName.addEventListener('input', () => {
   if (e) menuEcho(e);
 });
 
+/* ---------- пасхалка «Заголовок отвечает»: секретная реакция на тапы ----------
+ * Заголовок меню кликабелен: каждый тап покачивает его (titlePoke), и кот
+ * отвечает репликой, которая от тапа к тапу нагнетает (та же полоска
+ * #menu-echo, что у «Кото-шёпота»). ПЯТЬ тапов подряд (пауза больше 2 с
+ * обрывает цепочку) — секрет: заголовок вспыхивает золотым свечением
+ * (titleParty, ~2 с), появляется секретная реплика и звучит «кошачий
+ * хор» — три мяу восходящей высоты и мурр. Чисто локальный антураж меню:
+ * протокол не тронут (заголовок не часть боя), backToMenu сбрасывает
+ * счётчик тапов и свечение. */
+const TITLE_POKE_REPLIES = [
+  ['Мя? Чего ты нажимаешь, человек? Заголовок — не кнопка… 🐾', () => Sfx.meow(0.85)],
+  ['Эй-эй! Ещё пара тапов — и, может, что-нибудь случится… 😼', () => Sfx.meow(1)],
+  ['Ну? Продолжай. Коты любят любопытных. 😼', () => Sfx.meow(1.15)],
+  ['Почти… ЕЩЁ ОДИН ТАП — И СЕКРЕТ ТВОЙ! 🐱', () => Sfx.meow(1.3)],
+];
+const TITLE_SECRET = ['😻 ТАП-ТАП-ТАП-ТАП-ТАП! Секрет заголовка: во всех этих войнах коты на самом деле дерутся за право замурчать первыми. Мур-р-р! 🐾',
+  () => { // «кошачий хор»: три мяу восходящей высоты + мурр (звук — не повод ронять меню)
+    Sfx.meow(1);
+    setTimeout(() => Sfx.meow(1.25), 140);
+    setTimeout(() => Sfx.meow(1.5), 280);
+    setTimeout(() => Sfx.purr(), 430);
+  }];
+let titlePokes = 0;
+let titlePokeTimer = 0;  // сброс по таймауту (пауза между тапами > 2 с)
+let titlePartyTimer = 0; // снять свечение по окончании анимации
+function titleWobble(cls) {
+  const el = $('menu-title');
+  clearTimeout(titlePartyTimer);
+  clearTimeout(trailOffTimer); // тап по заголовку гасит мерцание «золотого следа»
+  el.classList.remove('poke', 'party', 'trail');
+  void el.offsetWidth; // рестарт анимации, если класс уже висел
+  el.classList.add(cls);
+}
+$('menu-title').addEventListener('click', () => {
+  titlePokes++;
+  clearTimeout(titlePokeTimer);
+  titlePokeTimer = setTimeout(() => { titlePokes = 0; }, 2000); // цепочку не дожали — сброс
+  if (titlePokes >= 5) {
+    titlePokes = 0;
+    clearTimeout(titlePokeTimer);
+    titleWobble('party');
+    titlePartyTimer = setTimeout(() => $('menu-title').classList.remove('party'), 2100);
+    menuEcho(TITLE_SECRET);
+  } else {
+    titleWobble('poke');
+    menuEcho(TITLE_POKE_REPLIES[titlePokes - 1]);
+  }
+});
+
+/* ---------- пасхалка «Золотой след»: мерцание заголовка для знающих ----------
+ * Если игрок уже отыскал секретное оружие (команда подобрала золотой ящик —
+ * заряды SECRET_WI стали > 0; отметка ставится опросом в updateHUD и живёт в
+ * localStorage), заголовок меню ИЗРЕДКА сам мерцает тёплым свечением (раз в
+ * 40–60 с, пока меню открыто) — тихий след пасхалки для тех, кто уже знает.
+ * Без звука и текста: мерцание — и есть послание (звуковое меню, оставленное
+ * открытым, не должно самозвучать). Чисто локальный антураж: протокол не
+ * тронут, на бой и мультиплеер не влияет. */
+const SECRET_KEY = 'catz-secret';
+let secretTrailMarked = false;
+try { secretTrailMarked = localStorage.getItem(SECRET_KEY) === '1'; } catch (e) {}
+function markSecretTrail() {
+  if (secretTrailMarked) return;
+  secretTrailMarked = true;
+  try { localStorage.setItem(SECRET_KEY, '1'); } catch (e) {}
+}
+let trailTimer = 0;     // отложенный следующий замерцать
+let trailOffTimer = 0;  // снять класс мерцания по окончании анимации
+function titleTrailFlicker() {
+  // мерцаем только в открытом меню и только если секрет уже найден
+  if (!secretTrailMarked || els.menu.classList.contains('hidden')) return;
+  const el = $('menu-title');
+  el.classList.remove('trail');
+  void el.offsetWidth; // рестарт анимации, если класс ещё висел
+  el.classList.add('trail');
+  clearTimeout(trailOffTimer);
+  trailOffTimer = setTimeout(() => el.classList.remove('trail'), 3800);
+}
+function scheduleTitleTrail() {
+  clearTimeout(trailTimer);
+  trailTimer = setTimeout(() => {
+    titleTrailFlicker();
+    scheduleTitleTrail(); // цепь живёт всегда: условия проверит следующий вызов
+  }, 40000 + Math.random() * 20000);
+}
+scheduleTitleTrail();
+
 /* ---------- сервер мультиплеера ---------- */
 try {
   const savedSrv = localStorage.getItem('catz-peer');
@@ -168,6 +254,16 @@ function applyServerCfg() {
 
 /* ---------- масштабирование канваса ---------- */
 const wrap = $('wrap');
+/* Компактный HUD («адаптив на узких окнах»): канвас ужимается под окно, а HUD
+   жил в фиксированных пикселях — на маленьком окне открытые док оружия и
+   панели команд занимали непропорционально много игрового поля (док ~30%
+   ширины при 900×540). Порог привязан к ТОМУ ЖЕ коэффициенту масштаба, что
+   и канвас (а не к media-запросу по ширине окна): окно 1280×500 получает
+   тот же компактный HUD, что и 900×540, — поле сжато одинаково. Класс вешается
+   на body и пересчитывается на каждом resize вместе с fitCanvas; правила —
+   в css/style.css (раздел «Компактный HUD»). На обычном десктопе (масштаб
+   >= 0.82) ничего не меняется. */
+const UI_COMPACT_SCALE = 0.82;
 function fitCanvas() {
   const scale = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
   const w = Math.floor(VIEW_W * scale), h = Math.floor(VIEW_H * scale);
@@ -175,6 +271,7 @@ function fitCanvas() {
   wrap.style.height = h + 'px';
   canvas.style.width = w + 'px';
   canvas.style.height = h + 'px';
+  document.body.classList.toggle('compact', scale < UI_COMPACT_SCALE);
 }
 window.addEventListener('resize', fitCanvas);
 fitCanvas();
@@ -331,6 +428,18 @@ let hudPrevHp = null;     // hp на прошлой перерисовке (ин
 let hudHurtUntil = null;  // до какого момента (мс, performance.now) чип держит .hurt
 let hudHealUntil = null;  // …и .heal (зелёная волна лечения)
 
+/* «Берёт лид по урону»: если кот отъёмает лидерство по урону у напарника
+   (teamMvp сменился на другого кота, и разрыв — не меньше MVP_LEAD_MIN_GAP),
+   всплывает тост и тихий акцент Sfx.lead(). ОДИН РАЗ на команду за матч:
+   повторные перехваты лидера тот же матч уже не анонсируют (иначе тост шумел
+   бы на каждом «качественном» изменении цифр). Первая кровь НЕ анонсируется —
+   лидера ещё не было, отъемать нечего. DOM-local: в MP урон едет снапшотом
+   (9-е поле массива кота), поэтому обе стороны видят один и тот же тост из
+   одних и тех же данных — протокол не тронут */
+const MVP_LEAD_MIN_GAP = 5;        // минимальный разрыв, чтобы перехват стоило объявлять
+let mvpLeadPrev = [null, null];    // текущий лидер по урону каждой команды (кот или null)
+let mvpLeadDone = [false, false];  // тост этой команды уже прозвучал в этом матче
+
 /* Новый матч (старт/реванш на любой из сторон): сбрасываем и сигнатуру,
    и состояние вспышек. Без сброса hp павших котов прошлой партии (0) при
    спавне новой «вылечится» до 100 — чипы ложно вспыхнули бы зелёным */
@@ -339,6 +448,8 @@ function hudNewMatch() {
   hudPrevHp = null;
   hudHurtUntil = null;
   hudHealUntil = null;
+  mvpLeadPrev = [null, null]; // лидеры прошлой партии не переезжают
+  mvpLeadDone = [false, false];
 }
 
 function teamLabel(t) {
@@ -348,11 +459,21 @@ function teamLabel(t) {
 }
 function updateHUD() {
   if (!game.terrain) return;
-  // сигнатура — перерисовываем HUD только при изменениях
+  /* «Золотой след»: команда подобрала золотой ящик (заряды секрета > 0) —
+     отметка в localStorage для мерцания заголовка в меню («Золотой след»
+     выше по коду). «Своя» команда — как у счёта рекорда: гостю принадлежит
+     команда 1, во всех остальных режимах — 0 (бот секрет не находит за
+     игрока). Опрос дёшев: один индекс в общем пуле зарядов */
+  if (SECRET_WI >= 0 && !secretTrailMarked && game.cats.length) {
+    const myTeam = game.mode === 'guest' ? 1 : 0;
+    if (game.catAt(myTeam, 0).ammo[SECRET_WI] > 0) markSecretTrail();
+  }
+  // сигнатура — перерисовываем HUD только при изменениях (личный урон включён:
+  // плашка «⚔N» на чипе перерисовывается ровно когда урон изменился)
   const sig = [
     game.names.join('|'), game.mode, game.turnTeam, game.turnIdx, game.phase,
     Math.ceil(game.timer), game.wind.toFixed(1), game.selectedWeapon,
-    game.cats.map(c => (c.alive ? '' : 'x') + c.hp).join(','),
+    game.cats.map(c => (c.alive ? '' : 'x') + c.hp + (c.dmg > 0 ? ':' + Math.round(c.dmg) : '')).join(','),
     game.cats.map(c => c.ammo.join('.')).join('|'),
   ].join('#');
   if (sig === hudSig) return;
@@ -379,6 +500,12 @@ function updateHUD() {
   els.name0.textContent = teamLabel(0);
   els.name1.textContent = teamLabel(1);
 
+  // MVP каждой команды (самый результативный по Cat.dmg) — золотой акцент чипа,
+  // синхронно с «🏆 MVP матча» финального экрана (teamMvp — тот же источник данных;
+  // в MP урон едет снапшотом, поэтому акцент одинаков у обеих сторон)
+  const mvps = [teamMvp(0), teamMvp(1)];
+  checkMvpLead(mvps); // перехват лидера по урону — тост «берёт лид» (один раз на команду)
+
   // чипсы котов
   for (let t = 0; t < 2; t++) {
     const row = t === 0 ? els.cats0 : els.cats1;
@@ -388,7 +515,12 @@ function updateHUD() {
       const active = game.state === 'playing' && game.phase !== 'over' && game.turnTeam === t && game.turnIdx === i;
       const hurt = nowMs < hudHurtUntil[t * CATS_PER_TEAM + i]; // ударило — вспыхивает красным
       const heal = !hurt && nowMs < hudHealUntil[t * CATS_PER_TEAM + i]; // вылечено — зелёная волна
-      const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '') + (hurt ? ' hurt' : heal ? ' heal' : '');
+      // личный урон («MVP матча» в реальном времени): плашка «⚔N» в левом верхнем
+      // углу (значок причины смерти — в правом, не мешают); у самого результативного
+      // кота команды чип золотой (.mvp). Нулевой урон — ни плашки, ни акцента
+      const dmgN = Math.round(c.dmg || 0);
+      const isMvp = dmgN > 0 && mvps[t] === c;
+      const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (isMvp ? ' mvp' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '') + (hurt ? ' hurt' : heal ? ' heal' : '');
       // тултип мёртвого чипа — имя + причина смерти: чем закончился кот, видно,
       // не отводя взгляд от HUD (живым — просто имя, как раньше); плюс значок
       // причины в углу чипа — виден сразу, без наведения (тот же набор, что
@@ -403,10 +535,12 @@ function updateHUD() {
           badge = '<span class="chip-cause c-' + info[0] + '">' + info[1] + '</span>';
         }
       }
+      if (dmgN > 0) tip += ' · ⚔️ ' + dmgN; // сколько кот нанес сам — в тултипе и плашкой
+      const dmgBadge = dmgN > 0 ? '<span class="chip-dmg">⚔' + dmgN + '</span>' : '';
       html += '<div class="' + cls + '" title="' + escAttr(tip) + '">' +
         '<div class="chip-face">' + (c.alive ? '🐱' : '😿') +
         '<div class="hpbar"><i style="width:' + clamp(c.hp, 0, 100) + '%"></i></div></div>' +
-        badge + '</div>';
+        badge + dmgBadge + '</div>';
     }
     row.innerHTML = html;
   }
@@ -550,28 +684,67 @@ function escAttr(s) {
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
+/* «MVP матча»: самый результативный кот команды — максимум нанесённого ею
+   урона (Cat.dmg; в MP поле синхронизируется снапшотом, поэтому разбивка
+   одинакова у хост и гостя и во всех режимах). Команда без урона → null
+   (MVP не объявляется, чтобы нулевая строка не засоряла экран) */
+function teamMvp(t) {
+  let best = null;
+  for (let i = 0; i < CATS_PER_TEAM; i++) {
+    const c = game.catAt(t, i);
+    if (c && c.dmg > 0 && (!best || c.dmg > best.dmg)) best = c;
+  }
+  return best;
+}
+
+/* Смена лидера по урону — тост «берёт лид» (см. состояние mvpLead* в HUD-секции).
+   Зовётся из updateHUD после вычисления mvps: перерисовка бывает ровно когда
+   урон изменился (dmg входит в сигнатуру), поэтому проверка дешёвая.
+   Лидер запоминается ВСЕГДА (даже когда разрыв мал и тост не звучит) — иначе
+   застрявший на полпути prev анонсировал бы «перехват» позже зря.
+   В MP роли не играют: dmg едет снапшотом, хост/гость/наблюдатели видят одни
+   и те же цифры — тост одинаков у всех, жетон и судейство ходов не тронуты */
+function checkMvpLead(mvps) {
+  if (game.state !== 'playing') return; // после боя лид меняет только финальная строка — тост не нужен
+  for (let t = 0; t < 2; t++) {
+    const prev = mvpLeadPrev[t];
+    const cur = mvps[t];
+    mvpLeadPrev[t] = cur;
+    if (!prev || !cur || prev === cur || mvpLeadDone[t]) continue;
+    if (cur.dmg < prev.dmg + MVP_LEAD_MIN_GAP) continue; // разрыв мал — не шумим
+    mvpLeadDone[t] = true;
+    game.toast('⚔️ ' + cur.name + ' берёт лид по урону!');
+    Sfx.lead();
+  }
+}
+
 /* «Коты» финального экрана — разбивка «кто чем закончил» ПО КАЖДОМУ коту:
    выживший — с остатком hp (🐱 — ❤️ N), павший — с причиной (😿 — 💥 Взрыв /
-   🔥 Лава / …). deathCause лежит у кота ЛОКАЛЬНО у обеих сторон (симулятор
-   ставит его в damageCat/падении/утоплении, наблюдатель — из того же события
-   'die'), поэтому разбивка одинакова у хост и гостя — протокол не тронут.
-   Имена (в т.ч. ввод игрока) экранируются. Пустой состав → '' (блок скроется) */
+   🔥 Лава / …); у каждого с уроном — «⚔️ N» (сколько нанес сам), а самому
+   результативному коту команды — золотая строка с 🏆. deathCause и dmg лежат
+   у кота ЛОКАЛЬНО у обеих сторон (симулятор считает в damageCat, наблюдатель
+   получает из тех же событий и снапшота), поэтому разбивка одинакова у хост
+   и гостя. Имена (в т.ч. ввод игрока) экранируются. Пустой состав → '' (блок
+   скроется) */
 function rosterHtml() {
   if (!game.cats || !game.cats.length) return '';
+  const mvps = [teamMvp(0), teamMvp(1)];
   let html = '<div class="roster-grid">';
   for (let t = 0; t < 2; t++) {
     html += '<div class="roster-team"><div class="roster-head">' + escAttr(teamLabel(t)) + '</div>';
     for (let i = 0; i < CATS_PER_TEAM; i++) {
       const c = game.catAt(t, i);
       if (!c) continue;
+      const isMvp = mvps[t] === c;
       let row;
       if (c.alive) {
-        row = '🐱 ' + escAttr(c.name) + ' — ❤️ ' + Math.max(0, Math.round(c.hp));
+        row = (isMvp ? '🏆 ' : '🐱 ') + escAttr(c.name) + ' — ❤️ ' + Math.max(0, Math.round(c.hp));
       } else {
         const dl = deathCauseLabel(c.deathCause); // неизвестный код → просто имя
-        row = '😿 ' + escAttr(c.name) + (dl ? ' — ' + dl : '');
+        row = (isMvp ? '🏆 ' : '😿 ') + escAttr(c.name) + (dl ? ' — ' + dl : '');
       }
-      html += '<div class="roster-row' + (c.alive ? '' : ' dead') + '">' + row + '</div>';
+      if (c.dmg > 0) row += ' · ⚔️ ' + Math.round(c.dmg);
+      html += '<div class="roster-row' + (c.alive ? '' : ' dead') + (isMvp ? ' mvp' : '') + '">' + row + '</div>';
     }
     html += '</div>';
   }
@@ -583,13 +756,30 @@ game.onOver = winner => {
   els.goSub.textContent = winner === 0
     ? 'Мяучание торжествует! 😸'
     : (game.mode === 'ai' ? 'Дворовые-боты сыграли нагло… Реванш?' : 'Было весело! Кошек не жаль. Реванш?');
-  // статистика боя: урон/фраги/выстрелы по командам + потери и причины смертей
+  // статистика боя: урон/фраги/выстрелы по командам + применения секрета +
+  // потери и причины смертей
   const s = game.stats;
+  let hasMvp = false; // была ли строка «🏆 MVP матча» (золотой акцент финального экрана)
   if (s) {
     let html = 'Урон: 🔴 ' + Math.round(s.dmg[0]) + ' · 🔵 ' + Math.round(s.dmg[1]) +
       '<br>Фраги: 🔴 ' + s.kills[0] + ' · 🔵 ' + s.kills[1] +
       '<br>Выстрелов: 🔴 ' + s.shots[0] + ' · 🔵 ' + s.shots[1] +
       '<br>Потери: 🔴 ' + s.deaths[0] + ' · 🔵 ' + s.deaths[1];
+    /* MVP матча: самые результативные коты команд (Cat.dmg — в MP синхронизируется
+       снапшотом, разбивка одинакова у обеих сторон); строка скрыта, если ни одна
+       команда не нанесла урона — тот же приём, что у «Котаклизма», без спама нулями.
+       Обёрнута в .go-mvp — золотое мерцание героя боя (style.css, синхронно с
+       конфетти-залпом ниже) */
+    const mvps = [teamMvp(0), teamMvp(1)].filter(Boolean);
+    if (mvps.length) {
+      hasMvp = true;
+      html += '<br><span class="go-mvp">🏆 MVP матча: ' +
+        mvps.map(c => (c.team === 0 ? '🔴 ' : '🔵 ') + escAttr(c.name) + ' — ' + Math.round(c.dmg)).join(' · ') + '</span>';
+    }
+    /* счётчик секрета: только если «Котаклизм» применяли — нулевая строка
+       «анонсировала» бы секрет тем, кто его ещё не видел */
+    if (s.secrets && s.secrets[0] + s.secrets[1] > 0)
+      html += '<br>☄️ Котаклизм: 🔴 ' + s.secrets[0] + ' · 🔵 ' + s.secrets[1];
     const causes = [];
     for (const row of DEATH_CAUSES) if (s.causes[row[0]]) causes.push(deathCauseLabel(row[0]) + ' ×' + s.causes[row[0]]);
     if (causes.length) html += '<br>Причины смертей: ' + causes.join(' · ');
@@ -609,7 +799,18 @@ game.onOver = winner => {
     record.l + ' ' + plural(record.l, WORDS_LOSE) + streakSuffix();
   els.goStatus.textContent = '';
   if (game.mode === 'guest') els.btnRematch.disabled = false;
-  setTimeout(() => showScreen('gameover'), 900);
+  /* золотой акцент MVP: когда появляется финальный экран со строкой «🏆 MVP
+     матча» — золотой конфетти-залп на канвасе (виден сквозь полупрозрачный
+     оверлей вокруг панели) и короткий звонкий «блинг» (Sfx.gold). Чисто
+     локальный визуал: протокол не тронут, в мультиплеере срабатывает у обеих
+     сторон (dmg едет снапшотом — MVP у хост и гостя одинаковый) */
+  setTimeout(() => {
+    showScreen('gameover');
+    if (hasMvp) {
+      game.spawnConfetti(game.cam.x - 100, game.cam.x + VIEW_W + 100, game.cam.y, true);
+      Sfx.gold();
+    }
+  }, 900);
 };
 
 game.onRematch = () => {
@@ -649,12 +850,18 @@ function backToMenu() {
   game.weather = 'clear'; // дождь прошлой партии в меню не продолжаем
   clearTimeout(echoTimer); // вчерашний шёпот в свежее меню не тащим
   $('menu-echo').classList.add('hidden');
+  titlePokes = 0; // цепочку тапов по заголовку в свежее меню не тащим
+  clearTimeout(titlePokeTimer);
+  clearTimeout(titlePartyTimer);
+  clearTimeout(trailOffTimer); // мерцание «золотого следа» в свежее меню не тащим
+  $('menu-title').classList.remove('poke', 'party', 'trail');
   Sfx.muffle(false); // выход из паузы в меню: звук не должен остаться приглушённым
   Sfx.rain(false);
   Sfx.holeHum(false);
   Sfx.planeHum(false);
   Sfx.bugBuzz(false); game._bugBuzzOn = false; // жук прошлой партии в меню не жужжит
   Sfx.wind(-1); game._windLvl = -1; // ветер прошлой партии в меню не воет
+  game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
   updateRecordLine(); // серия могла измениться этим матчем
   showScreen('menu');
 }
@@ -666,7 +873,8 @@ function backToMenu() {
  * и заморозка одной стороны сорвала бы бой обеим. */
 
 /* боевая сводка на экране паузы: тот же срез game.stats, что и на финальном
-   экране (урон/фраги/выстрелы/потери по командам + ненулевые причины смертей).
+   экране (урон/фраги/выстрелы/потери по командам + применения секрета +
+   ненулевые причины смертей).
    Симуляция на паузе заморожена — цифры не меняются, пока оверлей открыт,
    поэтому сводка собирается один раз в pauseGame и живёт до «Продолжить».
    Чисто DOM-local: протокол не тронут; пауза существует только в одиночных
@@ -682,11 +890,52 @@ function pauseStatsHtml() {
   html += row('Фраги', s.kills[0], s.kills[1]);
   html += row('Выстрелы', s.shots[0], s.shots[1]);
   html += row('Потери', s.deaths[0], s.deaths[1]);
+  /* секрет — только если применяли: нулевая строка была бы спойлером */
+  if (s.secrets && s.secrets[0] + s.secrets[1] > 0)
+    html += row('☄️ Котаклизм', s.secrets[0], s.secrets[1]);
   html += '</div>';
+  /* MVP матча — та же строка, что и на финальном экране (самые результативные
+     коты команд); скрыта, если урона не было */
+  const mvps = [teamMvp(0), teamMvp(1)].filter(Boolean);
+  if (mvps.length)
+    html += '<div class="ps-causes ps-mvp">🏆 MVP: ' +
+      mvps.map(c => (c.team === 0 ? '🔴 ' : '🔵 ') + escAttr(c.name) + ' — ' + Math.round(c.dmg)).join(' · ') + '</div>';
   const causes = [];
   for (const r of DEATH_CAUSES) if (s.causes[r[0]]) causes.push(deathCauseLabel(r[0]) + ' ×' + s.causes[r[0]]);
   if (causes.length) html += '<div class="ps-causes">Причины смертей: ' + causes.join(' · ') + '</div>';
   return html;
+}
+
+/* «чей ход» на экране паузы — строка под заголовком ⏸: те же данные, что у
+   строки хода в HUD (game.turnTeam/turnIdx/phase/timer + teamLabel), но одним
+   снимком на момент паузы: видно, ЧЕЙ ход заморозился, что происходит на поле
+   (развозка / указка / снаряд в полёте) и сколько секунд осталось на раздумья.
+   Симуляция на паузе заморожена — строка не меняется, пока оверлей открыт.
+   Имена (в т.ч. ввод игрока) экранируются. Чисто DOM-local: протокол не
+   тронут; пауза существует только в одиночных режимах (togglePause и автопауза
+   по blur закрыты для host/guest), поэтому в мультиплеере блок никогда не
+   показывается. Не в игре / пустой состав (защита) → '' и блок скрыт */
+function pauseTurnHtml() {
+  if (game.state !== 'playing' || !game.terrain || !game.cats.length) return '';
+  const t = game.turnTeam;
+  let val;
+  if (game.phase === 'supply') {
+    val = '🚁 Развозка припасов…';
+  } else if (game.phase === 'pointer') {
+    val = '🎯 Приманка-указка…';
+  } else {
+    const active = game.activeCat();
+    val = escAttr(teamLabel(t)) + (active ? ' · ' + escAttr(active.name) : '');
+    if (game.phase === 'aim') {
+      /* бот «думает» — та же пометка, что у строки хода в HUD */
+      if (game.mode === 'ai' && t === 1) val += ' — думает…';
+      val += ' · ⏳ ' + Math.max(0, Math.ceil(game.timer)) + ' с';
+    } else if (game.phase === 'flight') {
+      /* снаряд в полёте — почему ход ещё не закончился, видно без карты */
+      val += ' (снаряд в полёте)';
+    }
+  }
+  return '<span class="pt-label">Сейчас ход:</span> <b>' + val + '</b>';
 }
 
 function pauseGame() {
@@ -695,6 +944,8 @@ function pauseGame() {
   game.aim.power = 0;
   game.keyJump = false;
   Sfx.muffle(true);  // весь бой глухнет — пауза слышна, а не только видна
+  Sfx.breath(true);  // мягкий «выдох» — слышимый акцент погружения «под воду»:
+                     // сам выдох тонет вместе с закрывающимся muffle-фильтром
   /* Лупы на паузе НЕ останавливаются: дождь, гул самолёта, гудение чёрной
      дыры и жужжание жука — как и вой ветра, живущий на паузе с «Атмосферы
      4». Все лупы сходятся в master ЗА muffle-фильтром, поэтому на паузе
@@ -710,12 +961,18 @@ function pauseGame() {
   const psHtml = pauseStatsHtml();
   els.pauseStats.innerHTML = psHtml;
   els.pauseStats.classList.toggle('hidden', !psHtml);
+  /* «чей ход»: снимок turnTeam/phase/timer на момент паузы — под заголовком
+     видно, чей ход заморозился; вне игры (защита) → блок скрыт */
+  const ptHtml = pauseTurnHtml();
+  els.pauseTurn.innerHTML = ptHtml;
+  els.pauseTurn.classList.toggle('hidden', !ptHtml);
   els.pause.classList.remove('hidden');
 }
 
 function resumeGame() {
   game.paused = false;
-  Sfx.muffle(false);  // фильтр открыт — бой зазвучал в полную силу
+  Sfx.muffle(false); // фильтр открыт — бой зазвучал в полную силу
+  Sfx.breath(false); // мягкий «вдох» — бой просыпается вместе с открывающимся фильтром
   els.pause.classList.add('hidden');
   /* лупы на паузе не останавливались (см. pauseGame) — перезапускать нечего:
      гул самолёта/чёрной дыры и жужжание жука живут до своих естественных

@@ -127,6 +127,66 @@ const Sfx = {
     }
   },
 
+  /* «Дыхание боя» — звуковой акцент паузы (парный приглушению, «Атмосфера
+     6»): on=true (pauseGame) — долгий мягкий «выдох»: шум-дыхание, фильтр
+     которого тонет от светлого к глухому, и тихий низкий тон снизу —
+     «грудь» вздоха; on=false (resumeGame) — короткий «вдох»: шум с
+     открывающимся вверх фильтром — бой просыпается. Оба идут через мастер-
+     ШИНЫ (за muffle-фильтром), поэтому выдох тонет вместе с закрывающимся
+     фильтром, а вдох светлеет вместе с открывающимся — звук синхронизирован
+     со сменой состояния, а не спорит с ним. Зовутся из pauseGame/
+     resumeGame — покрывают все входы/выходы паузы (Esc, кнопка ⏸,
+     «Продолжить», автопауза по blur). Под мьютом и без AudioContext —
+     no-op (те же guard'ы, что у разовых звуков). Протокол не тронут:
+     пауза существует только в одиночных режимах */
+  breath(on) {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    if (on) {
+      const dur = 0.75;
+      // «выдох»: шум-дыхание, низкий фильтр тонет от светлого к глухому
+      const src = this.ctx.createBufferSource();
+      src.buffer = this._noise();
+      src.playbackRate.value = 0.85; // ниже — томнее, «дыхательнее»
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(1400, t0);
+      f.frequency.exponentialRampToValueAtTime(160, t0 + dur * 0.85);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.13, t0 + 0.06);  // мягкая атака
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur); // долгий выдох
+      src.connect(f); f.connect(g); g.connect(this.master);
+      // низкий тон снизу — «грудь» вздоха сползает на октаву вниз
+      const o = this.ctx.createOscillator();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(196, t0);
+      o.frequency.exponentialRampToValueAtTime(98, t0 + dur);
+      const og = this.ctx.createGain();
+      og.gain.setValueAtTime(0.0001, t0);
+      og.gain.exponentialRampToValueAtTime(0.05, t0 + 0.09);
+      og.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      o.connect(og); og.connect(this.master);
+      src.start(t0); src.stop(t0 + dur + 0.05);
+      o.start(t0); o.stop(t0 + dur + 0.05);
+    } else {
+      const dur = 0.45;
+      // «вдох»: короткий шум, фильтр раскрывается вверх — звук просыпается
+      const src = this.ctx.createBufferSource();
+      src.buffer = this._noise();
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass';
+      f.frequency.setValueAtTime(220, t0);
+      f.frequency.exponentialRampToValueAtTime(1600, t0 + dur * 0.7);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.09, t0 + 0.05);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+      src.connect(f); f.connect(g); g.connect(this.master);
+      src.start(t0); src.stop(t0 + dur + 0.05);
+    }
+  },
+
   _noise() {
     if (!this._noiseBuf) {
       const len = this.ctx.sampleRate * 1;
@@ -303,6 +363,50 @@ const Sfx = {
       const st = t0 + i * 0.14;
       this._env(o, st, 0.02, 0.25, 0.3);
       o.start(st); o.stop(st + 0.35);
+    });
+  },
+
+  /* Золотая искра MVP: короткий светлый «блинго» — восходящее арпеджио
+     высоких тонов. Звучит, когда на финальном экране появляется строка
+     «🏆 MVP матча» вместе с золотым конфетти-залпом (main.js, onOver).
+     Тише победной партии (win): искра не должна спорить с фанфарами —
+     к этому моменту win() обычно уже дочиста прозвучала */
+  gold() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const notes = [1047, 1319, 1568, 2093]; // C6-E6-G6-C7 — светлое мажорное арпеджио
+    notes.forEach((fr, i) => {
+      const o = this.ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = fr;
+      const st = t0 + i * 0.08;
+      this._env(o, st, 0.012, 0.13, 0.24);
+      o.start(st); o.stop(st + 0.26);
+    });
+    // верхняя искра: тихий долгий высокий тон поверх — «блёстки» золотой пыли
+    const o2 = this.ctx.createOscillator();
+    o2.type = 'sine';
+    o2.frequency.value = 2637; // E7
+    const st2 = t0 + notes.length * 0.08;
+    this._env(o2, st2, 0.03, 0.05, 0.55);
+    o2.start(st2); o2.stop(st2 + 0.6);
+  },
+
+  /* Тихий акцент «берёт лид по урону»: лёгкая восходящая диада C6-G6 — короче
+     и тише золотой искры (gold), чтобы не спорить с боевым шумом. Звучит,
+     когда кот отъёмает лидерство по урону у напарника посреди боя (main.js,
+     checkMvpLead); тот же золотой звук-язык MVP, но в малой дозе */
+  lead() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const notes = [1047, 1568]; // C6-G6 — светлая восходящая диада
+    notes.forEach((fr, i) => {
+      const o = this.ctx.createOscillator();
+      o.type = 'triangle';
+      o.frequency.value = fr;
+      const st = t0 + i * 0.07;
+      this._env(o, st, 0.01, 0.08, 0.16);
+      o.start(st); o.stop(st + 0.2);
     });
   },
 

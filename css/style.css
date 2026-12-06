@@ -234,6 +234,27 @@ html, body {
 .chip-cause.c-mimic { border-color: #ff7ab8; box-shadow: 0 0 6px rgba(255, 110, 180, .4); }
 .chip-cause.c-fall  { border-color: #9aa5c0; box-shadow: 0 0 6px rgba(150, 165, 200, .35); }
 
+/* Личный урон на чипе («MVP матча» в реальном времени): сколько кот нанес сам —
+   маленькая плашка «⚔N» в левом верхнем углу (значок причины смерти — в правом,
+   не мешают; мёртвый кот с уроном остаётся с плашкой — урон никуда не денется).
+   Обычным котам — приглушённая, самому результативному коту команды золотая
+   рамка чипа и золотая плашка (.mvp — тот же золотой акцент, что .go-mvp на
+   финальном экране). Урон едет снапшотом (9-е поле массива кота), поэтому обе
+   стороны MP видят одинаково; протокол не тронут. Статично, без анимаций —
+   фон панели, а не акцент момента (пульсации не нужны и reduced-motion не трогает) */
+.chip-dmg {
+  position: absolute; top: -6px; left: -6px;
+  padding: 0 3px;
+  font-size: 9px; line-height: 13px;
+  background: #10141f;
+  border: 1px solid #5a6584;
+  border-radius: 7px;
+  color: #9aa5c0;
+  white-space: nowrap;
+}
+.cat-chip.mvp { border-color: #ffd76a; box-shadow: 0 0 8px rgba(255, 215, 106, .35); }
+.cat-chip.mvp .chip-dmg { color: #ffd76a; border-color: #ffd76a; box-shadow: 0 0 6px rgba(255, 215, 106, .3); }
+
 #turn-box {
   background: rgba(14, 17, 28, .78);
   border: 1px solid #2c3550;
@@ -367,6 +388,125 @@ html, body {
   z-index: 15;
 }
 
+/* ---------- Компактный HUD (узкое/короткое окно) ----------
+   Канвас ужимается под окно (fitCanvas), а HUD жил в фиксированных пикселях:
+   на маленьком поле открытые док оружия с подсказкой и панели команд
+   забирали непропорционально много экрана. main.js (fitCanvas) вешает на
+   body класс .compact, когда масштаб канваса < UI_COMPACT_SCALE — тот же
+   коэффициент, что и у канваса, поэтому «узкое» и «короткое» окно (например
+   1280×500) получают одинаково компактный HUD. Ниже — те же элементы, что
+   в основном разделе, но ужатые пропорционально полю: чипы, панели команд,
+   блок хода, док оружия (сетка 5 колонок), подсказка, тост и нижние кнопки.
+   На обычном десктопе (масштаб >= 0.82) класс не ставится — вид не меняется.
+   Чисто CSS: игровая логика, протокол и мультиплеер не задеты. */
+body.compact #hud-top { top: 6px; padding: 0 8px; gap: 6px; }
+body.compact .team-panel { min-width: 0; padding: 5px 9px; border-radius: 9px; }
+body.compact .team-name { font-size: 12px; margin-bottom: 4px; }
+body.compact .cats-row { gap: 5px; }
+body.compact .cat-chip {
+  width: 34px;
+  padding: 2px 3px 4px;
+  font-size: 13px;
+  border-radius: 7px;
+}
+body.compact .cat-chip .hpbar { height: 3px; margin-top: 1px; }
+body.compact .chip-cause {
+  width: 14px; height: 14px;
+  font-size: 8px;
+  top: -5px; right: -5px;
+}
+body.compact .chip-dmg {
+  font-size: 8px; line-height: 11px;
+  top: -5px; left: -5px;
+  border-radius: 6px;
+}
+body.compact #turn-box { padding: 4px 12px; border-radius: 9px; }
+body.compact #wind-box { font-size: 11px; }
+body.compact #turn-name { font-size: 12px; }
+body.compact #turn-timer { font-size: 17px; }
+body.compact #hud-bottom { bottom: 6px; gap: 8px; }
+body.compact #hud-bottom .btn.small { padding: 5px 9px; font-size: 12px; }
+body.compact #wdock { right: 6px; gap: 5px; }
+body.compact #wdock-cur { padding: 5px 9px; font-size: 12px; border-radius: 9px; }
+body.compact #wdock-cur #wdock-icon { font-size: 14px; }
+body.compact #wdock-list {
+  grid-template-columns: repeat(5, 34px);
+  gap: 4px;
+  padding: 5px;
+  max-height: 66vh;
+}
+body.compact .witem { width: 34px; height: 34px; border-radius: 7px; }
+body.compact .witem .ic { font-size: 16px; }
+body.compact .witem img.ic { width: 16px; height: 16px; }
+body.compact .witem .k { font-size: 8px; left: 2px; top: 1px; padding: 0 2px; }
+body.compact .witem .ct { font-size: 9px; right: 3px; bottom: 1px; }
+body.compact #wdock-tip {
+  width: 168px;
+  padding: 6px 8px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+body.compact #wdock-tip .t-h { font-size: 12px; margin-bottom: 2px; }
+body.compact #wdock-tip .t-am { font-size: 10px; margin-top: 3px; }
+body.compact #toast { top: 64px; padding: 6px 12px; font-size: 13px; border-radius: 8px; }
+
+/* ---------- Компактное меню и оверлеи (узкое/короткое окно) ----------
+   Тот же класс .compact, что и у HUD: оверлеи (меню/лобби/финал/пауза) живут
+   внутри #wrap, который ужимается под окно, — а панель.menu была рассчитана на
+   большое поле: высота контента ~745 px, и на окне вроде 800×500 все четыре
+   кнопки режима («Против кота-бота»…«Подключиться по коду») оставались за
+   пределами видимого, меню скроллилось почти вдвое (даже на полном 1280×720
+   контент не влезал в max-height). Теперь в компактном режиме панель ужата
+   пропорционально полю: меньшие отступы/шрифты, пикер шляп с уменьшенными
+   ячейками (подписи скрыты — названия остаются во всплывающих подсказках),
+   сетка кнопок режимов в один взгляд. max-height считается ОТ оверлея
+   (проценты), а не от вьюпорта: панель всегда помещается в область канваса и
+   не вылезает за неё на «широких, но низких» окнах. Десктоп (масштаб >= 0.82)
+   не задет: те же правила, что и выше, только под body.compact.
+   Чисто CSS: игровая логика, протокол и мультиплеер не задеты. */
+body.compact .panel {
+  padding: 8px 18px;
+  border-radius: 12px;
+  max-height: calc(100% - 16px);
+}
+body.compact .panel h1 { font-size: 20px; letter-spacing: 1px; margin-bottom: 2px; }
+body.compact .panel h2 { font-size: 20px; margin-bottom: 4px; }
+body.compact .subtitle { font-size: 11.5px; margin-bottom: 4px; }
+body.compact .record-line { margin: -4px 0 4px; font-size: 11.5px; }
+body.compact .field { margin: 3px 0; font-size: 11.5px; }
+body.compact .field input {
+  margin-top: 3px;
+  padding: 5px 10px;
+  border-radius: 8px;
+}
+body.compact .btn-grid { margin-top: 8px; gap: 7px; }
+body.compact .btn { padding: 7px 12px; font-size: 12.5px; border-radius: 9px; }
+body.compact .btn.big { padding: 7px 10px; font-size: 12.5px; }
+body.compact .btn.tiny { padding: 2px 6px; font-size: 11px; }
+body.compact #hat-picker { gap: 4px; margin-top: 3px; }
+body.compact .hat-item { padding: 3px 1px; gap: 0; border-radius: 8px; }
+body.compact .hat-item canvas { width: 24px; height: 24px; }
+/* подписи шляп скрыты: в компактном режиме ячейка — иконка, имя видно во
+   всплывающей подсказке (title проставляется в buildHatPicker) */
+body.compact .hat-item span { display: none; }
+body.compact .menu-echo { margin: 2px 0 6px; padding: 5px 10px; font-size: 11.5px; border-radius: 8px; }
+body.compact .howto-text { margin-top: 6px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; }
+body.compact .howto-text p { margin: 4px 0; }
+body.compact .status { margin-top: 8px; font-size: 12px; min-height: 16px; }
+body.compact #room-code { font-size: 38px; letter-spacing: 8px; padding: 6px 0 2px 8px; }
+body.compact .go-stats { font-size: 12px; line-height: 1.55; margin-bottom: 8px; }
+body.compact .go-cats { margin-bottom: 8px; }
+body.compact .roster-grid { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px; }
+body.compact .roster-team { padding: 6px 9px 7px; }
+body.compact .roster-head { font-size: 10.5px; margin-bottom: 3px; }
+body.compact .roster-row { font-size: 11px; line-height: 1.5; }
+body.compact .go-record { font-size: 12px; margin-bottom: 8px; }
+body.compact .pause-stats { margin: 0 0 10px; padding: 7px 11px 8px; }
+body.compact .ps-head { font-size: 11px; margin-bottom: 3px; }
+body.compact .ps-row { font-size: 11.5px; line-height: 1.55; }
+body.compact .ps-causes { margin-top: 4px; padding-top: 4px; font-size: 10.5px; }
+body.compact .pause-turn { margin: 0 0 7px; font-size: 12.5px; }
+
 /* ---------- косметика: выбор шляпы в меню ---------- */
 #hat-picker {
   display: grid;
@@ -416,12 +556,76 @@ html, body {
   100% { opacity: 1; transform: translateY(0) scale(1); }
 }
 
+/* ---------- пасхалка «Заголовок отвечает»: реакция на тапы по заголовку ----------
+   каждый тап покачивает заголовок (titlePoke); ПЯТЬ тапов подряд — золотое
+   свечение (titleParty, ~2 с; класс снимает main.js по таймеру). Градиентный
+   текст фильтром не портится: drop-shadow поверх, как у «дышащей» паузы.
+   Чисто локальный антураж меню: логика боя и протокол не задеты */
+#menu-title { cursor: pointer; user-select: none; -webkit-user-select: none; }
+#menu-title.poke { animation: titlePoke .32s ease-out; }
+@keyframes titlePoke {
+  0%   { transform: scale(1); }
+  30%  { transform: scale(1.06) rotate(-1.2deg); }
+  60%  { transform: scale(.985) rotate(1deg); }
+  100% { transform: scale(1); }
+}
+#menu-title.party { animation: titleParty 2s ease-in-out; }
+@keyframes titleParty {
+  0%   { transform: scale(1);    filter: drop-shadow(0 0 0 rgba(255, 205, 110, 0)); }
+  12%  { transform: scale(1.09); filter: drop-shadow(0 0 20px rgba(255, 196, 90, .8)); }
+  28%  { transform: scale(1.02) rotate(-1.4deg); }
+  44%  { transform: scale(1.08) rotate(1.4deg);  filter: drop-shadow(0 0 26px rgba(255, 170, 120, .85)); }
+  62%  { transform: scale(1.03) rotate(-.8deg);  filter: drop-shadow(0 0 16px rgba(255, 196, 90, .6)); }
+  100% { transform: scale(1);    filter: drop-shadow(0 0 0 rgba(255, 205, 110, 0)); }
+}
+/* пасхалка «Золотой след»: тихое тёплое мерцание заголовка для тех, кто уже
+   отыскал секрет — класс вешает main.js раз в 40–60 с, пока меню открыто.
+   БЕЗ движения и звука (в отличие от party): только свечение — след, а не
+   представление. Градиентный текст фильтром не портится (приём titleParty) */
+#menu-title.trail { animation: titleTrail 3.6s ease-in-out; }
+@keyframes titleTrail {
+  0%   { filter: drop-shadow(0 0 0 rgba(255, 205, 110, 0)); }
+  30%  { filter: drop-shadow(0 0 12px rgba(255, 196, 90, .38)); }
+  55%  { filter: drop-shadow(0 0 18px rgba(255, 180, 100, .5)); }
+  100% { filter: drop-shadow(0 0 0 rgba(255, 205, 110, 0)); }
+}
+/* Уважение к prefers-reduced-motion: без покачиваний и пульсации,
+   заголовок статичен (секретная реплика и звук работают как раньше) */
+@media (prefers-reduced-motion: reduce) {
+  #menu-title.poke, #menu-title.party, #menu-title.trail { animation: none; }
+}
+
 /* ---------- статистика боя на финальном экране ---------- */
 .go-stats {
   color: #9aa5c0;
   font-size: 14px;
   line-height: 1.7;
   margin-bottom: 14px;
+}
+
+/* ---------- золотой акцент «MVP матча» на финальном экране ----------
+   Строка героя боя светится золотом трижды (по 1.5 с) — синхронно с золотым
+   конфетти-залпом на канвасе (game.spawnConfetti, gold=true) и звонким
+   «блингом» (Sfx.gold); после вспышек строка остаётся золотой (как .ps-mvp
+   в сводке паузы). Анимация стартует вместе с оверлеем (display:none на
+   .hidden её останавливает) и перезапускается каждой новой партией —
+   строка пересобирается через innerHTML. Конечная (3 цикла), а не
+   бесконечная: мерцание — акцент появления, а не фон. Уважение к
+   prefers-reduced-motion: без пульсации, строка просто золотая.
+   Чисто локальный визуал: протокол не тронут, обе стороны MP видят одинаково */
+.go-mvp {
+  color: #ffd76a;
+  font-weight: 600;
+  display: inline-block;
+  animation: goMvpGlow 1.5s ease-in-out 3;
+}
+@keyframes goMvpGlow {
+  0%   { filter: drop-shadow(0 0 0 rgba(255, 205, 110, 0)); }
+  35%  { filter: drop-shadow(0 0 11px rgba(255, 196, 90, .55)); }
+  100% { filter: drop-shadow(0 0 0 rgba(255, 205, 110, 0)); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .go-mvp { animation: none; }
 }
 
 /* ---------- боевая сводка на экране паузы ----------
@@ -462,6 +666,57 @@ html, body {
   color: #9aa5c0;
   text-align: center;
 }
+/* строка «MVP матча» в сводке паузы: тот же пунктир, но текст золотой —
+   герой боя не должен прятаться в приглушённых причинах смертей */
+.ps-mvp { color: #ffd76a; font-weight: 600; }
+
+/* ---------- «чей ход» на экране паузы ----------
+   Строка под заголовком ⏸: команда + активный кот + фаза + таймер — снимок
+   момента паузы (симуляция заморожена, пока оверлей открыт, не меняется).
+   Метка приглушена, значение тёплое — по центру панели */
+.pause-turn {
+  margin: 0 0 12px;
+  text-align: center;
+  font-size: 15px;
+  color: #cdd6ee;
+}
+.pause-turn .pt-label { color: #9aa5c0; margin-right: 4px; }
+.pause-turn b { color: #ffe9b0; font-weight: 600; }
+
+/* ---------- «Визуальное эхо дыхания» экрана паузы ----------
+   Оверлей паузы мягко «дышит» в такт LFO-фильтра приглушения (0.2 Гц,
+   пятисекундный цикл) — тот же ритм, что слышен ушами (Sfx.breath /
+   muffle «под водой»): заголовок ⏸ слегка растёт и обрамляется тёплым
+   свечением, карточка подсвечивается холодным «подводным» ореолом. Обе
+   анимации стартуют вместе с оверлеем (display:none на .hidden их
+   останавливает, снятие класса — запускает с начала), поэтому первое
+   «вдыхание» совпадает по фазе со стартном LFO. Чисто CSS: логика,
+   протокол и multiplayer не задеты (пауза живёт только в одиночных
+   режимах, в MP оверлей не показывается). */
+#pause h1 {
+  animation: pauseBreathe 5s ease-in-out infinite;
+}
+@keyframes pauseBreathe {
+  0%   { transform: scale(1);    filter: drop-shadow(0 0 3px rgba(255, 196, 130, .16)); }
+  25%  { transform: scale(1.05); filter: drop-shadow(0 0 17px rgba(255, 170, 120, .55)); }
+  50%  { transform: scale(1);    filter: drop-shadow(0 0 5px rgba(255, 196, 130, .22)); }
+  75%  { transform: scale(.988); filter: drop-shadow(0 0 6px rgba(255, 196, 130, .24)); }
+  100% { transform: scale(1);    filter: drop-shadow(0 0 3px rgba(255, 196, 130, .16)); }
+}
+#pause .panel {
+  animation: pausePanelBreathe 5s ease-in-out infinite;
+}
+@keyframes pausePanelBreathe {
+  0%   { box-shadow: 0 18px 60px rgba(0, 0, 0, .55), 0 0 0 rgba(120, 170, 255, 0); }
+  25%  { box-shadow: 0 18px 60px rgba(0, 0, 0, .55), 0 0 38px rgba(120, 170, 255, .30); }
+  50%  { box-shadow: 0 18px 60px rgba(0, 0, 0, .55), 0 0 10px rgba(120, 170, 255, .10); }
+  75%  { box-shadow: 0 18px 60px rgba(0, 0, 0, .55), 0 0 6px rgba(120, 170, 255, .08); }
+  100% { box-shadow: 0 18px 60px rgba(0, 0, 0, .55), 0 0 0 rgba(120, 170, 255, 0); }
+}
+/* Уважение к prefers-reduced-motion: без пульсации, статичный вид карточки */
+@media (prefers-reduced-motion: reduce) {
+  #pause h1, #pause .panel { animation: none; }
+}
 
 /* ---------- «Коты» на финальном экране: чем закончил каждый ----------
    две командные колонки (на узком экране складываются в одну — auto-fit);
@@ -498,6 +753,13 @@ html, body {
   text-overflow: ellipsis;
 }
 .roster-row.dead { color: #79809a; }
+/* MVP-кот команды: золотая строка; 🏆 заменяет обычную иконку (🐱 у живого /
+   😿 у павшего — подпись причины смерти при этом остаётся) */
+.roster-row.mvp {
+  color: #ffd76a;
+  font-weight: 700;
+  text-shadow: 0 0 8px rgba(255, 200, 90, .35);
+}
 
 /* ---------- серия матчей (рекорд побед/поражений) ---------- */
 .record-line {
