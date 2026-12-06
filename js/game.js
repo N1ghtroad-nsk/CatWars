@@ -127,7 +127,7 @@ class Cat {
     this.recoilA = 0;       // угол выстрела (отдача направлена ПРОТИВ него)
     this.stepT = 0;         // таймер пыли из-под лап (визуал)
     this.lastHitBy = -1;    // команда, нанесшая последний урон (статистика фрагов)
-    this.deathCause = null; // причина смерти ('boom'|'water'|'lava'|'mimic'|'fall'): прощальная надпись + тултип HUD; чисто локально, по сети не едет
+    this.deathCause = null; // причина смерти ('boom'|'water'|'lava'|'mimic'|'fall'): прощальная надпись + значок и тултип мёртвого чипа HUD; чисто локально, по сети не едет
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -1230,7 +1230,7 @@ class Game {
       if (c.y > WORLD_H + 80) {
         c.alive = false;
         this._countDeath(c.team, c.idx, 'fall'); // падение в бездну — тоже «падение»
-        c.deathCause = 'fall'; // для тултипа HUD (прощальной надписи на поле нет — кот уже за экраном)
+        c.deathCause = 'fall'; // для значка и тултипа HUD (прощальной надписи на поле нет — кот уже за экраном)
         this.pushEvent({ k: 'die', team: c.team, idx: c.idx, c: 'fall' });
         this.checkWipe(c.team);
         this.endTurnOnSettle(c);
@@ -1240,7 +1240,7 @@ class Game {
       if (c.alive && this._inWater(c.x, c.y + c.r * 0.5)) {
         c.alive = false; c.hp = 0;
         c.hurtT = HURT_T; // утонение тоже «боль»: виньетка вспыхнет у обеих сторон (наблюдателю об уроне скажет падение hp в снапшоте)
-        c.deathCause = 'water'; // для тултипа HUD (надпись «— утонул!» говорит причину сама)
+        c.deathCause = 'water'; // для значка и тултипа HUD (надпись «— утонул!» говорит причину сама)
         this.spawnDrownFx(c);
         Sfx.splash();
         this._countDeath(c.team, c.idx, 'water');
@@ -2072,7 +2072,7 @@ class Game {
       if (c.lastHitBy >= 0) this.stats.kills[c.lastHitBy]++;
       const causeKey = cause || 'boom'; // без явной причины — оружие/взрыв
       this._countDeath(c.team, c.idx, causeKey);
-      c.deathCause = causeKey; // для прощальной надписи и тултипа HUD (локально)
+      c.deathCause = causeKey; // для прощальной надписи, значка и тултипа HUD (локально)
       this.spawnDeathFx(c, causeKey);
       Sfx.meow(0.65, 0.8, 0.4);
       // причина едет в событии: наблюдатель считает её же (см. applySnapshot)
@@ -2817,7 +2817,7 @@ class Game {
            двойного счёта нет */
         const cause = e.c || (e.water ? 'water' : 'boom');
         this._countDeath(e.team, e.idx, cause);
-        if (c) c.deathCause = cause; // для прощальной надписи и тултипа HUD
+        if (c) c.deathCause = cause; // для прощальной надписи, значка и тултипа HUD
         if (e.water) {
           if (c) { this.spawnDrownFx(c); drowned.push(c); }
           Sfx.splash();

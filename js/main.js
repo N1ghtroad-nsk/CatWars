@@ -345,14 +345,23 @@ function updateHUD() {
       const heal = !hurt && nowMs < hudHealUntil[t * CATS_PER_TEAM + i]; // вылечено — зелёная волна
       const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '') + (hurt ? ' hurt' : heal ? ' heal' : '');
       // тултип мёртвого чипа — имя + причина смерти: чем закончился кот, видно,
-      // не отводя взгляд от HUD (живым — просто имя, как раньше)
+      // не отводя взгляд от HUD (живым — просто имя, как раньше); плюс значок
+      // причины в углу чипа — виден сразу, без наведения (тот же набор, что
+      // на финальном экране). Обёртка .chip-face нужна, чтобы посерение мёртвого
+      // чипа (CSS-фильтр) не трогало цветной значок
       let tip = c.name;
+      let badge = '';
       if (!c.alive) {
-        const dl = deathCauseLabel(c.deathCause);
-        if (dl) tip += ' — ' + dl;
+        const info = deathCauseInfo(c.deathCause); // неизвестный/пустой код → без суффикса и значка
+        if (info) {
+          tip += ' — ' + info[1] + ' ' + info[2];
+          badge = '<span class="chip-cause c-' + info[0] + '">' + info[1] + '</span>';
+        }
       }
-      html += '<div class="' + cls + '" title="' + escAttr(tip) + '">' + (c.alive ? '🐱' : '😿') +
-        '<div class="hpbar"><i style="width:' + clamp(c.hp, 0, 100) + '%"></i></div></div>';
+      html += '<div class="' + cls + '" title="' + escAttr(tip) + '">' +
+        '<div class="chip-face">' + (c.alive ? '🐱' : '😿') +
+        '<div class="hpbar"><i style="width:' + clamp(c.hp, 0, 100) + '%"></i></div></div>' +
+        badge + '</div>';
     }
     row.innerHTML = html;
   }
@@ -460,24 +469,32 @@ els.btnRecReset.addEventListener('click', () => {
 
 /* ---------- конец матча ---------- */
 
-/* разбивка причин смертей для финального экрана: коды совпадают с полем `c`
-   события 'die' (game.js), порядок фиксированный — показываем только
-   ненулевые причины; «Взрыв» — сборная солянка оружия (взрывы, молния, пули) */
+/* разбивка причин смертей для финального экрана и значков HUD: коды совпадают
+   с полем `c` события 'die' (game.js), порядок фиксированный — показываем
+   только ненулевые причины; «Взрыв» — сборная солянка оружия (взрывы, молния,
+   пули). Запись = [код, иконка, название]: иконка едет и в текстовые метки,
+   и в значок причины на мёртвом чипе HUD */
 const DEATH_CAUSES = [
-  ['boom', '💥 Взрыв'],
-  ['water', '🌊 Утопление'],
-  ['lava', '🔥 Лава'],
-  ['mimic', '🦷 Мимик'],
-  ['fall', '⬇️ Падение'],
+  ['boom', '💥', 'Взрыв'],
+  ['water', '🌊', 'Утопление'],
+  ['lava', '🔥', 'Лава'],
+  ['mimic', '🦷', 'Мимик'],
+  ['fall', '⬇️', 'Падение'],
 ];
 
-/* метка причины смерти по коду — для тултипа мёртвого чипа HUD
-   («Мурка — 🔥 Лава»); неизвестный/пустой код → пустая строка (тогда просто
-   имя). Вызывается из updateHUD только в рантайме (rAF-цикл), поэтому
-   обращение к DEATH_CAUSES выше по коду безопасно */
+/* запись причины по коду (или null для неизвестного/пустого); единый источник
+   для меток, тултипов и значков. Вызывается из updateHUD только в рантайме
+   (rAF-цикл), поэтому обращение к DEATH_CAUSES выше по коду безопасно */
+function deathCauseInfo(code) {
+  for (const row of DEATH_CAUSES) if (row[0] === code) return row;
+  return null;
+}
+
+/* метка причины смерти по коду — «💥 Взрыв» для тултипа чипа и разбивок;
+   неизвестный/пустой код → пустая строка (тогда просто имя) */
 function deathCauseLabel(code) {
-  for (const [k, label] of DEATH_CAUSES) if (k === code) return label;
-  return '';
+  const r = deathCauseInfo(code);
+  return r ? r[1] + ' ' + r[2] : '';
 }
 
 /* экранирование текста для HTML: имена котов — свободный ввод игрока,
@@ -529,7 +546,7 @@ game.onOver = winner => {
       '<br>Выстрелов: 🔴 ' + s.shots[0] + ' · 🔵 ' + s.shots[1] +
       '<br>Потери: 🔴 ' + s.deaths[0] + ' · 🔵 ' + s.deaths[1];
     const causes = [];
-    for (const [k, label] of DEATH_CAUSES) if (s.causes[k]) causes.push(label + ' ×' + s.causes[k]);
+    for (const row of DEATH_CAUSES) if (s.causes[row[0]]) causes.push(deathCauseLabel(row[0]) + ' ×' + s.causes[row[0]]);
     if (causes.length) html += '<br>Причины смертей: ' + causes.join(' · ');
     els.goStats.innerHTML = html;
   } else {

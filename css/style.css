@@ -173,7 +173,9 @@ html, body {
   position: relative;
 }
 .cat-chip.active { outline: 2px solid #ffd479; }
-.cat-chip.dead { filter: grayscale(1) opacity(.45); }
+/* Посерение мёртвого чипа действует на обёртку .chip-face (эмодзи + hp-полоса),
+   а не на весь чип: значок причины смерти в углу остаётся в полный цвет */
+.cat-chip.dead .chip-face { filter: grayscale(1) opacity(.45); }
 .cat-chip .hpbar {
   height: 4px; border-radius: 2px;
   background: #3a4361;
@@ -198,7 +200,7 @@ html, body {
 }
 /* Добивающий удар: мёртвый чип на миг вспыхивает в полный цвет (кот
    вспыхивает красным от удара), после снятия класса снова седеет */
-.cat-chip.dead.hurt { filter: none; opacity: 1; }
+.cat-chip.dead.hurt .chip-face { filter: none; opacity: 1; }
 
 /* Зелёная волна при ЛЕЧЕНИИ («Сочность 10»): молоко подняло hp — чип мягко
    вспыхивает зелёным и «выдыхается» (лёгкий scale-пульс без тряски: лечение
@@ -211,6 +213,26 @@ html, body {
   70%  { transform: scale(.98); }
   100% { background: #10141f; border-color: #2c3550; box-shadow: 0 0 0 0 rgba(111, 220, 140, 0); transform: scale(1); }
 }
+
+/* Значок причины смерти на мёртвом чипе: маленькая иконка в углу — чем
+   закончился кот (💥 взрыв / 🌊 утопление / 🔥 лава / 🦷 мимик / ⬇️ падение),
+   видно сразу, без наведения; тот же набор причин, что в тултипе и на
+   финальном экране. Рамка подсвечена в цвет причины; в отличие от самого
+   чипа не обесцвечивается (посерение действует на .chip-face) */
+.chip-cause {
+  position: absolute; top: -6px; right: -6px;
+  width: 18px; height: 18px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 11px; line-height: 1;
+  background: #10141f;
+  border: 1px solid #5a6584;
+  border-radius: 50%;
+}
+.chip-cause.c-boom  { border-color: #ff9d5c; box-shadow: 0 0 6px rgba(255, 140, 60, .4); }
+.chip-cause.c-water { border-color: #6db4ff; box-shadow: 0 0 6px rgba(90, 160, 255, .4); }
+.chip-cause.c-lava  { border-color: #ff6b4a; box-shadow: 0 0 6px rgba(255, 90, 50, .45); }
+.chip-cause.c-mimic { border-color: #ff7ab8; box-shadow: 0 0 6px rgba(255, 110, 180, .4); }
+.chip-cause.c-fall  { border-color: #9aa5c0; box-shadow: 0 0 6px rgba(150, 165, 200, .35); }
 
 #turn-box {
   background: rgba(14, 17, 28, .78);
