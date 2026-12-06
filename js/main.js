@@ -388,6 +388,8 @@ function selectWeapon(i) {
   i = clamp(i, 0, WEAPONS.length - 1);
   const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
   if (c && !(c.ammo[i] > 0)) { toast(WEAPONS[i].name + ' — заряды кончились'); return; }
+  // смена оружия снимает выбор квантового котика (кольцо не должно висеть)
+  if (game.swapPick || game.swapPickB) { game.swapPick = null; game.swapPickB = null; }
   game.selectedWeapon = i;
   Sfx.click();
   refreshWeaponBtns();
@@ -878,6 +880,7 @@ function backToMenu() {
   Sfx.bugBuzz(false); game._bugBuzzOn = false; // жук прошлой партии в меню не жужжит
   Sfx.wind(-1); game._windLvl = -1; // ветер прошлой партии в меню не воет
   game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
+  game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
   updateRecordLine(); // серия могла измениться этим матчем
   showScreen('menu');
 }
@@ -1228,6 +1231,36 @@ canvas.addEventListener('pointerdown', e => {
   const c = game.activeCat();
   if (!c || !c.alive || c.lockT > 0) return;
   updateAimFromPointer(e);
+  /* квантовый котик: два клика — два кота меняются местами; набор силы не
+     нужен (как у указки/балки). Жетон у нас — выбираем и меняем локально;
+     гость без жетона: первый клик — локальный выбор, второй — индексы пары
+     хосту (он проверит живость и поменяет сам) */
+  if (WEAPONS[game.selectedWeapon].swap) {
+    const wpt = clampAimPoint(toWorld(e));
+    const wi = game.selectedWeapon;
+    if (game.isSim()) {
+      game.pickSwap(wpt.x, wpt.y, wi);
+    } else if (game.mode === 'guest' && Net.connected) {
+      if (!game.swapPick) {
+        const c1 = game.swapPickCat(wpt.x, wpt.y, wi);
+        if (c1) { game.swapPick = c1; toast('Квантовый котик: ' + c1.name + ' в ловушке — кликни второго кота'); }
+        else toast('Кликни по коту — квантовый котик его хватает');
+      } else {
+        const c2 = game.swapPickCat(wpt.x, wpt.y, wi);
+        if (c2 && c2 !== game.swapPick) {
+          const c1 = game.swapPick;
+          game.swapPick = null;
+          Net.send({ s: 'i', k: 'fire', a: 0, pw: 0, w: wi, s1: [c1.team, c1.idx], s2: [c2.team, c2.idx] });
+        } else if (c2 === game.swapPick) {
+          game.swapPick = null;
+          toast('Кот вышел из ловушки — выбор снят');
+        } else {
+          toast('А теперь — по ВТОРОМУ коту');
+        }
+      }
+    }
+    return;
+  }
   if (WEAPONS[game.selectedWeapon].build) {
     // клик ставит балку: жетон у нас — красим локально, иначе координаты хосту
     game.beamAt = clampAimPoint(toWorld(e));

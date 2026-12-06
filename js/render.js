@@ -1648,6 +1648,60 @@ Game.prototype.drawAimUI = function (ctx) {
     ctx.stroke();
     return;
   }
+  /* квантовый котик: ни стрелки, ни траектории — цель обмена выбирается
+     кликом по котам. Кольцо на коте под курсором (кого схватим), яркое
+     пульсирующее кольцо на выбранном коте, пунктирный «квантовый поводок»
+     к курсору и значок обмена над котом (векторный — эмодзи на canvas
+     ненадёжны, прецедент жука/бумеранга) */
+  if (w.swap) {
+    const pr = w.pickR || 55;
+    const cur = this.worldFromScreen(this.aim.screen);
+    let hover = null;
+    if (cur) {
+      let bd = pr;
+      for (const k of this.cats) {
+        if (!k.alive) continue;
+        const d = dist(cur.x, cur.y, k.x, k.y - 6);
+        if (d < bd) { bd = d; hover = k; }
+      }
+    }
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 5.5);
+    if (hover && hover !== this.swapPick) {
+      ctx.strokeStyle = 'rgba(255,255,255,' + (0.3 + 0.25 * pulse).toFixed(3) + ')';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(hover.x, hover.y - 6, 28, 0, TAU); ctx.stroke();
+    }
+    if (this.swapPick) {
+      const pk = this.swapPick;
+      ctx.strokeStyle = 'rgba(217,184,255,' + (0.7 + 0.3 * pulse).toFixed(3) + ')';
+      ctx.lineWidth = 3;
+      ctx.setLineDash([7, 5]);
+      ctx.lineDashOffset = -this.time * 26;
+      ctx.beginPath(); ctx.arc(pk.x, pk.y - 6, 28 + pulse * 3, 0, TAU); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineDashOffset = 0;
+      if (cur) {
+        ctx.strokeStyle = 'rgba(217,184,255,0.45)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([4, 6]);
+        ctx.beginPath(); ctx.moveTo(pk.x, pk.y - 6); ctx.lineTo(cur.x, cur.y); ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // значок «обмен» над котом: две стрелки в разные стороны
+      const gx = pk.x, gy = pk.y - 42;
+      ctx.strokeStyle = 'rgba(217,184,255,0.95)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(gx - 8, gy - 3); ctx.lineTo(gx + 6, gy - 3);
+      ctx.moveTo(gx + 6, gy - 3); ctx.lineTo(gx + 2, gy - 7);
+      ctx.moveTo(gx + 6, gy - 3); ctx.lineTo(gx + 2, gy + 1);
+      ctx.moveTo(gx + 8, gy + 4); ctx.lineTo(gx - 6, gy + 4);
+      ctx.moveTo(gx - 6, gy + 4); ctx.lineTo(gx - 2, gy);
+      ctx.moveTo(gx - 6, gy + 4); ctx.lineTo(gx - 2, gy + 8);
+      ctx.stroke();
+    }
+    return;
+  }
   /* пулемёт: веер пуль */
   if (w.burst) {
     ctx.strokeStyle = this.aim.charging ? 'rgba(255,212,121,0.8)' : 'rgba(255,255,255,0.4)';

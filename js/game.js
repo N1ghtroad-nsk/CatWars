@@ -222,6 +222,10 @@ class Game {
     // лазерная указка: точка-приманка (живёт фазу 'pointer')
     this.pointer = null;
     this.pointerAt = null; // цель сброса точки, ставит main.js/handleNetMsg
+    // квантовый котик: выбор котов для обмена местами (swapPick — первый клик;
+    // swapPickB — второй кот, когда гость без жетона прислал пару индексов)
+    this.swapPick = null;
+    this.swapPickB = null;
     // сеть
     this.net = { pendingOps: [], pendingEvents: [], pendingAmmo: [], snapT: 0, guestDir: 0, guestJump: false,
       tokenToGuest: false, tkAt: 0 }; // жетон симуляции: у гостя ли он, и когда хост последний раз слышал гостя
@@ -286,6 +290,7 @@ class Game {
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
     this.bugSteer = 0;   // поворот супер-жука в полёте (A/D)
     this.pointer = null; this.pointerAt = null;
+    this.swapPick = null; this.swapPickB = null; // выбор квантового котика — с чистого листа
     this.aim.charging = false; this.aim.power = 0;
     // инвентарь общий на команду: оба кота команды получают ОДИН массив
     this.teamAmmo = [WEAPONS.map(w => w.ammo), WEAPONS.map(w => w.ammo)];
@@ -575,6 +580,7 @@ class Game {
     this.wind = (Math.random() * 2 - 1) * WIND_MAX;
     this.aim.charging = false; this.aim.power = 0;
     this.airTarget = null;
+    this.swapPick = null; this.swapPickB = null; // выбор квантового котика между ходами не живёт
     this.net.guestJump = false; // без призрачных прыжков от прошлого хода
     if (this.mode === 'ai' && team === 1) this.aiPlanTurn();
     this.pushEvent({ k: 'turn', team, idx });
@@ -683,13 +689,26 @@ class Game {
 
   /* ---------- выстрел ---------- */
 
-  tryFire(team, angle, power, weaponIdx) {
+  /* выстрел. swapB — второй кот «Квантового котика» (локальный путь передаёт
+     его явно; хост, принявший ввод гостя без жетона, кладёт пару в swapPickB) */
+  tryFire(team, angle, power, weaponIdx, swapB) {
     if (this.state !== 'playing' || this.phase !== 'aim' || this.turnTeam !== team) return false;
     const c = this.activeCat();
     if (!c || !c.alive || c.lockT > 0) return false;
     weaponIdx = clamp(weaponIdx | 0, 0, WEAPONS.length - 1);
     const w = WEAPONS[weaponIdx];
     const pw = clamp(power, MIN_POWER, 100);
+
+    /* квантовый котик: пара проверяется ДО списания заряда — промах мимо
+       котов выстрел не тратит; невалидная пара заодно снимает выбор */
+    if (w.swap) {
+      const a0 = this.swapPick, b0 = swapB !== undefined ? swapB : this.swapPickB;
+      if (!a0 || !a0.alive || !b0 || !b0.alive || a0 === b0) {
+        this.swapPick = null; this.swapPickB = null;
+        this.toast('Квантовый котик: нужны два разных живых кота');
+        return false;
+      }
+    }
 
     /* заряды: кончилось — не стреляем; любую ветку выстрела тратит 1 заряд */
     if (!(c.ammo[weaponIdx] > 0)) { this.toast(w.name + ' — заряды кончились'); return false; }
@@ -752,6 +771,17 @@ class Game {
       return true;
     }
 
+    /* квантовый котик: два кота мгновенно меняются местами — фаза уходит
+       в затихание, как у телепорта (снарядов нет, ход заверится сам) */
+    if (w.swap) {
+      const a = this.swapPick, b = swapB !== undefined ? swapB : this.swapPickB;
+      this.swapPick = null; this.swapPickB = null;
+      c.face = b.x >= c.x ? 1 : -1;
+      this.phase = 'flight'; this.waitT = 0;
+      this.aim.charging = false; this.aim.power = 0;
+      this.doSwap(a, b);
+      return true;
+    }
     /* молния: разряд бьёт с неба в цель (airTarget ставит main.js по клику
        либо берём ближайшего врага); ландшафт цел, коты вокруг цели бьются
        и оглушаются. Мгновенно — фаза flight уходит на затихание как обычно */
@@ -896,6 +926,73 @@ class Game {
     this.addFloater(tx, ty - 44, 'МЯУ!?', '#b7e6ff');
     Sfx.teleport();
     this.pushEvent({ k: 'tp', team: c.team, idx: c.idx, x: tx | 0, y: ty | 0 });
+  }
+
+  /* ---------- квантовый котик ----------
+     Оружие позиционного контроля: два клика по карте — два ЛЮБЫХ живых
+     кота (свои и чужие) мгновенно меняются местами. Снаряда нет: позиции
+     улетают снапшотом, наблюдателю — событие 'swap' (пуфы, «МЯУ!?», тост —
+     applySnapshot снапит позиции сразу, как у телепорта). Урона, взрыва
+     и кратера НЕТ: опасность только окружение — обмен может «подарить»
+     врагу пружину/мыло/огурец под собой или вытащить своего кота из беды,
+     поменяв его с дальним врагом. Ход завершает как у телепорта (фаза
+     flight → затихание → passTurn). Гость БЕЗ жетона (сторож хоста забрал
+     симуляцию) шлёт пару индексов в вводе 'fire' (s1/s2) — хост проверяет
+     живость и меняет местами сам */
+
+  /* кот под курсором для обмена: ближайший живой в радиусе pickR оружия
+     (чуть выше лап — центр тела, чтобы кликать было удобно) */
+  swapPickCat(wx, wy, wi) {
+    const r = (WEAPONS[wi] && WEAPONS[wi].pickR) || 55;
+    let best = null, bd = r;
+    for (const c of this.cats) {
+      if (!c.alive) continue;
+      const d = dist(wx, wy, c.x, c.y - 6);
+      if (d < bd) { bd = d; best = c; }
+    }
+    return best;
+  }
+
+  /* клик квантового котика в фазе прицела (вызывает main.js, когда жетон
+     у локальной стороны): первый клик выбирает кота, второй — меняет его
+     с выбранным; повторный клик по выбранному — отмена; промах по пустоте
+     выбор НЕ сбрасывает (можно поискать второго кота). Заряд тратится
+     только на успешном обмене (проверка пары — до списания в tryFire) */
+  pickSwap(wx, wy, wi) {
+    if (this.state !== 'playing' || this.phase !== 'aim') return false;
+    const c = this.swapPickCat(wx, wy, wi);
+    if (!this.swapPick) {
+      if (!c) { this.toast('Кликни по коту — квантовый котик его хватает'); return false; }
+      this.swapPick = c;
+      this.toast('Квантовый котик: ' + c.name + ' в ловушке — кликни второго кота');
+      Sfx.click();
+      return true;
+    }
+    if (!c) { this.toast('А теперь — по ВТОРОМУ коту'); return false; }
+    if (c === this.swapPick) { this.swapPick = null; this.toast('Кот вышел из ловушки — выбор снят'); Sfx.click(); return false; }
+    return this.tryFire(this.turnTeam, 0, 0, wi, c);
+  }
+
+  /* обмен местами: пух и вспышка на ДВУХ точках (старое место A = новое
+     место B и наоборот — это и есть обмен), инерция гасится, короткий стан
+     как у телепорта (кот «не успевает сообразить»). Событие 'swap' несёт
+     ФИНАЛЬНЫЕ позиции обоих котов: наблюдатель снапит их сразу */
+  doSwap(a, b) {
+    const ax = a.x, ay = a.y, bx = b.x, by = b.y;
+    this.spawnParticles('puff', ax, ay, 10);
+    this.particles.push({ kind: 'flash', x: ax, y: ay, vx: 0, vy: 0, life: 0, max: 0.25, size: 46, color: '#d9b8ff' });
+    this.spawnParticles('puff', bx, by, 10);
+    this.particles.push({ kind: 'flash', x: bx, y: by, vx: 0, vy: 0, life: 0, max: 0.25, size: 46, color: '#d9b8ff' });
+    a.x = bx; a.y = by; a.tx = bx; a.ty = by;
+    b.x = ax; b.y = ay; b.tx = ax; b.ty = ay;
+    a.vx = 0; a.vy = 0; b.vx = 0; b.vy = 0;
+    a.lockT = 0.3; b.lockT = 0.3;
+    a.onGround = false; b.onGround = false;
+    this.addFloater(bx, by - 44, 'МЯУ!?', '#d9b8ff');
+    this.addFloater(ax, ay - 44, 'МЯУ!?', '#d9b8ff');
+    Sfx.teleport();
+    this.toast(a.name + ' и ' + b.name + ' поменялись местами!');
+    this.pushEvent({ k: 'swap', a: [a.team, a.idx, bx | 0, by | 0], b: [b.team, b.idx, ax | 0, ay | 0] });
   }
 
   /* ---------- КОТАКЛИЗМ (секретное оружие) ----------
@@ -2270,6 +2367,13 @@ class Game {
       this.spawnPuddleAt(p.x, p.y, p.w, p.owner);
       return;
     }
+    if (w.swap) { // квантовый котик (содержимое ящика припасов): менять
+      // некого — котик испаряется безвредным puff (взрыва и кратера нет)
+      this.spawnParticles('puff', p.x, p.y, 6);
+      this.addFloater(p.x, p.y - 30, 'Котик растворился…', '#d9b8ff');
+      Sfx.teleport();
+      return;
+    }
     if (w.boomerang) { // рыбный бумеранг (содержимое ящика припасов): БЕЗ
       // взрыва и кратера — рыба беспорядно хлопает хвостом и отпугивает
       // котов вокруг ящика (лёгкая откидка без урона — как у пузыря, но толчок)
@@ -2534,6 +2638,7 @@ class Game {
     this.state = 'over';
     this.phase = 'over';
     this.aim.charging = false;
+    this.swapPick = null; this.swapPickB = null; // выбор квантового котика с матча не переезжает
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
     Sfx.holeHum(false);
@@ -2762,11 +2867,12 @@ class Game {
   updateCamera(dt) {
     if (this.state === 'menu' || !this.terrain) return;
     if (this.holdT > 0 || this.camFree) return; // камера стоит на месте взрыва
-    /* авиаудар/лава/молния/телепорт/котаклизм: камера следует за прицелом,
+    /* авиаудар/лава/молния/телепорт/котаклизм/квантовый котик: камера следует за прицелом,
        а не за котом — пропорциональная прокрутка карты за мышью: скорость ∝
-       отклонению курсора от центра */
+       отклонению курсора от центра. Котику — обязательно: обмен часто
+       с дальним котом, окно «кот + стрелка» его бы не показало */
     const wAim = WEAPONS[this.selectedWeapon];
-    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport || wAim.meteor) && this.phase === 'aim' && this.canLocalControl()) {
+    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport || wAim.meteor || wAim.swap) && this.phase === 'aim' && this.canLocalControl()) {
       const s = this.cursorNorm();
       if (s) {
         const dz = 0.06;
@@ -2782,10 +2888,12 @@ class Game {
        но ЗАЖАТА — окно кадра всегда содержит кота и стрелку орудия (с
        наконечником; у пулемёта — веер пуль) с запасом, так что стрелки не
        уезжают за край. Балка исключена: её превью и так живёт у курсора.
-       Если камера вне окна (прилетели с полёта/взрыва) — сначала плавно
-       тянем её к окну, прокрутку за мышью в этот кадр не применяем */
+       Квантовый котик исключён: его «прицел» — коты на карте, прокрутка
+       свободная (как у авиаудара). Если камера вне окна (прилетели с
+       полёта/взрыва) — сначала плавно тянем её к окну, прокрутку за мышью
+       в этот кадр не применяем */
     const wSel = WEAPONS[this.selectedWeapon];
-    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor) {
+    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap) {
       const s = this.cursorNorm();
       const c = this.activeCat();
       if (s && c && c.alive) {
@@ -3156,9 +3264,16 @@ class Game {
   }
 
   applySnapshot(m) {
+    const prevTurn = this.turnTeam, prevIdx = this.turnIdx;
     this.wind = m.w;
     this.phase = m.ph;
     this.turnTeam = m.tt; this.turnIdx = m.ti;
+    /* ход сменился — выбор квантового котика не переезжает: nextTurn у гостя
+       локально НЕ вызывается (ходы судит хост), снапшот — единственный
+       источник правды о смене хода для наблюдателя */
+    if ((prevTurn !== this.turnTeam || prevIdx !== this.turnIdx) && (this.swapPick || this.swapPickB)) {
+      this.swapPick = null; this.swapPickB = null;
+    }
     this.timer = m.tl;
     this.pendingOver = m.po;
     // задержка камеры между ходами синхронизируется с хоста: пока hd=1,
@@ -3337,6 +3452,21 @@ class Game {
         this.spawnParticles('puff', e.x, e.y, 10);
         this.particles.push({ kind: 'flash', x: e.x, y: e.y, vx: 0, vy: 0, life: 0, max: 0.25, size: 46, color: '#b7e6ff' });
         Sfx.teleport();
+      } else if (e.k === 'swap') { // квантовый котик: два кота поменялись местами —
+        // позиции снапим СРАЗУ (лерп «выезжал» бы через карту), как у телепорта;
+        // e.a/e.b — ФИНАЛЬНЫЕ позиции [team, idx, x, y]; старый симулятор событие
+        // не шлёт — наблюдателю просто приедут позиции снапшотом
+        const ca = this.catAt(e.a[0], e.a[1]), cb = this.catAt(e.b[0], e.b[1]);
+        if (ca) { ca.x = e.a[2]; ca.y = e.a[3]; ca.tx = e.a[2]; ca.ty = e.a[3]; ca.vx = 0; ca.vy = 0; }
+        if (cb) { cb.x = e.b[2]; cb.y = e.b[3]; cb.tx = e.b[2]; cb.ty = e.b[3]; cb.vx = 0; cb.vy = 0; }
+        this.spawnParticles('puff', e.a[2], e.a[3], 10);
+        this.particles.push({ kind: 'flash', x: e.a[2], y: e.a[3], vx: 0, vy: 0, life: 0, max: 0.25, size: 46, color: '#d9b8ff' });
+        this.spawnParticles('puff', e.b[2], e.b[3], 10);
+        this.particles.push({ kind: 'flash', x: e.b[2], y: e.b[3], vx: 0, vy: 0, life: 0, max: 0.25, size: 46, color: '#d9b8ff' });
+        this.addFloater(e.a[2], e.a[3] - 44, 'МЯУ!?', '#d9b8ff');
+        this.addFloater(e.b[2], e.b[3] - 44, 'МЯУ!?', '#d9b8ff');
+        Sfx.teleport();
+        if (ca && cb) this.toast(ca.name + ' и ' + cb.name + ' поменялись местами!');
       } else if (e.k === 'zap') { // молния: разряд у обеих сторон одинаковой формы (seed)
         this.zaps.push({ x: e.x, y: e.y, t: 0, seed: e.seed });
         this.spawnZapFx(e.x, e.y);
@@ -3372,7 +3502,17 @@ class Game {
         if (m.k === 'fire') {
           if (m.tg && WEAPONS[m.w | 0] && WEAPONS[m.w | 0].pointer) this.pointerAt = { x: m.tg[0], y: m.tg[1] };
           else if (m.tg) this.airTarget = { x: m.tg[0], y: m.tg[1] };
-          this.tryFire(1, (m.a || 0) * Math.PI / 180, m.pw || 0, m.w || 0);
+          /* квантовый котик от гостя без жетона: пара котов прилетает
+             ИНДЕКСАМИ (s1/s2 — позиции могли устареть, а коты узнаются);
+             хост проверяет живость в tryFire и меняет местами сам */
+          const isSwapIn = !!(WEAPONS[m.w | 0] && WEAPONS[m.w | 0].swap && m.s1 && m.s2);
+          if (isSwapIn) {
+            this.swapPick = this.catAt(m.s1[0] | 0, m.s1[1] | 0);
+            this.swapPickB = this.catAt(m.s2[0] | 0, m.s2[1] | 0);
+          }
+          const fired = this.tryFire(1, (m.a || 0) * Math.PI / 180, m.pw || 0, m.w || 0);
+          // отказ на верхних проверках (кот locked, чужой ход…) — пара не висит
+          if (!fired && isSwapIn) { this.swapPick = null; this.swapPickB = null; }
         }
         else if (m.k === 'pt') { // указка гостя: точка едет за его курсором
           if (this.pointer) { this.pointer.tx = m.x | 0; this.pointer.ty = m.y | 0; }
