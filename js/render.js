@@ -28,6 +28,7 @@ Game.prototype.render = function () {
     this.drawCats(ctx);
     this.drawProjectiles(ctx);
     this.drawZaps(ctx);
+    this.drawZapTarget(ctx);
     this.drawAimUI(ctx);
     this.drawBeamPreview(ctx);
     this.drawParticles(ctx);
@@ -173,6 +174,34 @@ Game.prototype.drawZaps = function (ctx) {
     }
     ctx.restore();
   }
+};
+
+/* телеграф зарядки молнии: пульсирующее электрическое кольцо на точке
+   будущего удара — «лёг удар» видно все ZAP_DELAY (рисуют обе стороны:
+   zapPending ставится в tryFire и из события zapWarn). Кольцо РАДИАУСА
+   поражения схлопывается к центру по мере зарядки (t: ZAP_DELAY→0),
+   перекрестие стоит; фаза от this.time — одинакова у обеих сторон и
+   замирает на паузе (прецедент пульсации квантового котика) */
+Game.prototype.drawZapTarget = function (ctx) {
+  const z = this.zapPending;
+  if (!z) return;
+  const zw = WEAPONS.find(q => q.zap);
+  const R = zw ? zw.radius : 78;                    // радиус поражения молнии
+  const k = clamp((z.t || 0) / ZAP_DELAY, 0, 1);    // 1 → 0: зарядка идёт
+  const pulse = 0.5 + 0.5 * Math.sin(this.time * 10); // electric-мерцание
+  ctx.save();
+  // кольцо зоны удара, сжимающееся к перекрестию
+  ctx.strokeStyle = 'rgba(159,208,255,' + (0.35 + 0.4 * pulse).toFixed(3) + ')';
+  ctx.lineWidth = 2 + pulse * 1.5;
+  ctx.beginPath(); ctx.arc(z.x, z.y, 12 + (R - 12) * k, 0, TAU); ctx.stroke();
+  // перекрестие цели
+  ctx.strokeStyle = 'rgba(255,255,255,' + (0.55 + 0.35 * pulse).toFixed(3) + ')';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(z.x - 20, z.y); ctx.lineTo(z.x + 20, z.y);
+  ctx.moveTo(z.x, z.y - 20); ctx.lineTo(z.x, z.y + 20);
+  ctx.stroke();
+  ctx.restore();
 };
 
 /* океан и подземье (задний план): плотная вода в проливах и тёмные пещеры.

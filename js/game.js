@@ -27,6 +27,7 @@ const SNOW_FX = ['#ffffff', '#e8f2ff', '#cfe2f7'];   // снежный ком: �
 const LAND_FX_VY = 260;        // скорость касания земли: тише — пыль и глухой удар не нужны (сполз с камешка беззвучен)
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
+const ZAP_DELAY = 0.5;            // зарядка молнии (сек): после выбора цели камера центрируется на ней, разряд бьёт с задержкой
 const MIMIC_CHANCE = 0.24;        // шанс, что ящик развозки — ящик-мимик (едва заметный зуб на верхнем крае)
 const GOLDEN_CHANCE = 0.12;       // шанс, что ящик развозки — ЗОЛОТОЙ (единственный способ получить секретное оружие; мимиком не бывает)
 const SUPPLY_PLANE_V = 560;       // скорость самолёта развозки (px/с)
@@ -270,6 +271,8 @@ class Game {
     this.weather = 'clear';    // 'clear' | 'rain'
     // визуальные эффекты вне снапшотов: разряды молний, птичьи стайки
     this.zaps = [];            // {x, y, t, seed} — молнии (форма из seed, тает за 0.5 с)
+    this.zapPending = null;    // зарядка молнии: {x, y, t, team, byIdx, wi} — разряд бьёт через ZAP_DELAY с
+                               // (у наблюдателя ставится из события zapWarn — без team/byIdx/wi)
     this.birds = [];           // стайки: {x, y, v, n, ph}
     this.birdT = rand(4, 10);
     // статистика матча: урон/фраги/выстрелы/потери по командам + применения
@@ -292,7 +295,7 @@ class Game {
       : (Math.random() < WEATHER_RAIN_CHANCE ? 'rain' : 'clear');
     Sfx.rain(this.weather === 'rain');
     Sfx.holeHum(false);
-    this.zaps = [];
+    this.zaps = []; this.zapPending = null; // зарядка прошлой партии в новую не переезжает
     this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0], secrets: [0, 0], deaths: [0, 0], causes: {} };
     this._deathSeen = new Set(); // смерти прошлой партии не считаются в новой
     // гость передаёт уже декодированный PNG-ландшафт хоста; иначе генерим из seed
@@ -826,15 +829,19 @@ class Game {
     }
     /* молния: разряд бьёт с неба в цель (airTarget ставит main.js по клику
        либо берём ближайшего врага); ландшафт цел, коты вокруг цели бьются
-       и оглушаются. Мгновенно — фаза flight уходит на затихание как обычно */
+       и оглушаются. УДАР С ЗАДЕРЖКОЙ ZAP_DELAY (zapPending): за это время
+       камера СРАЗУ центрируется на цели (updateCamera), наблюдателю ушло
+       событие zapWarn — выстрел виден до самого разряда; ход не уходит
+       раньше удара (zapPending держит затихание) */
     if (w.zap) {
       const tgt = this.airTarget || this.fallbackAirTarget(team, c);
       this.airTarget = null;
       c.face = tgt.x >= c.x ? 1 : -1;
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
-      this.lightningStrike(tgt.x, tgt.y, w, team, c.idx);
+      this.zapPending = { x: tgt.x, y: tgt.y, team, byIdx: c.idx, wi: weaponIdx, t: ZAP_DELAY };
       this.pushEvent({ k: 'shot', team });
+      this.pushEvent({ k: 'zapWarn', x: tgt.x | 0, y: tgt.y | 0 });
       return true;
     }
     /* телепорт: кот мгновенно переносится к точке на карте (цель — как у
@@ -911,7 +918,8 @@ class Game {
      урон (спад к краю) и оглушение (lockT — управление постоит). Визуал
      (молния из this.zaps) чисто локальный: гостю летит событие {k:'zap'},
      форма разряда детерминирована от seed — у обеих сторон одинаковая.
-     Урон атрибутируется стрелявшей команде (статистика) */
+     Урон атрибутируется стрелявшей команде (статистика). Вызывается НЕ
+     сразу: tryFire ставит zapPending, разряд бьёт через ZAP_DELAY (update) */
   lightningStrike(x, y, w, team, byIdx) {
     const seed = (Math.random() * 1e9) | 0;
     this.zaps.push({ x, y, t: 0, seed });
@@ -1093,6 +1101,19 @@ class Game {
       if (this.zaps[i].t > 0.5) this.zaps.splice(i, 1);
     }
     if (this.state === 'playing') {
+      /* зарядка молнии: отсчёт до разряда (общий для обеих сторон — тикает
+         и у симулятора, и у наблюдателя; бьёт ТОЛЬКО симулятор, наблюдателю
+         разряд прилетит событием zap). Пока зарядка жива: камера центрирована
+         на цели (updateCamera), затихание хода стоит (zapPending в условиях
+         settle) — выстрел бота/соперника виден до самого удара */
+      if (this.zapPending) {
+        this.zapPending.t -= dt;
+        if (this.zapPending.t <= 0) {
+          const z = this.zapPending;
+          this.zapPending = null;
+          if (this.isSim() && z.wi !== undefined) this.lightningStrike(z.x, z.y, WEAPONS[z.wi], z.team, z.byIdx);
+        }
+      }
       // поворот балки крутится и у гостя (превью локальное)
       if (WEAPONS[this.selectedWeapon].build && this.beamSpin) {
         this.beamAng += this.beamSpin * BEAM_ROT * dt;
@@ -1167,7 +1188,7 @@ class Game {
      оружия — у гостя kind пересобирается из таблицы, мусорного индекса там
      быть не должно, но падать из-за звука нельзя) */
   _liveShots() {
-    return this.projectiles.some(p => !(WEAPONS[p.w] && (WEAPONS[p.w].mine || WEAPONS[p.w].cuke || WEAPONS[p.w].spring)) && p.st === 2);
+    return this.projectiles.some(p => !(WEAPONS[p.w] && (WEAPONS[p.w].mine || WEAPONS[p.w].cuke || WEAPONS[p.w].spring) && p.st === 2));
   }
 
   /* Звук супер-жука: луп жужжания (Sfx.bugBuzz) звучит, пока на поле есть
@@ -2094,7 +2115,7 @@ class Game {
     const liveShots = this._liveShots();
     const busyPlanes = this.planes.some(pl => pl.kind !== 'supply');
     if (this.phase === 'flight' && !liveShots &&
-        this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0) {
+        this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0 && !this.zapPending) {
       // всё затихло: камера замирает СРАЗУ на месте последнего удара
       // (иначе в окне settle она уезжала бы к коту), стоит holdT секунд;
       // по истечении passTurn сбрасывает camFree — камера едет к новому коту
@@ -2848,6 +2869,7 @@ class Game {
     this.phase = 'over';
     this.aim.charging = false;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика с матча не переезжает
+    this.zapPending = null; // зарядка молнии с матча не переезжает
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
     Sfx.holeHum(false);
@@ -3076,6 +3098,15 @@ class Game {
   updateCamera(dt) {
     if (this.state === 'menu' || !this.terrain) return;
     if (this.holdT > 0 || this.camFree) return; // камера стоит на месте взрыва
+    /* зарядка молнии: камера СРАЗУ центрируется на точке будущего удара —
+       выстрел виден до разряда (стрелявшему и наблюдателю одинаково:
+       zapPending ставится в tryFire и из события zapWarn). Снап, не лерп:
+       «сразу» — и за 0.5 с зарядки камера уже на месте */
+    if (this.zapPending) {
+      this.cam.x = clamp(this.zapPending.x - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+      this.cam.y = clamp(this.zapPending.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H);
+      return;
+    }
     /* авиаудар/лава/молния/телепорт/котаклизм/квантовый котик: камера следует за прицелом,
        а не за котом — пропорциональная прокрутка карты за мышью: скорость ∝
        отклонению курсора от центра. Котику — обязательно: обмен часто
@@ -3684,6 +3715,11 @@ class Game {
         this.addFloater(e.b[2], e.b[3] - 44, 'МЯУ!?', '#d9b8ff');
         Sfx.teleport();
         if (ca && cb) this.toast(ca.name + ' и ' + cb.name + ' поменялись местами!');
+      } else if (e.k === 'zapWarn') { // молния: выстрел виден до разряда —
+        // камера наблюдателя СРАЗУ центрируется на цели (та же задержка
+        // ZAP_DELAY, что у симулятора; сам разряд прилетит событием zap).
+        // старый клиент событие проигнорирует — разряд покажет как раньше
+        this.zapPending = { x: e.x, y: e.y, t: ZAP_DELAY };
       } else if (e.k === 'zap') { // молния: разряд у обеих сторон одинаковой формы (seed)
         this.zaps.push({ x: e.x, y: e.y, t: 0, seed: e.seed });
         this.spawnZapFx(e.x, e.y);

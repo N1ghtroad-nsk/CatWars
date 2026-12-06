@@ -894,6 +894,7 @@ function backToMenu() {
   Sfx.wind(-1); game._windLvl = -1; // ветер прошлой партии в меню не воет
   game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
   game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
+  game.zapPending = null; // зарядка молнии в меню не тащим
   updateRecordLine(); // серия могла измениться этим матчем
   showScreen('menu');
 }
