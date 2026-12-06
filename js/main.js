@@ -261,6 +261,19 @@ function refreshWeaponBtns() {
 
 /* ---------- HUD ---------- */
 let hudSig = '';
+
+/* Красная вспышка чипа при падении hp («Сочность 9»): если hp упало с прошлой
+   перерисовки, чип получает класс .hurt (CSS-анимация chipHurt — одноразовая)
+   на CHIP_HURT_MS. Класс навешивается ПРИ СБОРКЕ HTML, а не через setTimeout:
+   если окно ещё не истекло, а HUD перерисовался (например, тикнул таймер),
+   новый чип класс сохраняет и вспышка не обрывается; по истечении окна класс
+   уже не навешивается. Урон читается краем глаза на панели команды. HUD
+   DOM-local: в мультиплеере обе стороны вспыхивают своими панелями из одних
+   и тех же данных снапшотов — протокол не тронут */
+const CHIP_HURT_MS = 600; // окно вспышки (CSS-анимация .55 с — с небольшим запасом)
+let hudPrevHp = null;     // hp на прошлой перерисовке (индексация как game.cats)
+let hudHurtUntil = null;  // до какого момента (мс, performance.now) чип держит .hurt
+
 function teamLabel(t) {
   if (t === 0) return '🔴 ' + TEAM_NAMES[0] + (game.names[0] ? ' · ' + game.names[0] : '');
   if (game.mode === 'ai') return '🤖 ' + TEAM_NAMES[1] + ' · боты';
@@ -277,6 +290,20 @@ function updateHUD() {
   ].join('#');
   if (sig === hudSig) return;
   hudSig = sig;
+  const nowMs = performance.now();
+
+  // падение hp с прошлой перерисовки — открыть окно .hurt (вспышка чипа)
+  const nCats = game.cats.length;
+  if (!hudPrevHp || hudPrevHp.length !== nCats) {
+    // первая перерисовка (или состав котов сменился) — запоминаем hp без вспышки
+    hudPrevHp = game.cats.map(c => c.hp);
+    hudHurtUntil = new Array(nCats).fill(0);
+  } else {
+    for (let i = 0; i < nCats; i++) {
+      if (game.cats[i].hp < hudPrevHp[i]) hudHurtUntil[i] = nowMs + CHIP_HURT_MS;
+      hudPrevHp[i] = game.cats[i].hp;
+    }
+  }
 
   els.name0.textContent = teamLabel(0);
   els.name1.textContent = teamLabel(1);
@@ -288,7 +315,8 @@ function updateHUD() {
     for (let i = 0; i < CATS_PER_TEAM; i++) {
       const c = game.catAt(t, i);
       const active = game.state === 'playing' && game.phase !== 'over' && game.turnTeam === t && game.turnIdx === i;
-      const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '');
+      const hurt = nowMs < hudHurtUntil[t * CATS_PER_TEAM + i]; // ударило — вспыхивает красным
+      const cls = 'cat-chip' + (c.alive ? '' : ' dead') + (active ? ' active' : '') + (c.hp <= 30 ? ' low' : c.hp <= 60 ? ' mid' : '') + (hurt ? ' hurt' : '');
       html += '<div class="' + cls + '" title="' + c.name + '">' + (c.alive ? '🐱' : '😿') +
         '<div class="hpbar"><i style="width:' + clamp(c.hp, 0, 100) + '%"></i></div></div>';
     }

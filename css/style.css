@@ -183,6 +183,23 @@ html, body {
 .cat-chip.mid .hpbar i { background: #ffc95c; }
 .cat-chip.low .hpbar i { background: #ff6b6b; }
 
+/* Красная вспышка при падении hp («Сочность 9»): main.js вешает чипу класс
+   .hurt на CHIP_HURT_MS после падения — урон читается краем глаза на панели
+   команды, не глядя на карту. Анимация одноразовая (без infinite): доиграв,
+   чип сам возвращается к обычному виду; по истечении окна класс уже не
+   навешивается. Тряска — transform, поток flex не сдвигает */
+.cat-chip.hurt { animation: chipHurt .55s ease-out; }
+@keyframes chipHurt {
+  0%   { background: #8a2430; border-color: #ff6b6b; box-shadow: 0 0 10px 2px rgba(255, 90, 90, .55); transform: translateX(0); }
+  30%  { transform: translateX(-3px); }
+  55%  { transform: translateX(3px); }
+  80%  { transform: translateX(-2px); }
+  100% { background: #10141f; border-color: #2c3550; box-shadow: 0 0 0 0 rgba(255, 90, 90, 0); transform: translateX(0); }
+}
+/* Добивающий удар: мёртвый чип на миг вспыхивает в полный цвет (кот
+   вспыхивает красным от удара), после снятия класса снова седеет */
+.cat-chip.dead.hurt { filter: none; opacity: 1; }
+
 #turn-box {
   background: rgba(14, 17, 28, .78);
   border: 1px solid #2c3550;
