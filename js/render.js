@@ -558,6 +558,15 @@ Game.prototype.drawCat = function (ctx, c) {
     rcy = -Math.sin(c.recoilA) * 4 * rp;
   }
   ctx.translate(c.x + rcx, c.y + rcy);
+  /* скользкое мыло: кот заваливается на сторону скольжения и побалтывает —
+     как будто теряет лапы под собой (чистый визуал; физика — в game.js).
+     Ось вращения — лапы; угол в мировых координатах (от переворота по face
+     не зависит): едет вправо — заваливается вправо */
+  if (c.slipT > 0 && c.onGround) {
+    ctx.translate(0, 14);
+    ctx.rotate(clamp(c.vx / 900, -0.2, 0.2) + Math.sin(t * 26) * 0.03);
+    ctx.translate(0, -14);
+  }
   if (c.hurtT > 0 && ((t * 18) | 0) % 2 === 0) ctx.globalAlpha = 0.5;
   /* squash & stretch: при приземлении кот приседает (pivot — лапки),
      в быстром падении — вытягивается; анимация делает бой живым */
@@ -616,8 +625,8 @@ Game.prototype.drawCat = function (ctx, c) {
   // Шляпа (косметика): та же функция, что и в превью меню
   drawHatOn(ctx, c.hat, t, hx, hy, teamCol);
 
-  // глаза (спящий кот спит с закрытыми глазами; в панике/от боли — распахнуты)
-  const shock = !!(c.panic || c.hurtT > 0);
+  // глаза (спящий кот спит с закрытыми глазами; в панике/от боли/на мыле — распахнуты)
+  const shock = !!(c.panic || c.hurtT > 0 || c.slipT > 0);
   if (c.blink > 0 || c.sleeping) {
     ctx.strokeStyle = '#33261a'; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(hx - 6, hy - 1); ctx.lineTo(hx - 2, hy - 1); ctx.stroke();
@@ -823,6 +832,25 @@ Game.prototype.drawProjectiles = function (ctx) {
       // клубка, вращение от глобального времени со знаком скорости)
       ctx.rotate((p.t || this.time) * 7 * Math.sign(p.vx || 1));
       this.drawSpring(ctx, p, false);
+      ctx.restore();
+      continue;
+    }
+    if (w.soap && p.st === 2) {
+      // скользкое мыло: холодное пульсирующее кольцо зоны скольжения +
+      // лужа с бруском и восходящими пузырями (пузыри детерминированы от
+      // this.time — одинаковы у обеих сторон, p.t в снапшотах не едет)
+      const pr = 0.5 + 0.5 * Math.sin(this.time * 3.2);
+      ctx.strokeStyle = 'rgba(190,230,255,' + (0.10 + 0.09 * pr).toFixed(3) + ')';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(0, 0, w.zone * (0.95 + 0.05 * pr), 0, TAU); ctx.stroke();
+      this.drawSoap(ctx, p, true);
+      ctx.restore();
+      continue;
+    }
+    if (w.soap) {
+      // мыло в полёте: брусок кувыркается (прецедент клубка), пузыри следом
+      ctx.rotate((p.t || this.time) * 7 * Math.sign(p.vx || 1));
+      this.drawSoap(ctx, p, false);
       ctx.restore();
       continue;
     }
@@ -1165,6 +1193,71 @@ Game.prototype.drawSpring = function (ctx, p, lying) {
   ctx.beginPath(); ctx.ellipse(0, 0, 10, 3.4, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = 'rgba(255,255,255,0.35)';
   ctx.beginPath(); ctx.ellipse(-3, -1, 4, 1.4, -0.3, 0, TAU); ctx.fill();
+  ctx.restore();
+};
+
+/* Скользкое мыло: ВЕКТОРНО (прецедент пружины/жука — эмодзи на canvas часть
+   систем рисует непредсказуемо). Лежащая лужа — бело-голубая пена (два
+   эллипса: кромка и пена) с бликом, в центре брусок мыла с отпечатком лапы,
+   из пены поднимаются пузыри; в полёте — кувыркающийся брусок с пузырями
+   следом. Пузыри детерминированы от this.time (p.t в снапшотах не едет) —
+   одинаковы у симулятора и наблюдателя */
+Game.prototype.drawSoap = function (ctx, p, lying) {
+  if (lying) {
+    // лужа: кромка и пена (два эллипса) + блик, мерцающий от this.time
+    const shim = 0.5 + 0.5 * Math.sin(this.time * 2.2 + p.x * 0.11);
+    ctx.fillStyle = 'rgba(150,195,235,0.4)';
+    ctx.beginPath(); ctx.ellipse(0, 4.5, 30, 7.5, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(242,248,255,0.88)';
+    ctx.beginPath(); ctx.ellipse(0, 3.5, 26, 6, 0, 0, TAU); ctx.fill();
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.45 + 0.35 * shim).toFixed(2) + ')';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.ellipse(-7, 2.5, 9, 2.2, -0.12, 0, TAU); ctx.stroke();
+    // брусок мыла в центре лужи
+    this._soapBar(ctx, 1, -2, 0);
+    // пузыри, поднимающиеся из пены (фаза от x лужи — у обеих сторон одинакова)
+    for (let k = 0; k < 3; k++) {
+      const ph = (this.time * 0.45 + k * 0.37 + p.x * 0.013) % 1;
+      const bx = -15 + k * 14 + Math.sin(this.time * 2 + k * 2.1) * 3;
+      const by = -3 - ph * 22;
+      ctx.fillStyle = 'rgba(235,245,255,' + (0.65 * (1 - ph)).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(bx, by, 1.6 + k * 0.7, 0, TAU); ctx.fill();
+    }
+  } else {
+    this._soapBar(ctx, 0, 0, 0);
+    // пузыри-хвост за кувыркающимся бруском
+    for (let k = 0; k < 3; k++) {
+      const ph = (this.time * 1.7 + k * 0.33) % 1;
+      ctx.fillStyle = 'rgba(235,245,255,' + (0.5 * (1 - ph)).toFixed(2) + ')';
+      ctx.beginPath();
+      ctx.arc(-11 - ph * 15, (k - 1) * 4.5 + Math.sin(this.time * 6 + k * 2.4) * 2, 1.4 + ph * 1.8, 0, TAU);
+      ctx.fill();
+    }
+  }
+};
+
+/* брусок мыла: скруглённый белок с бликом и отпечатком лапы (подушечка +
+   три пальца) — «кошачья» подпись на общем виде бруска */
+Game.prototype._soapBar = function (ctx, x, y, rot) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rot);
+  ctx.fillStyle = '#f4f9ff';
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(-9, -5.5, 18, 11, 4);
+  else ctx.rect(-9, -5.5, 18, 11);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(140,175,210,0.85)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(255,255,255,0.95)';
+  ctx.beginPath(); ctx.ellipse(-3.5, -2.6, 3.8, 1.5, -0.25, 0, TAU); ctx.fill();
+  // отпечаток лапы
+  ctx.fillStyle = 'rgba(150,185,220,0.8)';
+  ctx.beginPath(); ctx.ellipse(1.5, 1.8, 2.6, 2.0, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(-1.4, -0.8, 0.9, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(1.5, -1.4, 0.9, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.arc(4.4, -0.8, 0.9, 0, TAU); ctx.fill();
   ctx.restore();
 };
 

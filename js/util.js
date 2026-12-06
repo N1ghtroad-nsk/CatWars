@@ -656,6 +656,49 @@ const Sfx = {
     o.stop(t0 + 0.62); lfo.stop(t0 + 0.62);
   },
 
+  /* «Скользкое мыло»: скрип кота, потерявшего лапы — визгливый «скри-ич»
+     (высокий треугольный тон съезжает вниз с завывающим вибрато) поверх
+     короткого юза (шум через полосовой фильтр, сползающий вниз). Разовый
+     (~0.4 с), тихий; играет симулятор в slipCat, наблюдатель — из события
+     'slip' снапшота */
+  slip() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    // визг: высокий тон съезжает вниз с завыванием (вибрато 21 Гц затухает)
+    const o = this.ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(1500, t0);
+    o.frequency.exponentialRampToValueAtTime(520, t0 + 0.16);
+    o.frequency.exponentialRampToValueAtTime(880, t0 + 0.24);
+    o.frequency.exponentialRampToValueAtTime(300, t0 + 0.38);
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine'; lfo.frequency.value = 21;
+    const lfoG = this.ctx.createGain();
+    lfoG.gain.setValueAtTime(160, t0);
+    lfoG.gain.exponentialRampToValueAtTime(20, t0 + 0.38);
+    lfo.connect(lfoG); lfoG.connect(o.frequency);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.13, t0 + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.4);
+    o.connect(g); g.connect(this.master);
+    o.start(t0); lfo.start(t0);
+    o.stop(t0 + 0.42); lfo.stop(t0 + 0.42);
+    // юз: сухой шум «скользящих» лап (полосовой фильтр сползает вниз)
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.Q.value = 1.6;
+    f.frequency.setValueAtTime(2600, t0);
+    f.frequency.exponentialRampToValueAtTime(900, t0 + 0.3);
+    const g2 = this.ctx.createGain();
+    g2.gain.setValueAtTime(0.0001, t0);
+    g2.gain.exponentialRampToValueAtTime(0.07, t0 + 0.03);
+    g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.32);
+    src.connect(f); f.connect(g2); g2.connect(this.master);
+    src.start(t0); src.stop(t0 + 0.34);
+  },
+
   // Молния: электрический треск + раскат грома
   zap() {
     if (!this.ensure() || this.muted) return;

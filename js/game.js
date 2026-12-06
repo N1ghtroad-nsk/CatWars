@@ -14,6 +14,14 @@ const JUMP_VY = -430;
 const COYOTE_T = 0.12;         // льгота прыжка после схода с края/склона (сек)
 const JUMP_BUF_T = 0.15;       // буфер нажатия: прыжок чуть раньше приземления тоже засчитается
 const SLIDE_FRICTION = 6;      // трение о землю (1/сек): инерция откидки гасится, а не уводит через уровень
+/* Скользкое мыло: кот на мыльной луже теряет сцепление — трение становится
+   долей SLIDE_FRICTION, управление — долей лерпа applyCatControl; slipT
+   держится ещё немного после выхода из лужи (кот доезжает по инерции) */
+const SLIP_T = 0.4;            // сколько сек кот ещё «скользит» после выхода из мыльной лужи
+const SLIP_FRICTION_K = 0.16;  // трение на мыле: доля SLIDE_FRICTION (кот едет по инерции)
+const SLIP_CONTROL_K = 0.3;    // управление на мыле: доля скорости лерпа applyCatControl
+const SLIP_CD = 1.2;           // кулдаун юза/звука «Скользко!» на кота (сек)
+const SOAP_FOAM = ['#ffffff', '#dce8ff', '#eef4ff']; // пена мыльной лужи (палитра частиц)
 const LAND_FX_VY = 260;        // скорость касания земли: тише — пыль и глухой удар не нужны (сполз с камешка беззвучен)
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
@@ -142,6 +150,11 @@ class Cat {
     this.poisonDmg = 0;
     this.poisonBy = -1;
     this.poisonByIdx = -1;
+    /* скользкое мыло: сколько сек кот ещё «скользит» (трение почти нулевое,
+       управление слабое — физика в updateCats/applyCatControl) и кулдаун
+       юза/звука «Скользко!» на кота */
+    this.slipT = 0;
+    this.slipCdT = 0;
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -398,11 +411,12 @@ class Game {
     // переход хода: камера больше не держит место взрыва — новый ход
     // начинается с камеры на активном коте (или за самолётом развозки)
     this.camFree = false;
-    // огурцы и пружины стареют с ходами: черствеют/оседают и исчезают, пока лежат
+    // огурцы, пружины и мыло стареют с ходами: черствеют/оседают/растекаются
+    // и исчезают, пока лежат
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      if ((WEAPONS[p.w].cuke || WEAPONS[p.w].spring) && p.st === 2 && --p.fuse <= 0) {
-        this.spawnParticles('puff', p.x, p.y, 3);
+      if ((WEAPONS[p.w].cuke || WEAPONS[p.w].spring || WEAPONS[p.w].soap) && p.st === 2 && --p.fuse <= 0) {
+        this.spawnParticles('puff', p.x, p.y, 3, WEAPONS[p.w].soap ? SOAP_FOAM : undefined);
         this.projectiles.splice(i, 1);
       }
     }
@@ -1008,12 +1022,12 @@ class Game {
     Sfx.wind(lv, pan, boost);
   }
 
-  /* Живые снаряды в воздухе: все, кроме лежащих мин/огурцов/пружин (то же
-     условие, что ждёт затихания хода; guard на неизвестный индекс оружия —
-     у гостя kind пересобирается из таблицы, мусорного индекса там быть не
-     должно, но падать из-за звука нельзя) */
+  /* Живые снаряды в воздухе: все, кроме лежащих мин/огурцов/пружин/луж мыла
+     (то же условие, что ждёт затихания хода; guard на неизвестный индекс
+     оружия — у гостя kind пересобирается из таблицы, мусорного индекса там
+     быть не должно, но падать из-за звука нельзя) */
   _liveShots() {
-    return this.projectiles.some(p => !(WEAPONS[p.w] && (WEAPONS[p.w].mine || WEAPONS[p.w].cuke || WEAPONS[p.w].spring) && p.st === 2));
+    return this.projectiles.some(p => !(WEAPONS[p.w] && (WEAPONS[p.w].mine || WEAPONS[p.w].cuke || WEAPONS[p.w].spring || WEAPONS[p.w].soap) && p.st === 2));
   }
 
   /* Звук супер-жука: луп жужжания (Sfx.bugBuzz) звучит, пока на поле есть
@@ -1129,7 +1143,13 @@ class Game {
       else { dir = this.net.guestDir; jump = this.net.guestJump; } // guestDir — запасной путь (жетон вернулся хосту)
     }
     if (c.lockT > 0) { dir = 0; jump = false; }
-    c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, (c.onGround ? 10 : 3) * dt);
+    /* скользкое мыло: кот почти не слушается — слабая доводка к нажатию,
+       а без нажатия скользит по инерции (трение на мыле тоже почти нулевое) */
+    if (c.slipT > 0 && c.onGround) {
+      if (dir !== 0) c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, 10 * SLIP_CONTROL_K * dt);
+    } else {
+      c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, (c.onGround ? 10 : 3) * dt);
+    }
     if (dir !== 0) c.face = dir;
     // буфер нажатия + coyote time: на склоне кот часто «микро-в воздухе»,
     // и прежнее «if (jump && c.onGround)» съедало нажатие — прыжок срывался
@@ -1150,6 +1170,8 @@ class Game {
       /* «боль» затухает и у мёртвого кота: виньетка добивающего удара
          (и утонувшего) вспыхивает и плавно гаснет, а не висит вечно */
       c.hurtT = Math.max(0, c.hurtT - dt);
+      c.slipT = Math.max(0, c.slipT - dt);       // мыло: скользкость тает
+      c.slipCdT = Math.max(0, c.slipCdT - dt);   // кулдаун юза «Скользко!»
       if (!c.alive) continue;
       // паника от огурца: бежит прочь от точки, не думая о прыжках и воде
       if (c.panic) {
@@ -1249,10 +1271,12 @@ class Game {
 
       // трение о землю: гасит инерцию (откидка взрыва, перенос пузырём).
       // Вне фазы прицела vx кота никто не затухает — без трения его уводило
-      // скольжением через весь уровень до самой стены
+      // скольжением через весь уровень до самой стены. На мыле трение почти
+      // нулевое: кот едет по инерции (и обнуление «тише 5» не действует)
       if (c.onGround && !(this.phase === 'aim' && this.activeCat() === c)) {
-        c.vx *= Math.max(0, 1 - SLIDE_FRICTION * dt);
-        if (Math.abs(c.vx) < 5) c.vx = 0;
+        const fr = c.slipT > 0 ? SLIDE_FRICTION * SLIP_FRICTION_K : SLIDE_FRICTION;
+        c.vx *= Math.max(0, 1 - fr * dt);
+        if (c.slipT <= 0 && Math.abs(c.vx) < 5) c.vx = 0;
       }
 
       // пыль из-под лап: бегущий по земле кот слегка поднимает пыльцу —
@@ -1260,11 +1284,12 @@ class Game {
       if (c.onGround && Math.abs(c.vx) > 70 && !c.sleeping) {
         c.stepT -= dt;
         if (c.stepT <= 0) {
-          c.stepT = 0.16;
+          c.stepT = c.slipT > 0 ? 0.08 : 0.16; // на мыле юз чаще — пена из-под лап
           this.particles.push({
             kind: 'puff', x: c.x - c.face * 7, y: c.y + c.r - 2,
             vx: -c.face * rand(14, 36), vy: rand(-26, -6),
-            life: 0, max: rand(0.3, 0.5), size: rand(2.5, 4.5), color: '#c9b28c',
+            life: 0, max: rand(0.3, 0.5), size: rand(2.5, 4.5),
+            color: c.slipT > 0 ? pick(SOAP_FOAM) : '#c9b28c', // на мыле — пена, а не пыль
           });
         }
       } else c.stepT = 0;
@@ -1452,7 +1477,12 @@ class Game {
       if (w.mine && p.st === 2) {
         if (p.grace > 0) p.grace -= dt;
         let boom = false;
-        if (p.grace <= 0) {
+        /* !> вместо <=: grace в снапшоты НЕ едет — у мины, прилетевшей
+           снапшотом, поля нет, и undefined <= 0 — false (мина была бы
+           бездейственна на машине-получателе весь ход). Нет grace — значит,
+           он истёк: передозащита коротка (0.4 с) и спасает бросившего
+           только на его же машине — там grace и так на месте */
+        if (!(p.grace > 0)) {
           for (const c of this.cats) {
             if (c.alive && dist(p.x, p.y, c.x, c.y) < w.triggerR) { boom = true; break; }
           }
@@ -1489,6 +1519,23 @@ class Game {
           if (hit) { this.triggerSpringAt(p.x, p.y, w); dead = true; }
         }
         if (dead) this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      /* мыло лежит и разливает скользкую лужу: ЛЮБОЙ кот, СТОЯЩИЙ на земле
+         в зоне, теряет сцепление (slipCat — юз, пена, скрип, событие 'slip').
+         В отличие от огурца/пружины, лужа от касания НЕ исчезает — она стареет
+         в passTurn как огурец; из пены поднимаются мыльные пузыри (чисто
+         визуальные, вероятностные — по сети ничего не едет) */
+      if (w.soap && p.st === 2) {
+        if (p.grace > 0) p.grace -= dt;
+        else {
+          for (const c of this.cats) {
+            if (!c.alive || !c.onGround) continue;
+            if (dist(p.x, p.y, c.x, c.y) < w.zone) this.slipCat(c);
+          }
+        }
+        if (Math.random() < dt * 3) this.spawnParticles('puff', p.x + rand(-22, 22), p.y - 2, 1, SOAP_FOAM);
         continue;
       }
 
@@ -1705,8 +1752,8 @@ class Game {
           } else p.y = ny;
           if (bounced && speed > 120) { Sfx.bounce(); this.spawnParticles('puff', p.x, p.y, 2); }
           if (p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8)) p.vx *= Math.max(0, 1 - 2.2 * sdt);
-          // отскакал(а) пару раз и затихла — мина (огурец или пружина) ложится на землю
-          if ((w.mine || w.cuke || w.spring) && !p.st && p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8) && Math.abs(p.vx) < 150) {
+          // отскакал(а) пару раз и затихло — мина (огурец, пружина или мыло) ложится на землю
+          if ((w.mine || w.cuke || w.spring || w.soap) && !p.st && p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8) && Math.abs(p.vx) < 150) {
             this.armMine(p, w); stop = true;
           }
         } else {
@@ -1804,6 +1851,12 @@ class Game {
     p.grace = 0.4; // передозащита: не взрывается в ту же миллисекунду, как лёг
     if (w.cuke) p.fuse = 5; // огурец: fuse — счётчик оставшихся ходов (5)
     if (w.spring) p.fuse = 4; // пружина: fuse — счётчик оставшихся ходов (4)
+    if (w.soap) { // мыло: лужа живёт 5 ходов; вместо земли — пена и жидкий «шлёп»
+      p.fuse = 5;
+      this.spawnParticles('puff', p.x, p.y + 2, 6, SOAP_FOAM);
+      Sfx.splash();
+      return;
+    }
     this.spawnParticles('dirt', p.x, p.y + 4, 5);
     Sfx.bounce();
   }
@@ -1949,6 +2002,42 @@ class Game {
     }
   }
 
+  /* кот наступил на мыло: сцепление потеряно. Свежее касание (slipT было 0):
+     пена из-под лап, а если кулдаун вышел — комичный юз (инерция чуть
+     усиливается лёгким случайным доводом), флоатер «Скользко!», скрипучий
+     звук и событие 'slip' наблюдателю. Сон НЕ снимается (валерьянка будится
+     только уроном). Пока кот в зоне, slipT обновляется; после выхода ещё
+     держится SLIP_T секунд — кот доезжает по инерции. Вызывается ТОЛЬКО
+     симулятором (ветка st=2 в updateProjectiles) */
+  slipCat(c) {
+    const fresh = c.slipT <= 0;
+    c.slipT = Math.max(c.slipT, SLIP_T);
+    if (!fresh) return;
+    this.spawnParticles('puff', c.x, c.y + c.r - 3, 5, SOAP_FOAM);
+    if (c.slipCdT > 0) return; // юз/звук — не чаще раза в SLIP_CD секунд
+    c.slipCdT = SLIP_CD;
+    c.vx = c.vx * 1.15 + rand(-45, 45); // сцепления нет: инерция несёт кота
+    this.addFloater(c.x, c.y - 34, 'Скользко!', '#bfe9ff');
+    Sfx.slip();
+    this.pushEvent({ k: 'slip', team: c.team, idx: c.idx });
+  }
+
+  /* мыло лопнуло (прямое попадание в кота или содержимое ящика припасов —
+     impactProjectile): на месте разливается скользкая лужа. Лужа — обычный
+     снаряд в лежащем состоянии (st=2): стареет в passTurn как огурец, ход и
+     камеру не держит. grace — передозащита: кот, которого сбил брусок, имеет
+     шанс шагнуть с пены. Вызывается ТОЛЬКО симулятором; наблюдателю лужа
+     приходит снапшотом */
+  spawnPuddleAt(x, y, wi, owner) {
+    const w = WEAPONS[wi];
+    const fp = { kind: w.key, w: wi, x: x, y: y, vx: 0, vy: 0, owner: owner | 0, t: 0, st: 2, fuse: 5, grace: 0.4 };
+    const gy = this.terrain.groundY(x, y, 30);
+    if (gy !== null) fp.y = gy - 4;
+    this.projectiles.push(fp);
+    this.spawnParticles('puff', x, y, 6, SOAP_FOAM);
+    Sfx.splash();
+  }
+
   /* мятный шарик / пузырь / чёрная дыра якорятся и включают поле */
   armField(p, w) {
     p.st = 3;
@@ -2080,6 +2169,11 @@ class Game {
       this.triggerSpringAt(p.x, p.y, w);
       return;
     }
+    if (w.soap) { // мыло: ХЛОП — без взрыва и кратера; на месте разливается
+      // скользкая лужа (содержимое ящика припасов или прямое попадание в кота)
+      this.spawnPuddleAt(p.x, p.y, p.w, p.owner);
+      return;
+    }
     if (w.plane) { // бомба самолёта
       this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }), knockAng, p.owner, p.ownerIdx);
       return;
@@ -2157,10 +2251,11 @@ class Game {
         c.onGround = false;
       }
     }
-    /* лежащую мину откидывает взрывной волной */
+    /* лежащую мину (огурец или мыло) откидывает взрывной волной: брусок
+       скользит прочь и снова ложится — лужа оказывается на новом месте */
     for (const p of this.projectiles) {
       const pw = WEAPONS[p.w];
-      if ((!pw.mine && !pw.cuke) || p.st !== 2) continue;
+      if ((!pw.mine && !pw.cuke && !pw.soap) || p.st !== 2) continue;
       const d = dist(x, y, p.x, p.y);
       const reach = w.radius + 60;
       if (d > reach) continue;
@@ -2632,7 +2727,7 @@ class Game {
         // иначе за последним ЛЕТЯЩИМ снарядом; лежащая мина камеру не удерживает
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
           const q = this.projectiles[i];
-          if ((WEAPONS[q.w].mine || WEAPONS[q.w].cuke || WEAPONS[q.w].spring) && q.st === 2) continue;
+          if ((WEAPONS[q.w].mine || WEAPONS[q.w].cuke || WEAPONS[q.w].spring || WEAPONS[q.w].soap) && q.st === 2) continue;
           f = q; break;
         }
         f = f || this.activeCat();
@@ -3137,6 +3232,11 @@ class Game {
         // (подброс котов прилетит снапшотом — лерп поедет вверх сам)
         Sfx.springBoing();
         this.spawnParticles('spark', e.x, e.y - 6, 8);
+      } else if (e.k === 'slip') { // скользкое мыло: скрип и «Скользко!» слышит
+        // и видит наблюдатель (сам кот скользит по снапшоту — лерп поедет сам)
+        Sfx.slip();
+        const c = this.catAt(e.team, e.idx);
+        if (c) this.addFloater(c.x, c.y - 34, 'Скользко!', '#bfe9ff');
       }
     }
     if (burns.length) this.toast(this._burnToastText(burns));
