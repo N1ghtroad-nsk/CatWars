@@ -29,6 +29,9 @@ const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
 const MIMIC_CHANCE = 0.24;        // шанс, что ящик развозки — ящик-мимик (едва заметный зуб на верхнем крае)
 const GOLDEN_CHANCE = 0.12;       // шанс, что ящик развозки — ЗОЛОТОЙ (единственный способ получить секретное оружие; мимиком не бывает)
+const SUPPLY_PLANE_V = 560;       // скорость самолёта развозки (px/с)
+const SUPPLY_FLY_T = 2;           // время полёта от рождения до точки сброса (сек): камера успевает показать весь полёт
+const SUPPLY_CAT_GAP = 60;        // точка сброса не ближе этого к живому коту (px): ящик не падает на кота
 const WEATHER_RAIN_CHANCE = 0.3;  // шанс дождя на матч (передаётся гостю в start-сообщении)
 const WIND_MAX = 3;               // максимальная сила ветра (nextTurn рандомит в ±WIND_MAX)
 const TRAIL_SPEED = 240;          // минимальная скорость снаряда для «хвоста кометы» (px/с)
@@ -465,26 +468,41 @@ class Game {
 
   spawnSupplyPlane() {
     const dir = Math.random() < 0.5 ? 1 : -1;
-    // случайная точка сброса: стараемся над сушей (surfaceY есть только у
-    // сгенерированной карты — хост генерит всегда); не вышло — любой x,
-    // ящик в море утонет
-    let dropX = rand(200, WORLD_W - 200);
-    const sy = this.terrain.surfaceY;
-    if (sy && sy.length) {
-      for (let k = 0; k < 6; k++) {
-        const x = rand(200, WORLD_W - 200) | 0;
-        if (sy[x] !== undefined && sy[x] < OCEAN_Y - 30) { dropX = x; break; }
-      }
-    }
+    const dropX = this.pickSupplyDropX();
+    /* самолёт рождается в SUPPLY_FLY_T секундах полёта от точки сброса
+       (скорость SUPPLY_PLANE_V): до ящика камера успевает показать весь полёт.
+       У края карты рождение может уйти за край — самолёт просто влетит в кадр */
     this.planes.push({
       kind: 'supply', w: -1, dir,
-      x: dir > 0 ? -220 : WORLD_W + 220,
-      y: rand(130, 230), vx: dir * 560, t: 0, done: 0, // прям быстро: фаза припасов короткая
+      x: dropX - dir * SUPPLY_PLANE_V * SUPPLY_FLY_T,
+      y: rand(130, 230), vx: dir * SUPPLY_PLANE_V, t: 0, done: 0,
       drops: [dropX],
     });
     Sfx.planeHum(true);
     this.toast('Самолёт припасов в пути — сейчас сбросит ящик');
     this.pushEvent({ k: 'supply' }); // гостю тоже сказать
+  }
+
+  /* точка сброса: сухая земля (верх колонки над водой) и НЕ под живым котом —
+     в фазе развозки коты не ходят, значит позиции на момент выбора и есть
+     место приземления. Не нашли за попытки — ослабляем проверку на котов,
+     крайний случай — любой x (ящик в море утонет, как и раньше) */
+  pickSupplyDropX() {
+    const sy = this.terrain.surfaceY;   // есть только у сгенерированной карты (хост генерит всегда)
+    const dry = x => !!(sy && sy.length && sy[x] !== undefined && sy[x] < OCEAN_Y - 30);
+    const clear = x => {
+      for (const c of this.cats) if (c.alive && Math.abs(c.x - x) < SUPPLY_CAT_GAP) return false;
+      return true;
+    };
+    for (let k = 0; k < 40; k++) {
+      const x = rand(200, WORLD_W - 200) | 0;
+      if (dry(x) && clear(x)) return x;
+    }
+    for (let k = 0; k < 40; k++) {
+      const x = rand(200, WORLD_W - 200) | 0;
+      if (dry(x)) return x;
+    }
+    return rand(200, WORLD_W - 200) | 0;
   }
 
   /* ящик с патронами: падает, ложится на землю, подобран котом касанием */
@@ -509,13 +527,13 @@ class Game {
           }
           if (this.terrain.isSolid(cr.x, cr.y + 12) || this.terrain.isSolid(cr.x, cr.y + 6)) {
             cr.landed = true; cr.vy = 0;
-            this.crateCamT = 1.6; // камера задержится на ящике, чтобы найти его
+            this.crateCamT = 1.0; // камеру ещё секунду держит на ящике — игроки его находят
             this.spawnParticles('dirt', cr.x, cr.y + 10, 4);
             Sfx.bounce();
             // золотой ящик приземляется с интригой — что внутри, узнают из тоста подбора
             this.toast(cr.golden ? 'Приземлился ЗОЛОТОЙ ящик — что внутри?' : 'Ящик с патронами приземлился!');
             this.pushEvent({ k: 'crateLand', g: cr.golden ? 1 : 0 });
-            if (this.phase === 'supply') this.supplyEndT = 1.3;
+            if (this.phase === 'supply') this.supplyEndT = 1.0; // секунда показа — и ход котам
             break;
           }
         }
@@ -2468,7 +2486,10 @@ class Game {
         }
         pl.done++;
       }
-      if (pl.done >= pl.drops.length && (pl.x < -300 || pl.x > WORLD_W + 300)) {
+      /* после сброса самолёт удаляем, как только он вышел из вида камеры
+         (ждать улёта за край карты незачем): гул гаснет вместе с ним */
+      if (pl.done >= pl.drops.length &&
+          (pl.x < this.cam.x - 120 || pl.x > this.cam.x + VIEW_W + 120)) {
         this.planes.splice(i, 1);
         if (!this.planes.length) Sfx.planeHum(false);
       }
@@ -3510,7 +3531,7 @@ class Game {
     // шлёт — у наблюдателя просто нет слоёв)
     this.slips = (m.sl || []).map(a => ({ x: a[0], y: a[1], seed: a[2], prof: this.terrain.slipProfile(a[2], soapSpread()) }));
     for (let i = 0; i < this.crates.length; i++) {
-      if (this.crates[i].landed && !(prevCrates[i] && prevCrates[i].landed)) { this.crateCamT = 1.6; break; }
+      if (this.crates[i].landed && !(prevCrates[i] && prevCrates[i].landed)) { this.crateCamT = 1.0; break; }
     }
     // точка указки: гость не симулирует, а лерпит к позиции из снапшота
     if (m.pt) {
