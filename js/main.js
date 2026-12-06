@@ -20,6 +20,7 @@ const els = {
   joinBox: $('join-box'), joinStatus: $('join-status'),
   roomCode: $('room-code'), lobbyStatus: $('lobby-status'),
   goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'), goStats: $('go-stats'),
+  goCats: $('go-cats'),
   goRecord: $('go-record'), recordText: $('record-text'), btnRecReset: $('btn-rec-reset'),
   btnRematch: $('btn-rematch'),
 };
@@ -479,11 +480,40 @@ function deathCauseLabel(code) {
   return '';
 }
 
-/* экранирование текста для HTML-атрибутов: имена котов — свободный ввод
-   игрока, кавычка раньше времени закрыла бы title */
+/* экранирование текста для HTML: имена котов — свободный ввод игрока,
+   кавычка/угловая скобка раньше времени закрыла бы атрибут или тег
+   (годится и для текстовых узлов — экранируются & < > ") */
 function escAttr(s) {
   return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
     .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+/* «Коты» финального экрана — разбивка «кто чем закончил» ПО КАЖДОМУ коту:
+   выживший — с остатком hp (🐱 — ❤️ N), павший — с причиной (😿 — 💥 Взрыв /
+   🔥 Лава / …). deathCause лежит у кота ЛОКАЛЬНО у обеих сторон (симулятор
+   ставит его в damageCat/падении/утоплении, наблюдатель — из того же события
+   'die'), поэтому разбивка одинакова у хост и гостя — протокол не тронут.
+   Имена (в т.ч. ввод игрока) экранируются. Пустой состав → '' (блок скроется) */
+function rosterHtml() {
+  if (!game.cats || !game.cats.length) return '';
+  let html = '<div class="roster-grid">';
+  for (let t = 0; t < 2; t++) {
+    html += '<div class="roster-team"><div class="roster-head">' + escAttr(teamLabel(t)) + '</div>';
+    for (let i = 0; i < CATS_PER_TEAM; i++) {
+      const c = game.catAt(t, i);
+      if (!c) continue;
+      let row;
+      if (c.alive) {
+        row = '🐱 ' + escAttr(c.name) + ' — ❤️ ' + Math.max(0, Math.round(c.hp));
+      } else {
+        const dl = deathCauseLabel(c.deathCause); // неизвестный код → просто имя
+        row = '😿 ' + escAttr(c.name) + (dl ? ' — ' + dl : '');
+      }
+      html += '<div class="roster-row' + (c.alive ? '' : ' dead') + '">' + row + '</div>';
+    }
+    html += '</div>';
+  }
+  return html + '</div>';
 }
 
 game.onOver = winner => {
@@ -505,6 +535,10 @@ game.onOver = winner => {
   } else {
     els.goStats.innerHTML = '';
   }
+  // «Коты»: чем закончил каждый — выжившие с hp, павшие с причиной
+  const roster = rosterHtml();
+  els.goCats.innerHTML = roster;
+  els.goCats.classList.toggle('hidden', !roster);
   // личный рекорд серии: обновляем и показываем на финальном экране
   const recWin = recordMatchResult(winner);
   els.goRecord.textContent = recWin === null ? '' :

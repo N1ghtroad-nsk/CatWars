@@ -380,6 +380,42 @@ html, body {
   margin-bottom: 14px;
 }
 
+/* ---------- «Коты» на финальном экране: чем закончил каждый ----------
+   две командные колонки (на узком экране складываются в одну — auto-fit);
+   мёртвые коты приглушены, живые — в полный цвет */
+.go-cats { margin-bottom: 14px; }
+.roster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  text-align: left;
+}
+.roster-team {
+  background: rgba(16, 20, 31, .55);
+  border: 1px solid #2c3550;
+  border-radius: 10px;
+  padding: 8px 12px 10px;
+}
+.roster-head {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: .4px;
+  color: #9aa5c0;
+  margin-bottom: 6px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.roster-row {
+  font-size: 13px;
+  line-height: 1.7;
+  color: #eef1f8;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.roster-row.dead { color: #79809a; }
+
 /* ---------- серия матчей (рекорд побед/поражений) ---------- */
 .record-line {
   display: flex;
