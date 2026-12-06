@@ -807,6 +807,25 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
+    if (w.spring && p.st === 2) {
+      // пружина: тусклое тёплое кольцо зоны подброса + сжатая пружина,
+      // которая едва заметно «дрожит» в ожидании
+      const pr = 0.5 + 0.5 * Math.sin(this.time * 3);
+      ctx.strokeStyle = 'rgba(255,215,110,' + (0.09 + 0.08 * pr).toFixed(3) + ')';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(0, 0, w.triggerR * (0.96 + 0.04 * pr), 0, TAU); ctx.stroke();
+      this.drawSpring(ctx, p, true);
+      ctx.restore();
+      continue;
+    }
+    if (w.spring) {
+      // пружина в полёте: кувыркается (p.t в снапшотах не едет — как у
+      // клубка, вращение от глобального времени со знаком скорости)
+      ctx.rotate((p.t || this.time) * 7 * Math.sign(p.vx || 1));
+      this.drawSpring(ctx, p, false);
+      ctx.restore();
+      continue;
+    }
     if (w.mine && p.st === 2) {
       ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('💣', 0, 0);
@@ -1112,6 +1131,41 @@ Game.prototype.drawNest = function (ctx, p) {
   const gl = 0.5 + 0.5 * Math.sin(this.time * 9);
   ctx.fillStyle = 'rgba(255,207,63,' + (0.25 + 0.35 * gl).toFixed(3) + ')';
   ctx.beginPath(); ctx.ellipse(0, 4.5, 1.8, 1.1, 0, 0, TAU); ctx.fill();
+};
+
+/* «Пружина»: игрушечная пружина — деревянное основание, стальной витой
+   винт (зигзаг) и красная верхняя площадка. Лежащая (lying) — сжатая и
+   чуть дрожжит в ожидании; в полёте крутится (поворот делает вызывающий —
+   как у клубка). Вызывается уже в транслейте снаряда — не транслируем! */
+Game.prototype.drawSpring = function (ctx, p, lying) {
+  const h = lying ? 11 : 17; // высота винта: лёжа сжата, в полёте растянута
+  const wob = lying ? Math.sin(this.time * 2.6 + p.x * 0.13) * 0.7 : 0;
+  // деревянное основание (двойной эллипс — верх и тень)
+  ctx.fillStyle = '#6e4623';
+  ctx.beginPath(); ctx.ellipse(0, 9.2, 11, 2.4, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#8a5a33';
+  ctx.beginPath(); ctx.ellipse(0, 7.8, 11, 3.2, 0, 0, TAU); ctx.fill();
+  // стальной винт: зигзаг от основания к верхней площадке
+  ctx.strokeStyle = '#c8d2e0';
+  ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-7, 6.5);
+  for (let k = 0; k < 3; k++) {
+    const ya = 6.5 - h * (2 * k + 1) / 6;
+    const yb = 6.5 - h * (2 * k + 2) / 6;
+    ctx.lineTo(7 + (k % 2 ? -wob : wob) * 0.5, ya);
+    ctx.lineTo(-7 + (k % 2 ? wob : -wob) * 0.5, yb);
+  }
+  ctx.stroke();
+  // красная площадка (с лёгким перекосом вместе с дрожью)
+  ctx.save();
+  ctx.translate(wob * 0.6, 6 - h);
+  ctx.rotate(wob * 0.035);
+  ctx.fillStyle = '#d9576a';
+  ctx.beginPath(); ctx.ellipse(0, 0, 10, 3.4, 0, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.35)';
+  ctx.beginPath(); ctx.ellipse(-3, -1, 4, 1.4, -0.3, 0, TAU); ctx.fill();
+  ctx.restore();
 };
 
 /* самолёт авиаудара: cartoon-борт с котом-пилотом и винтом */

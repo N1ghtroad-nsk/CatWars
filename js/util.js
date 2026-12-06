@@ -621,6 +621,41 @@ const Sfx = {
     o1.stop(t0 + 0.85); o2.stop(t0 + 0.85); lfo.stop(t0 + 0.85);
   },
 
+  /* «Пружина»: мультяшное «пру-ужина!» — классический boing: высокий
+     треугольный тон быстро съезжает вниз, а затухающий вибрато-LFO
+     (24 Гц) звенит, как раскручивающаяся пружина. Разовый (~0.6 с),
+     играет симулятор в triggerSpringAt, наблюдатель — из события
+     'spring' снапшота */
+  springBoing() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.22, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.58);
+    g.connect(this.master);
+    const o = this.ctx.createOscillator();
+    o.type = 'triangle';
+    // съезд высоты: вверх-всплеск → вниз → лёгкий отскок → оседание
+    o.frequency.setValueAtTime(340, t0);
+    o.frequency.exponentialRampToValueAtTime(760, t0 + 0.05);
+    o.frequency.exponentialRampToValueAtTime(130, t0 + 0.2);
+    o.frequency.exponentialRampToValueAtTime(210, t0 + 0.28);
+    o.frequency.exponentialRampToValueAtTime(95, t0 + 0.55);
+    // вибрато пружины: быстрый тремолл высоты, постепенно затухающий
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 24;
+    const lfoG = this.ctx.createGain();
+    lfoG.gain.setValueAtTime(110, t0);
+    lfoG.gain.exponentialRampToValueAtTime(3, t0 + 0.55);
+    lfo.connect(lfoG);
+    lfoG.connect(o.frequency);
+    o.connect(g);
+    o.start(t0); lfo.start(t0);
+    o.stop(t0 + 0.62); lfo.stop(t0 + 0.62);
+  },
+
   // Молния: электрический треск + раскат грома
   zap() {
     if (!this.ensure() || this.muted) return;

@@ -398,10 +398,10 @@ class Game {
     // переход хода: камера больше не держит место взрыва — новый ход
     // начинается с камеры на активном коте (или за самолётом развозки)
     this.camFree = false;
-    // огурцы стареют с ходами: черствеют и исчезают, пока лежат
+    // огурцы и пружины стареют с ходами: черствеют/оседают и исчезают, пока лежат
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      if (WEAPONS[p.w].cuke && p.st === 2 && --p.fuse <= 0) {
+      if ((WEAPONS[p.w].cuke || WEAPONS[p.w].spring) && p.st === 2 && --p.fuse <= 0) {
         this.spawnParticles('puff', p.x, p.y, 3);
         this.projectiles.splice(i, 1);
       }
@@ -1008,12 +1008,12 @@ class Game {
     Sfx.wind(lv, pan, boost);
   }
 
-  /* Живые снаряды в воздухе: все, кроме лежащих мин/огурцов (то же условие,
-     что ждёт затихания хода; guard на неизвестный индекс оружия — у гостя
-     kind пересобирается из таблицы, мусорного индекса там быть не должно,
-     но падать из-за звука нельзя) */
+  /* Живые снаряды в воздухе: все, кроме лежащих мин/огурцов/пружин (то же
+     условие, что ждёт затихания хода; guard на неизвестный индекс оружия —
+     у гостя kind пересобирается из таблицы, мусорного индекса там быть не
+     должно, но падать из-за звука нельзя) */
   _liveShots() {
-    return this.projectiles.some(p => !(WEAPONS[p.w] && (WEAPONS[p.w].mine || WEAPONS[p.w].cuke) && p.st === 2));
+    return this.projectiles.some(p => !(WEAPONS[p.w] && (WEAPONS[p.w].mine || WEAPONS[p.w].cuke || WEAPONS[p.w].spring) && p.st === 2));
   }
 
   /* Звук супер-жука: луп жужжания (Sfx.bugBuzz) звучит, пока на поле есть
@@ -1475,6 +1475,23 @@ class Game {
         continue;
       }
 
+      /* пружина лежит и подбрасывает ЛЮБОГО кота, наступившего в зону:
+         все коты зоны летят вверх и в сторону от центра, пружина исчезает
+         (fuse здесь же живёт как счётчик оставшихся ходов — стареет
+         в passTurn, как у огурца) */
+      if (w.spring && p.st === 2) {
+        if (p.grace > 0) p.grace -= dt;
+        else {
+          let hit = false;
+          for (const c of this.cats) {
+            if (c.alive && dist(p.x, p.y, c.x, c.y) < w.triggerR) { hit = true; break; }
+          }
+          if (hit) { this.triggerSpringAt(p.x, p.y, w); dead = true; }
+        }
+        if (dead) this.projectiles.splice(i, 1);
+        continue;
+      }
+
       /* поле: мятный шарик тянет, пузырь распихивает, чёрная дыра засасывает */
       if (w.field && p.st === 3) {
         for (const c of this.cats) {
@@ -1688,8 +1705,8 @@ class Game {
           } else p.y = ny;
           if (bounced && speed > 120) { Sfx.bounce(); this.spawnParticles('puff', p.x, p.y, 2); }
           if (p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8)) p.vx *= Math.max(0, 1 - 2.2 * sdt);
-          // отскакал(а) пару раз и затихла — мина (или огурец) ложится на землю
-          if ((w.mine || w.cuke) && !p.st && p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8) && Math.abs(p.vx) < 150) {
+          // отскакал(а) пару раз и затихла — мина (огурец или пружина) ложится на землю
+          if ((w.mine || w.cuke || w.spring) && !p.st && p.vy === 0 && this.terrain.isSolid(p.x, p.y + 8) && Math.abs(p.vx) < 150) {
             this.armMine(p, w); stop = true;
           }
         } else {
@@ -1786,6 +1803,7 @@ class Game {
     p.t = 0; // счётчик жизни начинается заново: старая мина не исчезнет после откидывания
     p.grace = 0.4; // передозащита: не взрывается в ту же миллисекунду, как лёг
     if (w.cuke) p.fuse = 5; // огурец: fuse — счётчик оставшихся ходов (5)
+    if (w.spring) p.fuse = 4; // пружина: fuse — счётчик оставшихся ходов (4)
     this.spawnParticles('dirt', p.x, p.y + 4, 5);
     Sfx.bounce();
   }
@@ -1888,6 +1906,39 @@ class Game {
     this.addFloater(c.x, c.y - 34, 'Мя-а!?!', '#ff7a5e');
     this.spawnParticles('puff', p.x, p.y - 2, 5);
     Sfx.meow(2.3, 0.12, 0.12);
+  }
+
+  /* пружина сработала (кот наступил / детонация взрывом / содержимое ящика /
+     прямое попадание): ВСЕХ котов зоны подбрасывает вверх и в сторону от
+     центра — кто дальше от центра, того разворачивает сильнее; стоящий ровно
+     на пружине взмывает чисто вертикально. Урона нет — опасность только
+     окружение (океан, пропасть, жёсткое приземление), и свой кот может
+     улететь вместе с чужим. Сама пружина исчезает: искры, пыль и
+     комичное «пру-ужина!». Вызывается ТОЛЬКО симулятором (ветка st=2 в
+     updateProjectiles, взрыв в explode, impactProjectile от ящика/прямого
+     попадания); наблюдателю «пру-ужина» доигрывает событие 'spring' снапшота.
+     Если сработала в фазе прицела — ход завершается (как у мины) */
+  triggerSpringAt(x, y, w) {
+    for (const c of this.cats) {
+      if (!c.alive) continue;
+      if (dist(x, y, c.x, c.y) >= w.triggerR) continue;
+      /* боковая составляющая растёт с удалением от центра зоны: пружину
+         можно ставить «под бок», чтобы скатить врага к пропасти */
+      const side = clamp((c.x - x) / w.triggerR, -1, 1);
+      c.vx = c.vx * 0.4 + side * w.launch * 0.42;
+      c.vy = -w.launch;
+      c.onGround = false;
+      c.sleeping = false; // подброшенный кот просыпается
+      c.panic = null;     // паника перезаписала бы vx — гасим
+      c.jumpBufT = 0;
+      c.lockT = Math.max(c.lockT, 0.3);
+      this.addFloater(c.x, c.y - 34, 'Пру-ужина!', '#ffd76e');
+    }
+    this.spawnParticles('spark', x, y - 6, 8);
+    this.spawnParticles('puff', x, y, 5);
+    Sfx.springBoing();
+    this.pushEvent({ k: 'spring', x: x | 0, y: y | 0 });
+    this.endTurnAfterMine(); // если сработала в фазе прицела — ход уходит
   }
 
   /* сработавшая мина завершает текущий ход */
@@ -2023,6 +2074,12 @@ class Game {
       this.releaseHornets(p.x, p.y, p.w, p.owner, p.ownerIdx);
       return;
     }
+    if (w.spring) { // пружина: ХЛОП — без взрыва и кратера, подбрасывает
+      // котов вокруг (содержимое ящика припасов или прямое попадание в
+      // летящую пружину; кот, сбивший пружину, улетает вместе с остальными)
+      this.triggerSpringAt(p.x, p.y, w);
+      return;
+    }
     if (w.plane) { // бомба самолёта
       this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }), knockAng, p.owner, p.ownerIdx);
       return;
@@ -2112,6 +2169,15 @@ class Game {
       p.st = 0; p.grace = 0.5; p.t = 0;
       p.vx = Math.cos(ang) * 280 * f + rand(-40, 40);
       p.vy = Math.sin(ang) * 200 * f - 260 * f;
+    }
+    /* лежащая пружина от взрыва НЕ откидывается, а детонирует: подбрасывает
+       котов вокруг себя — комбо «бросил пружину под врага и подорвал» */
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (!WEAPONS[p.w].spring || p.st !== 2) continue;
+      if (dist(x, y, p.x, p.y) > w.radius + 50) continue;
+      this.triggerSpringAt(p.x, p.y, WEAPONS[p.w]);
+      this.projectiles.splice(i, 1);
     }
     /* ящики в радиусе детонируют содержимым (цепная реакция) */
     for (let i = this.crates.length - 1; i >= 0; i--) {
@@ -2566,7 +2632,7 @@ class Game {
         // иначе за последним ЛЕТЯЩИМ снарядом; лежащая мина камеру не удерживает
         for (let i = this.projectiles.length - 1; i >= 0; i--) {
           const q = this.projectiles[i];
-          if ((WEAPONS[q.w].mine || WEAPONS[q.w].cuke) && q.st === 2) continue;
+          if ((WEAPONS[q.w].mine || WEAPONS[q.w].cuke || WEAPONS[q.w].spring) && q.st === 2) continue;
           f = q; break;
         }
         f = f || this.activeCat();
@@ -3067,6 +3133,10 @@ class Game {
         this.spawnZapFx(e.x, e.y);
         this.shake = Math.min(20, this.shake + 8);
         Sfx.zap();
+      } else if (e.k === 'spring') { // пружина: «пру-ужина!» и искры слышит наблюдатель
+        // (подброс котов прилетит снапшотом — лерп поедет вверх сам)
+        Sfx.springBoing();
+        this.spawnParticles('spark', e.x, e.y - 6, 8);
       }
     }
     if (burns.length) this.toast(this._burnToastText(burns));
