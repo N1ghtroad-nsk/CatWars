@@ -34,6 +34,7 @@ Game.prototype.render = function () {
   }
   this.drawRain(ctx);
   this.drawWindStreaks(ctx);
+  this.drawHurtVignette(ctx);
   ctx.restore();
 };
 
@@ -314,6 +315,40 @@ Game.prototype.drawWindStreaks = function (ctx) {
     ctx.lineTo(x + len * dir, y + wob + 3);
     ctx.stroke();
   }
+  ctx.restore();
+};
+
+/* «боль в периферии»: когда кота ЛОКАЛЬНОЙ команды ударило, по краям экрана
+   вспыхивает красная виньетка — боль своего кота чувствуется, даже если
+   взгляд на прицеле (у кота при этом ещё и мигание, всплывающее «-N»
+   и стоны — это к ним).
+   Интенсивность следует за hurtT («боль» кота): резкая вспышка в момент
+   удара и плавный сход за HURT_T секунд. У симулятора hurtT ставит
+   damageCat (и утонение), у наблюдателя MP его выводит падение hp в
+   applySnapshot — обе стороны видят одно и то же, протокол не тронут.
+   В хот-сите «своя» команда — та, что ходит сейчас (localTeam).
+   Рисуется эллиптическим градиентом (нормированные координаты через
+   scale): одинаково сильна у всех краёв, центр кадра чистый.
+   Верхний слой экранного пространства — поверх дождя и ветра. */
+Game.prototype.drawHurtVignette = function (ctx) {
+  if (this.state !== 'playing') return;
+  const team = this.localTeam();
+  let hurt = 0;
+  for (const c of this.cats) {
+    if (c.team === team && c.hurtT > hurt) hurt = c.hurtT;
+  }
+  if (hurt <= 0) return;
+  const k = clamp(hurt / HURT_T, 0, 1);
+  const a = 0.38 * Math.pow(k, 1.25); // вспышка в момент удара, мягкий сход
+  ctx.save();
+  ctx.translate(VIEW_W / 2, VIEW_H / 2);
+  ctx.scale(VIEW_W / 2, VIEW_H / 2); // единичный круг → эллипс по краям экрана
+  const g = ctx.createRadialGradient(0, 0, 0.42, 0, 0, 1.0);
+  g.addColorStop(0, 'rgba(150,16,20,0)');
+  g.addColorStop(0.6, 'rgba(150,16,20,' + (a * 0.25).toFixed(3) + ')');
+  g.addColorStop(1, 'rgba(118,6,10,' + a.toFixed(3) + ')');
+  ctx.fillStyle = g;
+  ctx.fillRect(-1.3, -1.3, 2.6, 2.6); // с запасом: углы экрана — за границей эллипса
   ctx.restore();
 };
 

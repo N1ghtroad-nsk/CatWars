@@ -24,6 +24,7 @@ const TRAIL_SPEED = 240;          // минимальная скорость с�
 const TRAIL_RATE = 34;            // точек хвоста в секунду на снаряд (вероятностный спавн)
 const RECOIL_T = 0.22;            // длительность отдачи тяжёлого выстрела (сек; чистый визуал)
 const HEAVY_DMG = 50;             // «тяжёлое» оружие = урон ≥ 50 (базука/клубок/мина/тяжёлый корм): вспышка крупнее + отдача
+const HURT_T = 0.45;              // длительность «боли» кота (сек): мигание кота + красная виньетка по краям экрана
 
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
@@ -1055,6 +1056,9 @@ class Game {
 
   updateCats(dt) {
     for (const c of this.cats) {
+      /* «боль» затухает и у мёртвого кота: виньетка добивающего удара
+         (и утонувшего) вспыхивает и плавно гаснет, а не висит вечно */
+      c.hurtT = Math.max(0, c.hurtT - dt);
       if (!c.alive) continue;
       // паника от огурца: бежит прочь от точки, не думая о прыжках и воде
       if (c.panic) {
@@ -1062,7 +1066,6 @@ class Game {
         c.face = c.panic.dir;
         c.panic.t -= dt;
       }
-      c.hurtT = Math.max(0, c.hurtT - dt);
       c.lockT = Math.max(0, c.lockT - dt);
       c.squashT = Math.max(0, c.squashT - dt);
       c.recoilT = Math.max(0, c.recoilT - dt);
@@ -1163,6 +1166,7 @@ class Game {
       // свалился в океан — хлыб и на дно
       if (c.alive && this._inWater(c.x, c.y + c.r * 0.5)) {
         c.alive = false; c.hp = 0;
+        c.hurtT = HURT_T; // утонение тоже «боль»: виньетка вспыхнет у обеих сторон (наблюдателю об уроне скажет падение hp в снапшоте)
         this.spawnDrownFx(c);
         Sfx.splash();
         this.pushEvent({ k: 'die', team: c.team, idx: c.idx, water: true, x: c.x | 0 });
@@ -1930,7 +1934,7 @@ class Game {
       c.lastHitBy = byTeam;
     }
     c.hp -= dmg;
-    c.hurtT = 0.45;
+    c.hurtT = HURT_T;
     this.addFloater(c.x, c.y - 36, '-' + dmg, '#ff8f8f');
     this.spawnParticles('fur', c.x, c.y, 6);
     Sfx.hurt();
@@ -2567,6 +2571,11 @@ class Game {
     for (const a of m.c) {
       const c = this.catAt(a[0], a[1]);
       if (!c) continue;
+      /* падение hp = урон: у наблюдателя кот тоже моргает и даёт красную
+         виньетку (у симулятора hurtT ставит damageCat; по сети hurtT не
+         едет — выводим его из самих снапшотов, протокол не тронут).
+         Лечение hp только растёт — под это условие не попадает */
+      if (a[4] < c.hp) c.hurtT = HURT_T;
       c.tx = a[2]; c.ty = a[3];
       c.hp = a[4]; c.alive = !!a[5]; c.face = a[6]; c.sleeping = !!a[7];
     }
