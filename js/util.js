@@ -584,6 +584,43 @@ const Sfx = {
     }
   },
 
+  /* Разрыв «Осиного гнезда»: злое жужжание роя — два расстроенных
+     пилообразных осциллятора через lowpass, с быстрым тремоло громкости
+     (трепет крыльев) и глиссандо высоты (рой нарастает и оседает).
+     Разовый (~0.8 с), без состояния лупа: играет симулятор в
+     releaseHornets, наблюдатель — из счётчика новых ос в снапшоте
+     (_waspSeen в applySnapshot) */
+  hiveBurst() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.15, t0 + 0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.8);
+    g.connect(this.master);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = 950; f.Q.value = 1.4;
+    f.connect(g);
+    const o1 = this.ctx.createOscillator();
+    o1.type = 'sawtooth'; o1.frequency.value = 148;
+    const o2 = this.ctx.createOscillator();
+    o2.type = 'sawtooth'; o2.frequency.value = 154; // расстройка — «биение» крыльев
+    const g2 = this.ctx.createGain(); g2.gain.value = 0.6;
+    o1.connect(f); o2.connect(g2); g2.connect(f);
+    // трепет крыльев: быстрый LFO поверх огибающей громкости
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine'; lfo.frequency.value = 27;
+    const lfoG = this.ctx.createGain(); lfoG.gain.value = 0.05;
+    lfo.connect(lfoG); lfoG.connect(g.gain);
+    // глиссандо: рой нарастает и оседает
+    o1.frequency.exponentialRampToValueAtTime(190, t0 + 0.25);
+    o1.frequency.exponentialRampToValueAtTime(140, t0 + 0.8);
+    o2.frequency.exponentialRampToValueAtTime(196, t0 + 0.25);
+    o2.frequency.exponentialRampToValueAtTime(146, t0 + 0.8);
+    o1.start(t0); o2.start(t0); lfo.start(t0);
+    o1.stop(t0 + 0.85); o2.stop(t0 + 0.85); lfo.stop(t0 + 0.85);
+  },
+
   // Молния: электрический треск + раскат грома
   zap() {
     if (!this.ensure() || this.muted) return;

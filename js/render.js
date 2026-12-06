@@ -688,8 +688,10 @@ Game.prototype.drawProjectiles = function (ctx) {
     ctx.save();
     ctx.translate(p.x, p.y);
 
-    /* квадратик с обратным отсчётом над зарядами с задержкой */
-    if (p.fuse !== undefined && p.fuse > 0) this.drawFuseBadge(ctx, p);
+    /* квадратик с обратным отсчётом над зарядами с задержкой; у ос
+       (st=4) fuse — время жизни роя, не «заряд», и бейдж был бы шумом
+       на трёх одинаковых кружках — им не рисуем */
+    if (p.fuse !== undefined && p.fuse > 0 && !(w.hive && p.st === 4)) this.drawFuseBadge(ctx, p);
 
     /* кольцо поля мятного шарика / пузыря / воронка чёрной дыры */
     if (w.field && p.st === 3) {
@@ -844,6 +846,24 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.rotate(ang);
       if (Math.cos(ang) < 0) ctx.scale(1, -1);
       this.drawRocket(ctx, p);
+      ctx.restore();
+      continue;
+    }
+    if (w.hive && p.st === 4) {
+      // оса («Осиное гнездо»): векторная — эмодзи 🐝 в разных шрифтах
+      // по-разному смотрит в сторону (прецедент жука); корпус по вектору
+      // скорости (drawWasp рисует нос по +x — поворот и переворот здесь,
+      // как у жука и базуки), крылья трепещут
+      const ang = Math.atan2(p.vy || 0, p.vx || 1);
+      ctx.rotate(ang);
+      if (Math.cos(ang) < 0) ctx.scale(1, -1);
+      this.drawWasp(ctx, p);
+      ctx.restore();
+      continue;
+    }
+    if (w.hive) {
+      // гнездо в полёте: бумажный шарик с ульем-входом и тёплым светом внутри
+      this.drawNest(ctx, p);
       ctx.restore();
       continue;
     }
@@ -1043,6 +1063,55 @@ Game.prototype.drawRocket = function (ctx, p) {
   const fl = 4 + Math.sin(this.time * 40) * 1.6;
   ctx.fillStyle = 'rgba(255,170,60,0.85)';
   ctx.beginPath(); ctx.moveTo(-9, -2); ctx.lineTo(-9 - fl, 0); ctx.lineTo(-9, 2); ctx.closePath(); ctx.fill();
+};
+
+/* оса из «Осиного гнезда»: векторная (вызывается уже в транслейте — не
+   транслируем повторно); нос по +x, вызывающий повернул по вектору скорости
+   и сделал переворот при полёте влево. Жёлтое тело с чёрными полосами
+   (полосы — клипом по эллипсу), тёмная голова, жало и два полупрозрачных
+   крыла, трепещущие на своей частоте (у каждой осы свой сдвиг фазы от x) */
+Game.prototype.drawWasp = function (ctx, p) {
+  const t = this.time;
+  // крылья: быстрый трепет, чуть смещены назад от центра
+  const fl = Math.sin(t * 55 + p.x * 0.7);
+  ctx.fillStyle = 'rgba(225,240,255,' + (0.38 + 0.22 * Math.abs(fl)).toFixed(3) + ')';
+  ctx.beginPath(); ctx.ellipse(-1.5, -4.5 - fl, 4.6, 2.3, -0.45, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(1.5, -4 + fl, 3.8, 1.9, -0.3, 0, TAU); ctx.fill();
+  // тело: жёлтый овал с чёрными полосами
+  ctx.save();
+  ctx.beginPath(); ctx.ellipse(0, 0, 6, 3.6, 0, 0, TAU); ctx.clip();
+  ctx.fillStyle = '#ffcf3f'; ctx.fillRect(-6, -4, 12, 8);
+  ctx.fillStyle = '#2a2118';
+  ctx.fillRect(-3.8, -4, 1.9, 8);
+  ctx.fillRect(-0.5, -4, 1.9, 8);
+  ctx.restore();
+  // голова и жало
+  ctx.fillStyle = '#2a2118';
+  ctx.beginPath(); ctx.arc(5.6, 0, 2.2, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(-6, -1.1); ctx.lineTo(-9.5, 0); ctx.lineTo(-6, 1.1); ctx.closePath(); ctx.fill();
+};
+
+/* «Осиное гнездо» в полёте: бумажный шарик — охристая сфера с «бумажными»
+   дугами-волокнами и входным отверстием снизу; из отверстия пробивается
+   тёплое пульсирующее свечение (осы внутри уже злые). Вращение в полёте —
+   от ГЛОБАЛЬНОГО времени (направление от знак скорости): снапшоты время
+   снаряда не несут, у наблюдателя p.t всегда 0 — гнездо крутилось бы
+   только у симулятора */
+Game.prototype.drawNest = function (ctx, p) {
+  ctx.rotate(this.time * 5 * Math.sign(p.vx || 1));
+  ctx.fillStyle = '#b98d54';
+  ctx.beginPath(); ctx.ellipse(0, 0, 9, 8, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(122,88,48,0.85)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath(); ctx.arc(0, 0, 6.5, 0.4, 2.4); ctx.stroke();
+  ctx.beginPath(); ctx.arc(-1, 1, 8, 2.8, 5.0); ctx.stroke();
+  ctx.beginPath(); ctx.arc(1, -1, 4.5, 3.6, 5.8); ctx.stroke();
+  // входное отверстие + пульсирующий свет осиного роя внутри
+  ctx.fillStyle = '#3a2a18';
+  ctx.beginPath(); ctx.ellipse(0, 4.5, 3.2, 2, 0, 0, TAU); ctx.fill();
+  const gl = 0.5 + 0.5 * Math.sin(this.time * 9);
+  ctx.fillStyle = 'rgba(255,207,63,' + (0.25 + 0.35 * gl).toFixed(3) + ')';
+  ctx.beginPath(); ctx.ellipse(0, 4.5, 1.8, 1.1, 0, 0, TAU); ctx.fill();
 };
 
 /* самолёт авиаудара: cartoon-борт с котом-пилотом и винтом */

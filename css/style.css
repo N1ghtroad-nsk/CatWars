@@ -233,6 +233,7 @@ html, body {
 .chip-cause.c-lava  { border-color: #ff6b4a; box-shadow: 0 0 6px rgba(255, 90, 50, .45); }
 .chip-cause.c-mimic { border-color: #ff7ab8; box-shadow: 0 0 6px rgba(255, 110, 180, .4); }
 .chip-cause.c-fall  { border-color: #9aa5c0; box-shadow: 0 0 6px rgba(150, 165, 200, .35); }
+.chip-cause.c-poison { border-color: #b78cff; box-shadow: 0 0 6px rgba(160, 110, 240, .4); }
 
 /* Личный урон на чипе («MVP матча» в реальном времени): сколько кот нанес сам —
    маленькая плашка «⚔N» в левом верхнем углу (значок причины смерти — в правом,

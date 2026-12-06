@@ -31,7 +31,8 @@ const LAVA_FIRE = ['#ffd25c', '#ff9d3c', '#ff6b35', '#ffe9a0']; // тёплая 
 /* Причины смерти кота (статистика матча, финальный экран):
    'boom' — взрыв/прямое попадание/молния/пули, 'water' — утопление,
    'lava' — лава, 'mimic' — ящик-мимик, 'fall' — падение (с карты или жёсткое
-   приземление). Едут наблюдателю в поле `cause` события `die` (старый клиент
+   приземление), 'poison' — яд ос («Осиное гнездо»: и сам укус, и
+   тики яда). Едут наблюдателю в поле `cause` события `die` (старый клиент
    лишнее поле проигнорирует — обратно совместимо); отображение с иконками —
    DEATH_CAUSES в main.js */
 /* Слово причины смерти в прощальной надписи на самом поле
@@ -41,7 +42,7 @@ const LAVA_FIRE = ['#ffd25c', '#ff9d3c', '#ff6b35', '#ffe9a0']; // тёплая 
    canvas-текст эмодзи не было ни одного прецедента (на части систем
    превращаются в пустой квадрат — поэтому жук векторный); эмодзи-подсказка
    в тултипе HUD — DOM, там они безопасны */
-const DEATH_CAUSE_WORD = { lava: 'лава', mimic: 'мимик', fall: 'падение' };
+const DEATH_CAUSE_WORD = { lava: 'лава', mimic: 'мимик', fall: 'падение', poison: 'яд' };
 
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
@@ -130,7 +131,17 @@ class Cat {
     this.dmg = 0;           // урон, нанесённый ЭТИМ котом за матч («MVP матча»);
                             // та же величина, что идёт в stats.dmg команды, но по коту;
                             // в MP синхронизируется 9-м полем массива кота в снапшоте
-    this.deathCause = null; // причина смерти ('boom'|'water'|'lava'|'mimic'|'fall'): прощальная надпись + значок и тултип мёртвого чипа HUD; чисто локально, по сети не едет
+    this.deathCause = null; // причина смерти ('boom'|'water'|'lava'|'mimic'|'fall'|'poison'): прощальная надпись + значок и тултип мёртвого чипа HUD; чисто локально, по сети не едет
+    /* яд ос («Осиное гнездо»): сколько ещё «горит» ядом (сек), накопилось
+       до ближайшего тика, интервал и сила тика, автор (команда и кот-автор —
+       для статистики и «MVP матча»). Ставит жалоса при касании; тикает
+       updateCats (только симулятор — у наблюдателя hp и так едет снапшотом) */
+    this.poisonT = 0;
+    this.poisonTick = 0;
+    this.poisonIvl = 0;
+    this.poisonDmg = 0;
+    this.poisonBy = -1;
+    this.poisonByIdx = -1;
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -249,6 +260,7 @@ class Game {
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жук прошлой партии не жужжит в новой
+    this._waspSeen = 0; // счётчик ос для гудения наблюдателя — с чистого листа
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
     this.wind = 0; this._windLvl = -1; this._windPan = 0; this._windBoost = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false;
@@ -1153,6 +1165,29 @@ class Game {
       c.blink = Math.max(0, c.blink - dt);
       c.tailT += dt * (2.2 + Math.abs(c.vx) * 0.012);
 
+      /* яд ос («Осиное гнездо»): тикает уроном, пока не выветрится;
+         авторство — на того, кто ужал (статистика и «MVP матча» работают
+         как обычно). Тики тихие (quiet у damageCat): без звука и шерсти —
+         только фиолетовые капли дадут ambient-картинку. Урон тика может
+         добить кота — death/turn-логика вся внутри damageCat */
+      if (c.poisonT > 0) {
+        c.poisonT -= dt;
+        c.poisonTick += dt;
+        if (c.poisonIvl > 0 && c.poisonTick >= c.poisonIvl) {
+          c.poisonTick -= c.poisonIvl;
+          this.damageCat(c, c.poisonDmg, c.poisonBy, 'poison', c.poisonByIdx, true);
+          if (!c.alive) continue;
+        }
+        if (Math.random() < dt * 5) {
+          this.particles.push({
+            kind: 'spark', x: c.x + rand(-9, 9), y: c.y - 4 + rand(-8, 8),
+            vx: rand(-14, 14), vy: rand(12, 44),
+            life: 0, max: rand(0.3, 0.6), size: rand(1.5, 2.6),
+            color: pick(['#b78cff', '#8a5cf0', '#d3bcff']),
+          });
+        }
+      }
+
       c.vy += GRAV * dt;
       if (c.vy > 1500) c.vy = 1500;
 
@@ -1296,7 +1331,7 @@ class Game {
       // вероятностный спавн без состояния: массив снарядов наблюдатель
       // пересобирает снапшотом, свой счётчик в объекте снаряда хранить нельзя
       if (Math.random() >= dt * TRAIL_RATE) continue;
-      const color = p.kind === 'bomb' ? '#cdd3de' : (w.bazooka ? '#ffb054' : (w.bug ? '#7fdd66' : (w.cluster ? '#4fe8c5' : (w.meteor ? '#ff9d3c' : '#9fd4ff'))));
+      const color = p.kind === 'bomb' ? '#cdd3de' : (w.bazooka ? '#ffb054' : (w.bug ? '#7fdd66' : (w.cluster ? '#4fe8c5' : (w.meteor ? '#ff9d3c' : (w.hive ? '#ffd76a' : '#9fd4ff')))));
       this.particles.push({
         kind: 'trail', x: p.x + rand(-2, 2), y: p.y + rand(-2, 2),
         vx: p.vx * 0.1 + rand(-9, 9), vy: p.vy * 0.1 + rand(-9, 9),
@@ -1509,6 +1544,72 @@ class Game {
           dead = true;
         }
         if (dead) this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      /* оса из «Осиного гнезда» (st=4): самонаведение на ближайшего живого
+         врага с ограниченной скоростью поворота — укрытия, стены и манёвр
+         работают против осы; жалит при касании (урон + яд) и гибнет; о грунт
+         врезается без взрыва, в воде тонет, по истечении жизни (fuse)
+         рассыпается. Стадии снаряда: 0 — летит гнездо, 4 — оса. Наблюдатель
+         различает осу по st в снапшоте (kind у обеих — тот же 'nest') */
+      if (w.hive && p.st === 4) {
+        const hv = w.hive;
+        p.fuse -= dt;
+        // цель — ближайший живой враг (owner -1 — ящик: любой живой кот)
+        let tgt = null, bd = Infinity;
+        for (const c of this.cats) {
+          if (!c.alive || c.team === p.owner) continue;
+          const d2 = dist(p.x, p.y, c.x, c.y);
+          if (d2 < bd) { bd = d2; tgt = c; }
+        }
+        let ang = Math.atan2(p.vy || 0, p.vx || 1);
+        if (tgt) {
+          let da = Math.atan2(tgt.y - p.y, tgt.x - p.x) - ang;
+          while (da > Math.PI) da -= TAU;
+          while (da < -Math.PI) da += TAU;
+          const mt = hv.turn * dt; // ограниченный поворот: цель обвести можно
+          ang += clamp(da, -mt, mt);
+        }
+        p.vx = Math.cos(ang) * hv.speed;
+        p.vy = Math.sin(ang) * hv.speed;
+        const steps = clamp(Math.ceil(hv.speed * dt / 7), 1, 26);
+        const sdt = dt / steps;
+        let splashed = false;
+        for (let s = 0; s < steps && !dead; s++) {
+          p.x += p.vx * sdt; p.y += p.vy * sdt;
+          for (const c of this.cats) {
+            if (c.alive && dist(p.x, p.y, c.x, c.y) < c.r + 5) {
+              /* жало: урон с авторством на стрелявшего и его кота + яд
+                 (обновляет длительность и авторство, если уже отравлен)
+                 + лёгкий толчок по направлению полёта осы */
+              this.damageCat(c, hv.dmg, p.owner, 'poison', p.ownerIdx);
+              if (c.alive) {
+                c.poisonT = Math.max(c.poisonT, hv.poisonT);
+                c.poisonTick = 0;
+                c.poisonBy = p.owner; c.poisonByIdx = p.ownerIdx;
+                c.poisonIvl = hv.poisonTick; c.poisonDmg = hv.poisonDmg;
+                const ka = Math.atan2(p.vy, p.vx);
+                c.vx += Math.cos(ka) * 110;
+                c.vy += Math.sin(ka) * 50 - 30;
+              }
+              dead = true; break;
+            }
+          }
+          if (dead) break;
+          if (this.terrain.isSolid(p.x, p.y)) { dead = true; break; }
+          if (p.y > OCEAN_Y + 6 && this._inWater(p.x, p.y)) { splashed = true; dead = true; break; }
+        }
+        if (dead || p.fuse <= 0 || p.x < -60 || p.x > WORLD_W + 60 || p.y < -260 || p.y > WORLD_H + 60) {
+          if (splashed) { // утонула: всплеск виден обеим сторонам (как у снарядов)
+            this.spawnWaterSplashFx(p.x, OCEAN_Y + 4);
+            Sfx.splash();
+            this.pushEvent({ k: 'splash', x: p.x | 0 });
+          } else {
+            this.spawnParticles('puff', clamp(p.x, 0, WORLD_W), clamp(p.y, 0, WORLD_H), 3);
+          }
+          this.projectiles.splice(i, 1);
+        }
         continue;
       }
 
@@ -1918,6 +2019,10 @@ class Game {
     const knockAng = (p.vx || p.vy) ? Math.atan2(p.vy, p.vx) : undefined;
     if (w.key === 'milk') { this.milkSplash(p.x, p.y, w); return; }
     if (w.key === 'valerian') { this.gasSplash(p.x, p.y, w); return; }
+    if (w.hive) { // «Осиное гнездо» лопается роем ос — без взрыва и кратера
+      this.releaseHornets(p.x, p.y, p.w, p.owner, p.ownerIdx);
+      return;
+    }
     if (w.plane) { // бомба самолёта
       this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }), knockAng, p.owner, p.ownerIdx);
       return;
@@ -1941,6 +2046,30 @@ class Game {
       return;
     }
     this.explode(p.x, p.y, w, knockAng, p.owner, p.ownerIdx);
+  }
+
+  /* «Осиное гнездо» лопнуло: из него вылетают осы (st=4) — каждая
+     самонаводится на ближайшего врага (ветка st=4 в updateProjectiles).
+     Разлёт в случайные стороны с подбросом, чтобы рой «окунал» цель, а не
+     летел одной толпой; живут hv.life секунд (fuse). Вызывается
+     симулятором из impactProjectile — гнездо лопается о грунт/кота/ящик
+     (у ящика owner -1: осы без автора и целятся в любого живого кота, как
+     и взрыв содержимого ящика). Наблюдателю осы приходят снапшотом;
+     звуковой акцент он доигрывает сам из счётчика новых ос (_waspSeen) */
+  releaseHornets(x, y, wi, owner, ownerIdx) {
+    const w = WEAPONS[wi];
+    const hv = w.hive;
+    for (let k = 0; k < hv.n; k++) {
+      const a = rand(TAU);
+      this.projectiles.push({
+        kind: w.key, w: wi,
+        x: x, y: y,
+        vx: Math.cos(a) * rand(60, 150), vy: -rand(90, 210) + Math.sin(a) * 40,
+        fuse: hv.life, owner: owner, ownerIdx: ownerIdx, t: 0, st: 4,
+      });
+    }
+    this.spawnParticles('puff', x, y, 8);
+    Sfx.hiveBurst();
   }
 
   /* взрыв: грызёт ландшафт, бьёт котов (урон атрибутируется команде owner —
@@ -2066,7 +2195,12 @@ class Game {
      (урон ПО КАЖДОМУ коту для «MVP матча»; undefined/-1 — безличная
      атрибуция, как у лавы и ящиков). Урон считается только по реально
      списанному hp, чтобы перегруз не раздувал счёт */
-  damageCat(c, dmg, byTeam, cause, byIdx) {
+  /* quiet (6-й аргумент) — тихое применение урона: тики яда ос бьют
+     каждые доли секунды, и полный набор feedback'а (звук, шерсти, красный
+     флоатер) на каждом тике шумел бы и захламлял экран. Тихий режим:
+     фиолетовый флоатер, без звука и шерсти; смерть/статистика/очередность
+     хода — как всегда */
+  damageCat(c, dmg, byTeam, cause, byIdx, quiet) {
     if (!c.alive || dmg <= 0) return;
     if (c.sleeping) c.sleeping = false;   // урон будит
     if (byTeam !== undefined && byTeam >= 0 && byTeam < 2) {
@@ -2080,9 +2214,8 @@ class Game {
     }
     c.hp -= dmg;
     c.hurtT = HURT_T;
-    this.addFloater(c.x, c.y - 36, '-' + dmg, '#ff8f8f');
-    this.spawnParticles('fur', c.x, c.y, 6);
-    Sfx.hurt();
+    this.addFloater(c.x, c.y - 36, '-' + dmg, quiet ? '#c9a6ff' : '#ff8f8f');
+    if (!quiet) { this.spawnParticles('fur', c.x, c.y, 6); Sfx.hurt(); }
     if (c.hp <= 0) {
       c.hp = 0; c.alive = false;
       if (c.lastHitBy >= 0) this.stats.kills[c.lastHitBy]++;
@@ -2331,10 +2464,11 @@ class Game {
       c.recoilT = Math.max(0, c.recoilT - dt);
     }
     for (const p of this.projectiles) { // экстраполяция между снапшотами
-      /* приземлившиеся/якоренные стоят; летящий супер-жук (st=2) несётся
-         постоянной скоростью по курсу — экстраполируем, иначе у наблюдателя
-         жук дёргался бы рывками по 26 px на каждый снапшот (520 px/с × 50 мс) */
-      if (p.st && !(p.st === 2 && WEAPONS[p.w].bug)) continue;
+      /* приземлившиеся/якоренные стоят; летящий супер-жук (st=2) и оса
+         (st=4) несутся постоянной скоростью — экстраполируем, иначе у
+         наблюдателя они дёргались бы рывками по 12-26 px на каждый
+         снапшот (520 px/с × 50 мс у жука, 230 px/с × 50 мс у осы) */
+      if (p.st && !(p.st === 2 && WEAPONS[p.w].bug) && !(p.st === 4 && WEAPONS[p.w].hive)) continue;
       p.x += (p.vx || 0) * dt;
       p.y += (p.vy || 0) * dt;
     }
@@ -2810,6 +2944,13 @@ class Game {
     const nNew = nBombs - (this._bombSeen || 0);
     for (let i = 0; i < nNew; i++) Sfx.whistle(0.85);
     this._bombSeen = nBombs;
+    /* гудение лопнувшего гнезда: наблюдатель слышит его по появлению новых
+       ос в снапшоте (счётчик-дельта, как у свиста бомб) — сам взрыв гнезда
+       симулятор озвучил в releaseHornets, здесь только вторая сторона.
+       Гудит один раз на пачку ос (иначе наложения развернулись бы в крик) */
+    const nWasps = this.projectiles.filter(p => p.st === 4 && WEAPONS[p.w] && WEAPONS[p.w].hive).length;
+    if (nWasps > (this._waspSeen || 0)) Sfx.hiveBurst();
+    this._waspSeen = nWasps;
     for (const a of (m.am || [])) { // дельта зарядов оружия: [индекс кота, оружие, осталось]
       const c = this.cats[a[0]];
       if (c) c.ammo[a[1]] = a[2];
