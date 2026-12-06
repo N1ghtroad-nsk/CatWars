@@ -163,6 +163,44 @@ const Sfx = {
     o.start(t0); o.stop(t0 + dur + 0.05);
   },
 
+  /* «Муррр» — кошачье мурлыканье: низкое мурчание с тремоло ~24 Гц (тело
+     мурча — шум через низкий фильтр с пониженной playbackRate, под ним
+     глубокий тон «грудного» гула). Для пасхалки меню («Кото-шёпот»):
+     отзывается на Мурку и святую шляпу. ~1.35 с, под мьютом — no-op */
+  purr() {
+    if (!this.ensure() || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const dur = 1.35;
+    // тело мурча: шум через lowpass (playbackRate ниже — раскатистее)
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    src.playbackRate.value = 0.45;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = 300; f.Q.value = 0.7;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.17, t0 + 0.12);
+    g.gain.setValueAtTime(0.17, t0 + dur - 0.35);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    // тремоло ~24 Гц — само мурчание (суммируется с автоматикой огибающей)
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine'; lfo.frequency.value = 24;
+    const lfoG = this.ctx.createGain(); lfoG.gain.value = 0.10;
+    lfo.connect(lfoG); lfoG.connect(g.gain);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    // глубокий тон снизу — грудное урчание
+    const o = this.ctx.createOscillator();
+    o.type = 'sine'; o.frequency.value = 55;
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t0);
+    og.gain.exponentialRampToValueAtTime(0.09, t0 + 0.18);
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(og); og.connect(this.master);
+    src.start(t0); src.stop(t0 + dur + 0.05);
+    lfo.start(t0); lfo.stop(t0 + dur + 0.05);
+    o.start(t0); o.stop(t0 + dur + 0.05);
+  },
+
   // «Ой!» — урон
   hurt() {
     if (!this.ensure() || this.muted) return;

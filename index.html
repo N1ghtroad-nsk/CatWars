@@ -59,6 +59,10 @@
         <div id="hat-picker"></div>
       </div>
 
+      <!-- пасхалка «Кото-шёпот»: меню тихо комментирует запоминающиеся
+           имена и шляпы (main.js, ECHO_NAMES/ECHO_HATS); вне меню невидима -->
+      <div id="menu-echo" class="menu-echo hidden"></div>
+
       <div class="btn-grid">
         <button id="btn-ai" class="btn big">🤖 Против кота-бота</button>
         <button id="btn-hotseat" class="btn big">🛋️ На одном клавиатуре</button>
@@ -139,6 +143,7 @@
     <div class="panel">
       <h1>⏸ Пауза</h1>
       <p class="subtitle">Коты замерли и переглядываются… таймер хода тоже ждёт, а бой приглушён «под водой»: вой ветра, дождь и гул самолёта, чёрной дыры и жука продолжаются вдалеке — и медленно «дышат».</p>
+      <div id="pause-stats" class="pause-stats hidden"></div>
       <button id="btn-resume" class="btn big">▶ Продолжить</button>
       <button id="btn-pause-menu" class="btn">В меню</button>
       <p class="status">Esc или «Продолжить» — вернуться в бой</p>

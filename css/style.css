@@ -394,12 +394,73 @@ html, body {
 .hat-item.sel { border-color: #ffd479; color: #ffe9b0; background: rgba(60, 48, 20, .5); }
 .hat-item canvas { width: 44px; height: 44px; }
 
+/* ---------- пасхалка «Кото-шёпот»: отклик меню на имя и шляпу ----------
+   маленькая полоска-реплика под пикером шляп: тёплый курсив в тон панели,
+   появляется мягким «выдохом» (echoIn) и сама гаснет через ~4.5 с (main.js).
+   Скрыта классом .hidden, пока шёпота нет */
+.menu-echo {
+  margin: 4px 0 8px;
+  padding: 8px 14px;
+  background: rgba(16, 20, 31, .55);
+  border: 1px solid #2c3550;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-style: italic;
+  color: #ffe9b0;
+  text-align: center;
+}
+.menu-echo.echo-in { animation: echoIn .5s ease-out; }
+@keyframes echoIn {
+  0%   { opacity: 0; transform: translateY(6px) scale(.97); }
+  60%  { opacity: 1; transform: translateY(-1px) scale(1.01); }
+  100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
 /* ---------- статистика боя на финальном экране ---------- */
 .go-stats {
   color: #9aa5c0;
   font-size: 14px;
   line-height: 1.7;
   margin-bottom: 14px;
+}
+
+/* ---------- боевая сводка на экране паузы ----------
+   срез game.stats на момент паузы (тот же, что у финального экрана):
+   урон/фраги/выстрелы/потери по командам + ненулевые причины смертей.
+   Карточка в духе .roster-team: подзаголовок по центру, строки «метка —
+   значение» через flex (метка слева приглушена, значение справа) */
+.pause-stats {
+  margin: 0 0 16px;
+  padding: 10px 16px 12px;
+  background: rgba(16, 20, 31, .55);
+  border: 1px solid #2c3550;
+  border-radius: 10px;
+  text-align: left;
+}
+.ps-head {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .4px;
+  color: #ffe9b0;
+  margin-bottom: 6px;
+}
+.ps-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 14px;
+  font-size: 13.5px;
+  line-height: 1.8;
+}
+.ps-row span { color: #9aa5c0; }
+.ps-row b { color: #eef1f8; font-weight: 600; }
+.ps-causes {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px dashed #2c3550;
+  font-size: 12.5px;
+  color: #9aa5c0;
+  text-align: center;
 }
 
 /* ---------- «Коты» на финальном экране: чем закончил каждый ----------

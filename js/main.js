@@ -20,7 +20,7 @@ const els = {
   joinBox: $('join-box'), joinStatus: $('join-status'),
   roomCode: $('room-code'), lobbyStatus: $('lobby-status'),
   goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'), goStats: $('go-stats'),
-  goCats: $('go-cats'),
+  goCats: $('go-cats'), pauseStats: $('pause-stats'),
   goRecord: $('go-record'), recordText: $('record-text'), btnRecReset: $('btn-rec-reset'),
   btnRematch: $('btn-rematch'),
 };
@@ -81,15 +81,60 @@ function buildHatPicker() {
     nm.textContent = h.name;
     b.appendChild(nm);
     b.addEventListener('click', () => {
+      const changed = i !== myHat; // шёпот — только при СМЕНЕ шляпы
       myHat = i;
       try { localStorage.setItem('catz-hat', String(i)); } catch (e) {}
       Sfx.click();
       Array.prototype.forEach.call(box.children, (el, j) => el.classList.toggle('sel', j === myHat));
+      if (changed && ECHO_HATS[i]) menuEcho(ECHO_HATS[i]); // запоминающаяся шляпа
     });
     box.appendChild(b);
   });
 }
 buildHatPicker();
+
+/* ---------- пасхалка «Кото-шёпот»: меню отзывается на имя и шляпу ----------
+ * Меню тихо комментирует запоминающиеся имена и шляпы: под пикером шляп
+ * появляется полоска (#menu-echo) с котом-репликой и звучит мурр/мяу.
+ * Чисто локальный антураж меню: протокол не тронут (имя и шляпа уезжают в
+ * бой как обычно — hello/start), вне меню полоска невидима (живёт внутри
+ * оверлея меню). Триггеры — ТОЧНЫЕ совпадения после trim/toLowerCase:
+ * обычное имя игрок наберёт случайно редко, а «содержит» срабатывало бы
+ * на полуслове. Повтор одного и того же триггера не повторяется (дедуп
+ * lastEchoName); шляпа шепчет только при СМЕНЕ выбора. */
+const ECHO_NAMES = {
+  'мурка': ['Мур-р-р… Это имя приносит удачу всей команде. 😸', () => Sfx.purr()],
+  'васька': ['Васька — самый бесстрашный кот двора. 😼', () => Sfx.meow(0.8)],
+  'барсик': ['Барсик! Легенда переулка и гордость рыбного двора. 😼', () => Sfx.meow(1)],
+  'котаклизм': ['☄️ …Что-то золотое заблестело где-то вдали…', () => Sfx.teleport()],
+};
+const ECHO_HATS = {
+  1: ['Джентльменский кот одет на войну со вкусом. 🎩', () => Sfx.meow(1.1)],
+  4: ['Ваше величество, вся империя ждёт боя! 👑', () => Sfx.meow(1.4)],
+  5: ['Слишком святый для такой войны… но мурр… 😇', () => Sfx.purr()],
+  6: ['От этой шляпы исходит сернистое кокетство… 😈', () => Sfx.meow(0.65)],
+  9: ['Жжжжж… Система вертикального взлёта готова. 🚁', () => Sfx.teleport()],
+  10: ['Приготовился к любой северной погоде. ❄️', () => Sfx.meow(0.9)],
+};
+let echoTimer = 0;
+let lastEchoName = '';
+function menuEcho(entry) {
+  const el = $('menu-echo');
+  el.textContent = entry[0];
+  el.classList.remove('hidden', 'echo-in');
+  void el.offsetWidth; // рестарт анимации появления, если полоска уже была видна
+  el.classList.add('echo-in');
+  clearTimeout(echoTimer);
+  echoTimer = setTimeout(() => el.classList.add('hidden'), 4500);
+  try { entry[1](); } catch (e) {} // звук — не повод ронять меню
+}
+els.inpName.addEventListener('input', () => {
+  const v = els.inpName.value.trim().toLowerCase();
+  if (v === lastEchoName) return; // то же имя — шепот не повторяем
+  lastEchoName = v;
+  const e = ECHO_NAMES[v];
+  if (e) menuEcho(e);
+});
 
 /* ---------- сервер мультиплеера ---------- */
 try {
@@ -602,6 +647,8 @@ function backToMenu() {
   game.paused = false;
   game.terrain = null;
   game.weather = 'clear'; // дождь прошлой партии в меню не продолжаем
+  clearTimeout(echoTimer); // вчерашний шёпот в свежее меню не тащим
+  $('menu-echo').classList.add('hidden');
   Sfx.muffle(false); // выход из паузы в меню: звук не должен остаться приглушённым
   Sfx.rain(false);
   Sfx.holeHum(false);
@@ -617,6 +664,31 @@ function backToMenu() {
  * камера стоят; рендер продолжается, картина за размытым оверлеем видна.
  * В мультиплеере пауза НЕ ставится: симулирует машина того, ЧЕЙ ХОЙ (жетон),
  * и заморозка одной стороны сорвала бы бой обеим. */
+
+/* боевая сводка на экране паузы: тот же срез game.stats, что и на финальном
+   экране (урон/фраги/выстрелы/потери по командам + ненулевые причины смертей).
+   Симуляция на паузе заморожена — цифры не меняются, пока оверлей открыт,
+   поэтому сводка собирается один раз в pauseGame и живёт до «Продолжить».
+   Чисто DOM-local: протокол не тронут; пауза существует только в одиночных
+   режимах (togglePause и автопауза по blur закрыты для host/guest), поэтому
+   в мультиплеере блок никогда не показывается. Пустой stats (защита) → '' */
+function pauseStatsHtml() {
+  const s = game.stats;
+  if (!s) return '';
+  const row = (label, a, b) =>
+    '<div class="ps-row"><span>' + label + '</span><b>🔴 ' + a + ' · 🔵 ' + b + '</b></div>';
+  let html = '<div class="ps-head">⚔️ Боевая сводка</div><div class="ps-rows">';
+  html += row('Урон', Math.round(s.dmg[0]), Math.round(s.dmg[1]));
+  html += row('Фраги', s.kills[0], s.kills[1]);
+  html += row('Выстрелы', s.shots[0], s.shots[1]);
+  html += row('Потери', s.deaths[0], s.deaths[1]);
+  html += '</div>';
+  const causes = [];
+  for (const r of DEATH_CAUSES) if (s.causes[r[0]]) causes.push(deathCauseLabel(r[0]) + ' ×' + s.causes[r[0]]);
+  if (causes.length) html += '<div class="ps-causes">Причины смертей: ' + causes.join(' · ') + '</div>';
+  return html;
+}
+
 function pauseGame() {
   game.paused = true;
   game.aim.charging = false; // заряд не должен выстрелить после снятия паузы
@@ -633,6 +705,11 @@ function pauseGame() {
      состояние сами). Уровни/панорама ветра тоже замораживаются как всё в
      симуляции; после «Продолжить» update перезацелит луп ветра свежими
      значениями (resumeGame сбрасывает _windLvl) */
+  /* сводка боя: снимок stats на момент паузы (симуляция заморожена — пока
+     оверлей открыт, цифры не изменятся); пустой stats → блок скрыт */
+  const psHtml = pauseStatsHtml();
+  els.pauseStats.innerHTML = psHtml;
+  els.pauseStats.classList.toggle('hidden', !psHtml);
   els.pause.classList.remove('hidden');
 }
 
