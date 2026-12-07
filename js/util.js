@@ -38,6 +38,14 @@ const SFX_F_MUFFLE = 420;
 const SFX_MUFFLE_LFO_HZ = 0.2;
 const SFX_MUFFLE_LFO_DEPTH = 60;
 
+/* «Голосовой бюджет» разовых звуков: не больше SFX_BURST_MAX штук в окне
+   SFX_BURST_WIN секунд (см. Sfx.ensure/_voiceOk). В обычном бою потолок
+   недостижим (даже очередь пулемёта — ~2.6 звука на окно), зато при ускоренном
+   прокруте симуляции (отладка, ручные шаги game.update) десятки звуков,
+   «запланированных» в одну миллисекунду, не складываются в пронзительный писк */
+const SFX_BURST_WIN = 0.12;
+const SFX_BURST_MAX = 8;
+
 const Sfx = {
   ctx: null,
   master: null,
@@ -47,8 +55,29 @@ const Sfx = {
   _muffOsc: null,   // LFO «дыхания» приглушения (null — не дышит)
   _muffDepth: null, // глубина LFO (gain перед фильтром)
 
-  ensure() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return true; }
+  /* Готов ли звук? oneShot=true — для разовых звуков (проходят через
+     «голосовой бюджет», см. _voiceOk). Контекст обязан быть RUNNING: браузер
+     без жеста пользователя на странице создаёт AudioContext в suspended —
+     пока он suspended, currentTime ЗАМИРАЕТ, и все «запланированные» в этот
+     момент звуки выстреливают одновременно в секунду разблокировки звука:
+     громкий пронзительный взрыв накопленного. В обычном бою этого не случится
+     (первый клик/клавиша разблокируют звук раньше первого выстрела), а при
+     управлении игрой из консоли (отладка, headless-проверки) — случается
+     всегда: десятки звуков молча копятся и одним писком разражаются на первом
+     же реальном клике. Поэтому пока не running — НИЧЕГО не планируем
+     (пробуем resume() при каждом вызове), а бюджет не даст десяткам
+     перекрывающихся разовых звуков сложиться в писк при быстром прокруте
+     симуляции. Лупы (ветер/дождь/гулы/жужжание) бюджет не проходят: у них
+     свои guard'ы, они не накапливаются */
+  ensure(oneShot = false) {
+    if (this.ctx) {
+      if (this.ctx.state !== 'running') {
+        try { this.ctx.resume(); } catch (e) { /* повторим при следующем вызове */ }
+        return false;
+      }
+      if (oneShot && !this._voiceOk()) return false;
+      return true;
+    }
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return false;
@@ -64,8 +93,25 @@ const Sfx = {
       this.filter.Q.value = 0.7;
       this.master.connect(this.filter);
       this.filter.connect(this.ctx.destination);
-      return true;
+      // контекст, созданный без жеста пользователя, — suspended: в него
+      // не планируем (иначе копящиеся звуки выстрелят разом при разблокировке)
+      return this.ctx.state === 'running';
     } catch (e) { return false; }
+  },
+
+  /* «Голосовой бюджет»: скользящее окно SFX_BURST_WIN секунд, не больше
+     SFX_BURST_MAX начатых разовых звуков — иначе звук просто пропускается.
+     В нормальном бою порог недостижим; при ускоренном прокруте симуляции
+     (отладка) вместо писка из десятков наложившихся звуков звучит связный
+     залп из восьми */
+  _voices: [],
+  _voiceOk() {
+    const t = this.ctx.currentTime;
+    const v = this._voices;
+    while (v.length && t - v[0] > SFX_BURST_WIN) v.shift();
+    if (v.length >= SFX_BURST_MAX) return false;
+    v.push(t);
+    return true;
   },
 
   toggleMute() {
@@ -140,7 +186,7 @@ const Sfx = {
      no-op (те же guard'ы, что у разовых звуков). Протокол не тронут:
      пауза существует только в одиночных режимах */
   breath(on) {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     if (on) {
       const dur = 0.75;
@@ -209,7 +255,7 @@ const Sfx = {
 
   // «Мяу!» — двухступенчатая модуляция высоты
   meow(pitch = 1, dur = 0.42, vol = 0.30) {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'sawtooth';
@@ -228,7 +274,7 @@ const Sfx = {
      глубокий тон «грудного» гула). Для пасхалки меню («Кото-шёпот»):
      отзывается на Мурку и святую шляпу. ~1.35 с, под мьютом — no-op */
   purr() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const dur = 1.35;
     // тело мурча: шум через lowpass (playbackRate ниже — раскатистее)
@@ -263,7 +309,7 @@ const Sfx = {
 
   // «Ой!» — урон
   hurt() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'square';
@@ -275,7 +321,7 @@ const Sfx = {
 
   // Взрыв — шум + низкий бум
   boom(big = 1) {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this._noise();
@@ -296,7 +342,7 @@ const Sfx = {
   },
 
   bounce() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'sine';
@@ -310,7 +356,7 @@ const Sfx = {
   // strength 0..1 — сила удара: тихий шорох при сползании с камешка,
   // тяжёлый двойной удар (тело + грунт) при падении с высоты
   thud(strength = 1) {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const v = 0.08 + 0.2 * clamp(strength, 0, 1);
     const o = this.ctx.createOscillator();
@@ -331,7 +377,7 @@ const Sfx = {
 
   // Пшик молока
   splash() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this._noise();
@@ -353,7 +399,7 @@ const Sfx = {
 
   // Победная партия
   win() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const notes = [523, 659, 784, 1047];
     notes.forEach((fr, i) => {
@@ -372,7 +418,7 @@ const Sfx = {
      Тише победной партии (win): искра не должна спорить с фанфарами —
      к этому моменту win() обычно уже дочиста прозвучала */
   gold() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const notes = [1047, 1319, 1568, 2093]; // C6-E6-G6-C7 — светлое мажорное арпеджио
     notes.forEach((fr, i) => {
@@ -397,7 +443,7 @@ const Sfx = {
      когда кот отъёмает лидерство по урону у напарника посреди боя (main.js,
      checkMvpLead); тот же золотой звук-язык MVP, но в малой дозе */
   lead() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const notes = [1047, 1568]; // C6-G6 — светлая восходящая диада
     notes.forEach((fr, i) => {
@@ -411,7 +457,7 @@ const Sfx = {
   },
 
   click() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'sine';
@@ -423,7 +469,7 @@ const Sfx = {
 
   // Очередь пулемёта: сухой треск выстрела + низкий удар ствола
   mgShot() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this._noise();
@@ -444,7 +490,7 @@ const Sfx = {
   // Тяжёлый выстрел (базука/тяжёлый корм/клубок/мина): низкий гул ствола
   // поверх «п-фр!» — выстрел ощущается даже без прицела на противнике
   heavyShot() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'sine';
@@ -468,7 +514,7 @@ const Sfx = {
      heavyShot). Играет у обеих сторон MP: симулятор — из placeBeam,
      наблюдатель — из операции 'beam' в снапшоте */
   beamSet() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     // «шшш»: шумовой шорох — балка врезается в землю
     const src = this.ctx.createBufferSource();
@@ -591,7 +637,7 @@ const Sfx = {
      releaseHornets, наблюдатель — из счётчика новых ос в снапшоте
      (_waspSeen в applySnapshot) */
   hiveBurst() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t0);
@@ -627,7 +673,7 @@ const Sfx = {
      играет симулятор в triggerSpringAt, наблюдатель — из события
      'spring' снапшота */
   springBoing() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t0);
@@ -662,7 +708,7 @@ const Sfx = {
      (~0.4 с), тихий; играет симулятор в slipCat, наблюдатель — из события
      'slip' снапшота */
   slip() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     // визг: высокий тон съезжает вниз с завыванием (вибрато 21 Гц затухает)
     const o = this.ctx.createOscillator();
@@ -704,7 +750,7 @@ const Sfx = {
      мимо уха). Разовый (~0.55 с); играет симулятор в tryFire, наблюдатель —
      из флага bm события 'shot' снапшота */
   boomerang() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this._noise();
@@ -725,7 +771,7 @@ const Sfx = {
      съездом высоты) + сухой шлёп ладони по рыбьему телу. Разовый (~0.25 с);
      играет симулятор при ловле, наблюдатель — из события 'boomerang' */
   boomerangCatch() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const o = this.ctx.createOscillator();
     o.type = 'sine';
@@ -754,7 +800,7 @@ const Sfx = {
      (~0.22 с), тихий; играет симулятор при шлепке/распылении/таянии кома,
      наблюдатель MP — из события 'splat' снапшота */
   snowSplat() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     // снег: шум через lowpass, сползающий вниз
     const src = this.ctx.createBufferSource();
@@ -784,7 +830,7 @@ const Sfx = {
 
   // Молния: электрический треск + раскат грома
   zap() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     // треск разряда: шум через верхний фильтр
     const src = this.ctx.createBufferSource();
@@ -816,7 +862,7 @@ const Sfx = {
 
   // Телепорт: восходящий свист с мерцанием
   teleport() {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     for (let i = 0; i < 3; i++) {
       const o = this.ctx.createOscillator();
@@ -954,7 +1000,7 @@ const Sfx = {
 
   // Свист бомбы: характерный нисходящий тон, громкий и пронзительный
   whistle(dur = 0.85) {
-    if (!this.ensure() || this.muted) return;
+    if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const f0 = rand(1450, 1650), f1 = rand(300, 370);
     const g = this.ctx.createGain();
