@@ -1184,6 +1184,7 @@ class Terrain {
   }
 
   /* грунтовый «гриб»: тонкая ножка + широкая шляпка-свес (укрытие и нависание).
+     Пять видов шляпки (MUSHROOM_KINDS) — вид выбирает rng.
      Высота шляпки ≤ ~84 px над землёй — кот запрыгивает на неё (прыжок ~103 px).
      Растёт только на целой поверхности (не на роте пандуса/пещеры). */
   _genMushroom(rng) {
@@ -1204,36 +1205,32 @@ class Terrain {
     }
   }
 
-  _stampMushroom(rng, cx, gy) {
-    const tw = 30 + rng() * 16;             // ширина ножки
-    const th = 36 + rng() * 18;             // высота ножки
-    const crx = 50 + rng() * 30;            // радиус шляпки
-    const cry = 13 + rng() * 7;
+  _stampMushroom(rng, cx, gy, forceKind) {
+    /* Пять видов шляпки (MUSHROOM_KINDS): вид выбирает rng; forceKind фиксирует
+       вид (для отладочных скриншотов). Геометрия общая: ножка «вкореняется»
+       в уклон (gyBot), верх шляпки (top) не выше ~84 px над землёй — кот
+       запрыгивает на неё (прыжок ~103 px). */
+    const ki = forceKind !== undefined ? forceKind : (rng() * MUSHROOM_KINDS.length) | 0;
+    const K = MUSHROOM_KINDS[ki];
+    const { tw, th, crx, cry, top, mx } = K;
     const capCy = gy - th - cry + 10;
     /* Ножка «вкореняется» в уклон: gy берётся лишь в центре cx — если грунт
        проседает в ширину ножки, её край висит в воздухе, и computeSurfaceRef
-       видит тонкий помеченный сегмент (шляпка+ножка, 56–94 px — тень под
-       ножкой). Низ — по самом низкому грунту под ножкой (скан от gy-20:
-       парящий остров сверху не цепляется), ножка сливается со склоном. */
+       видит тонкий помеченный сегмент (шляпка+ножка — тень под ножкой). Низ —
+       по самом низкому грунту под ножкой (скан от gy-20: парящий остров сверху
+       не цепляется), ножка сливается со склоном. */
     let gyBot = gy + 10;
     for (let sx = (cx - tw / 2) | 0; sx <= (cx + tw / 2) | 0; sx += 5) {
       const g = this.groundY(sx, gy - 20, 160);
       if (g !== null && g + 10 > gyBot) gyBot = g + 10;
     }
-    const x0 = (cx - crx) | 0, y0 = (capCy - cry) | 0;
-    const w2 = (crx * 2) | 0, h2 = (gyBot - y0) | 0;
+    const x0 = (cx - crx - mx) | 0, y0 = (capCy - top) | 0;
+    const w2 = (crx * 2 + mx * 2) | 0, h2 = (gyBot - y0) | 0;
     this._stampShape(w2, h2, x0, y0, tc => {
-      const LX = wx => wx - x0, LY = wy => wy - y0;
-      tc.fillStyle = '#9a6b45';
-      tc.fillRect(LX(cx - tw / 2), LY(gy - th), tw, gyBot - gy + th);
-      tc.fillStyle = '#8a5d3b';
-      for (let sx = cx - tw / 2 + 5; sx < cx + tw / 2 - 3; sx += 9) {
-        tc.fillRect(LX(sx), LY(gy - th + 6), 3, th - 12);
-      }
-      tc.fillStyle = '#9a6b45';
-      tc.beginPath(); tc.ellipse(LX(cx), LY(capCy), crx, cry, 0, 0, TAU); tc.fill();
-      tc.fillStyle = '#4a9642';
-      tc.beginPath(); tc.ellipse(LX(cx), LY(capCy) - 3, crx - 3, cry - 3, 0, Math.PI, TAU); tc.fill();
+      tc.save();
+      tc.translate(-x0, -y0);
+      MUSHROOM_DRAW[ki](tc, { cx, gy, gyBot, tw, th, crx, cry, capCy, rng });
+      tc.restore();
     });
   }
 
@@ -1430,6 +1427,212 @@ function rrPath(tc, x, y, w, h, r) {
   tc.arcTo(x, y + h, x, y, r);
   tc.arcTo(x, y, x + w, y, r);
   tc.closePath();
+}
+
+/* Шляпка с горбатым верхом: низ — половина эллипса (cryBot), верх — безье-горб
+   высотой cryTop над capCy. */
+function capDome(tc, cx, capCy, crx, cryBot, cryTop) {
+  tc.beginPath();
+  tc.moveTo(cx - crx, capCy);
+  tc.bezierCurveTo(cx - crx * 0.7, capCy - cryTop * 1.22, cx - crx * 0.36, capCy - cryTop, cx, capCy - cryTop);
+  tc.bezierCurveTo(cx + crx * 0.36, capCy - cryTop, cx + crx * 0.7, capCy - cryTop * 1.22, cx + crx, capCy);
+  tc.ellipse(cx, capCy, crx, cryBot, 0, 0, Math.PI);
+  tc.closePath();
+}
+
+/* Пять видов грибов для _stampMushroom. tw/th — ширина/высота ножки, crx/cry —
+   радиусы шляпки, top — высота верха шляпки над capCy (≤ ~84 px над землёй —
+   кот запрыгивает), mx — запас по бокам под искры люмино за краем шляпки. */
+const MUSHROOM_KINDS = [
+  { tw: 34, th: 42, crx: 66, cry: 18, top: 26, mx: 0 },   // мухомор
+  { tw: 46, th: 38, crx: 68, cry: 20, top: 28, mx: 0 },   // белый гриб
+  { tw: 30, th: 40, crx: 52, cry: 20, top: 32, mx: 18 },  // люмино
+  { tw: 30, th: 52, crx: 72, cry: 15, top: 15, mx: 0 },   // зонтик
+  { tw: 36, th: 44, crx: 62, cry: 17, top: 25, mx: 0 },   // волнушка
+];
+const MUSHROOM_DRAW = [mushFlyAgo, mushPorcini, mushLumino, mushParasol, mushWavy];
+
+/* Рисунки рисуют в МИРОВЫХ координатах — _stampMushroom сдвигает канвас на
+   (x0, y0) штампа; пиксели с альзой >100 _stampShape пишет в карту как есть. */
+function mushFlyAgo(tc, p) {
+  const { cx, gy, gyBot, tw, th, crx, cry, capCy, rng } = p;
+  tc.fillStyle = '#e7dcc2';
+  tc.fillRect(cx - tw / 2, gy - th, tw, gyBot - gy + th);
+  tc.fillStyle = '#d3c5a5';
+  tc.fillRect(cx - tw / 2, gy - th, 4, gyBot - gy + th);
+  tc.fillRect(cx + tw / 2 - 4, gy - th, 4, gyBot - gy + th);
+  tc.fillStyle = '#e7dcc2';
+  tc.beginPath(); tc.ellipse(cx, gyBot - 5, tw / 2 + 3, 6, 0, 0, TAU); tc.fill();
+  tc.fillStyle = '#d8cbae';
+  tc.beginPath(); tc.ellipse(cx, capCy + cry, 16, 5.5, 0, 0, TAU); tc.fill();
+  tc.fillStyle = '#f2ead6';
+  tc.beginPath(); tc.ellipse(cx, capCy + cry - 1, 14, 4.5, 0, 0, TAU); tc.fill();
+  tc.fillStyle = '#e9dec2';
+  tc.beginPath(); tc.ellipse(cx, capCy + 3, crx - 5, cry - 3, 0, 0, TAU); tc.fill();
+  const ryT = cry + 8;
+  tc.fillStyle = '#a53224';
+  capDome(tc, cx, capCy, crx, cry, ryT); tc.fill();
+  tc.fillStyle = '#cf4630';
+  capDome(tc, cx, capCy - 1, crx - 2, cry - 2, ryT - 2); tc.fill();
+  tc.fillStyle = '#e0603f';
+  tc.beginPath(); tc.ellipse(cx, capCy - 3, crx - 9, cry + 1, 0, Math.PI, TAU); tc.fill();
+  tc.save();
+  capDome(tc, cx, capCy - 1, crx - 4, cry - 3, ryT - 3); tc.clip();
+  tc.fillStyle = '#f6efdc';
+  for (let i = 0; i < 9; i++) {
+    const a = rng() * TAU, rr = Math.sqrt(rng());
+    const px = cx + Math.cos(a) * rr * (crx - 10);
+    const py = capCy - 1 + Math.sin(a) * rr * (cry - 6);
+    const rad = 2.5 + rng() * 3;
+    tc.beginPath(); tc.ellipse(px, py, rad, rad * 0.8, rng() * TAU, 0, TAU); tc.fill();
+  }
+  tc.restore();
+}
+
+function mushPorcini(tc, p) {
+  const { cx, gy, gyBot, tw, th, crx, cry, capCy } = p;
+  tc.fillStyle = '#d9c8a2';
+  tc.fillRect(cx - tw / 2, gy - th, tw, gyBot - gy + th);
+  tc.fillStyle = '#c3b087';
+  tc.fillRect(cx - tw / 2, gy - th, 5, gyBot - gy + th);
+  tc.fillRect(cx + tw / 2 - 5, gy - th, 5, gyBot - gy + th);
+  tc.fillStyle = '#d9c8a2';
+  tc.beginPath(); tc.ellipse(cx, gyBot - 6, tw / 2 + 4, 7, 0, 0, TAU); tc.fill();
+  tc.fillStyle = 'rgba(239,228,196,0.55)';
+  for (let sx = cx - tw / 2 + 7; sx < cx + tw / 2 - 5; sx += 8) {
+    tc.fillRect(sx, gy - th + 8, 1, th - 16);
+  }
+  for (let sy = gy - th + 11, row = 0; sy < gyBot - 9; sy += 11, row++) {
+    for (let sx = cx - tw / 2 + 7 + (row % 2) * 4; sx < cx + tw / 2 - 5; sx += 8) {
+      tc.fillRect(sx, sy, 3, 1);
+    }
+  }
+  tc.fillStyle = '#d8c49a';
+  tc.beginPath(); tc.ellipse(cx, capCy + cry - 5, crx - 16, 4, 0, 0, TAU); tc.fill();
+  const ryT = cry + 8;
+  tc.fillStyle = '#5f3a1e';
+  capDome(tc, cx, capCy + 2, crx, cry, ryT); tc.fill();
+  tc.fillStyle = '#8a5a33';
+  capDome(tc, cx, capCy, crx - 2, cry - 2, ryT - 2); tc.fill();
+  tc.fillStyle = '#a26d40';
+  tc.beginPath(); tc.ellipse(cx, capCy - 2, crx - 7, cry + 1, 0, Math.PI, TAU); tc.fill();
+  tc.fillStyle = '#b57e4c';
+  tc.beginPath(); tc.ellipse(cx - crx * 0.22, capCy - cry * 0.5, crx * 0.3, cry * 0.34, -0.25, Math.PI, TAU); tc.fill();
+}
+
+function mushLumino(tc, p) {
+  const { cx, gy, gyBot, tw, th, crx, cry, capCy, rng } = p;
+  tc.fillStyle = '#cfe9e2';
+  tc.fillRect(cx - tw / 2, gy - th, tw, gyBot - gy + th);
+  tc.fillStyle = '#a5cfc5';
+  tc.fillRect(cx - 6, gy - th + 6, 2, th - 12);
+  tc.fillRect(cx + 4, gy - th + 6, 2, th - 12);
+  tc.fillStyle = '#cfe9e2';
+  tc.beginPath(); tc.ellipse(cx, gyBot - 5, tw / 2 + 3, 6, 0, 0, TAU); tc.fill();
+  const g = tc.createLinearGradient(0, capCy - cry * 1.3, 0, capCy + cry * 0.6);
+  g.addColorStop(0, '#79f2e0');
+  g.addColorStop(1, '#2a9a8e');
+  tc.fillStyle = g;
+  tc.beginPath();
+  tc.moveTo(cx - crx, capCy + 4);
+  tc.quadraticCurveTo(cx - crx * 0.48, capCy - cry * 0.8, cx - crx * 0.11, capCy - cry * 1.18);
+  tc.quadraticCurveTo(cx, capCy - cry * 1.6, cx + crx * 0.11, capCy - cry * 1.18);
+  tc.quadraticCurveTo(cx + crx * 0.48, capCy - cry * 0.8, cx + crx, capCy + 4);
+  tc.quadraticCurveTo(cx + crx * 0.5, capCy + cry * 0.55, cx, capCy + cry * 0.42);
+  tc.quadraticCurveTo(cx - crx * 0.5, capCy + cry * 0.55, cx - crx, capCy + 4);
+  tc.closePath();
+  tc.fill();
+  tc.fillStyle = 'rgba(186,251,236,0.85)';
+  tc.beginPath(); tc.ellipse(cx, capCy + cry * 0.34, crx * 0.78, 2.6, 0, 0, TAU); tc.fill();
+  tc.fillStyle = 'rgba(217,255,248,0.75)';
+  tc.beginPath(); tc.ellipse(cx - crx * 0.3, capCy - cry * 0.55, 7, 3.4, -0.5, 0, TAU); tc.fill();
+  tc.beginPath(); tc.ellipse(cx + crx * 0.22, capCy - cry * 0.2, 4.5, 2.4, -0.4, 0, TAU); tc.fill();
+  const SPARK = ['#8ff2e2', '#5adcd0', '#d8fff5', '#46c8bc'];
+  for (let i = 0; i < 26; i++) {
+    const a = rng() * TAU;
+    const d = 3 + rng() * 11;
+    const px = cx + Math.cos(a) * (crx + d);
+    const py = capCy + Math.sin(a) * (cry + d * 0.45);
+    if (py > capCy + cry + 6) continue;             // не сыпем под шляпку
+    const s = rng() < 0.3 ? 2 : 1;
+    tc.fillStyle = SPARK[(rng() * SPARK.length) | 0];
+    tc.fillRect((px | 0), (py | 0), s, s);
+  }
+}
+
+function mushParasol(tc, p) {
+  const { cx, gy, gyBot, tw, th, crx, cry, capCy } = p;
+  tc.fillStyle = '#b3946a';
+  tc.fillRect(cx - tw / 2, gy - th, tw, gyBot - gy + th);
+  tc.fillStyle = '#97794f';
+  for (let sx = cx - tw / 2 + 4; sx < cx + tw / 2 - 2; sx += 8) {
+    tc.fillRect(sx, gy - th + 5, 2, th - 10);
+  }
+  tc.fillStyle = '#b3946a';
+  tc.beginPath(); tc.ellipse(cx, gyBot - 5, tw / 2 + 3, 6, 0, 0, TAU); tc.fill();
+  tc.fillStyle = '#cdb489';
+  tc.beginPath(); tc.ellipse(cx, gy - th + 13, 13, 4, 0, 0, TAU); tc.fill();
+  tc.fillStyle = '#a8895a';
+  tc.beginPath(); tc.ellipse(cx, gy - th + 14.5, 11, 2.6, 0, 0, TAU); tc.fill();
+  tc.fillStyle = '#6f5a34';
+  tc.beginPath(); tc.ellipse(cx, capCy + 1, crx, cry, 0, 0, TAU); tc.fill();
+  tc.fillStyle = '#c2a878';
+  tc.beginPath(); tc.ellipse(cx, capCy - 1, crx - 2, cry - 2, 0, 0, TAU); tc.fill();
+  tc.save();
+  tc.beginPath(); tc.ellipse(cx, capCy - 1, crx - 3, cry - 3, 0, 0, TAU); tc.clip();
+  tc.lineWidth = 1.4;
+  for (let k = 0; k < 18; k++) {
+    const a = (k / 18) * TAU;
+    const ex = cx + Math.cos(a) * (crx - 3), ey = capCy - 1 + Math.sin(a) * (cry - 3);
+    tc.strokeStyle = (k % 2) ? 'rgba(154,127,78,0.55)' : 'rgba(216,194,148,0.7)';
+    tc.beginPath();
+    tc.moveTo(cx, capCy - 2);
+    tc.quadraticCurveTo(cx + Math.cos(a + 0.35) * (crx - 3) * 0.55, capCy - 1 + Math.sin(a + 0.35) * (cry - 3) * 0.55, ex, ey);
+    tc.stroke();
+  }
+  tc.restore();
+  tc.fillStyle = 'rgba(216,194,148,0.5)';
+  tc.beginPath(); tc.ellipse(cx, capCy - 2, crx - 10, cry - 6, 0, Math.PI, TAU); tc.fill();
+  tc.fillStyle = '#a8895a';
+  tc.beginPath(); tc.ellipse(cx, capCy - cry + 3, 9, 4, 0, 0, TAU); tc.fill();
+}
+
+function mushWavy(tc, p) {
+  const { cx, gy, gyBot, tw, th, crx, cry, capCy, rng } = p;
+  tc.fillStyle = '#d9d2e4';
+  tc.fillRect(cx - tw / 2, gy - th, tw, gyBot - gy + th);
+  tc.fillStyle = '#bfb4d0';
+  for (let i = 0; i < 10; i++) {
+    const sx = cx - tw / 2 + 3 + rng() * (tw - 8);
+    const sy = gy - th + 6 + rng() * (th - 12);
+    tc.fillRect(sx | 0, sy | 0, 3, 2);
+  }
+  tc.fillStyle = '#d9d2e4';
+  tc.beginPath(); tc.ellipse(cx, gyBot - 5, tw / 2 + 3, 6, 0, 0, TAU); tc.fill();
+  tc.save();
+  tc.beginPath(); tc.ellipse(cx, capCy + 2, crx - 8, cry, 0, 0, TAU); tc.clip();
+  tc.fillStyle = '#4a2b60';
+  tc.fillRect(cx - crx, capCy - 2, crx * 2, cry + 8);
+  tc.fillStyle = '#6b4386';
+  for (let sx = cx - crx + 8; sx < cx + crx - 6; sx += 5) {
+    tc.fillRect(sx, capCy - 2, 2, cry + 8);
+  }
+  tc.restore();
+  tc.fillStyle = '#5c3778';
+  capDome(tc, cx, capCy, crx, cry, cry + 8); tc.fill();
+  tc.fillStyle = '#7d4fa0';
+  capDome(tc, cx, capCy - 1, crx - 2, cry - 2, cry + 6); tc.fill();
+  tc.fillStyle = '#9a6bc4';
+  tc.beginPath(); tc.ellipse(cx, capCy - 2, crx - 9, cry + 1, 0, Math.PI, TAU); tc.fill();
+  const n = 19;
+  for (let i = 0; i <= n; i++) {
+    const bx = cx - (crx - 3) + (i * (2 * (crx - 3))) / n;
+    const u = (bx - cx) / (crx - 2);
+    const by = capCy + (cry - 2) * Math.sqrt(Math.max(0, 1 - u * u)) + 2 + ((i % 3) - 1) * 1.0;
+    const rad = 2.5 + ((i * 5) % 3) * 0.8;
+    tc.fillStyle = (i % 2) ? '#a678c8' : '#b48ad0';
+    tc.beginPath(); tc.arc(bx, by, rad, 0, TAU); tc.fill();
+  }
 }
 
 /* Ландшафт из PNG-буфера (гость): без генерации — пиксели приходят от хоста
