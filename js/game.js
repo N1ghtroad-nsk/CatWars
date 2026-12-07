@@ -3,7 +3,11 @@
 /* ============================ Константы ============================ */
 
 const VIEW_W = 1280, VIEW_H = 720;
-const CATS_PER_TEAM = 3;
+/* Котов в команде — НАСТРАИВАЕМЫЕ (меню «Котов в команде»: 3 или 5). В
+   мультиплеере гость наследует число от хоста (поле cats start-сообщения):
+   startMatch применяет opts.catsPerTeam ДО spawnCats, catAt/инвентарь/HUD
+   индексируются через эту же переменную. */
+let CATS_PER_TEAM = 3;
 const TURN_TIME = 45;
 const GRAV = 900;
 // задержка камеры после затихания снарядов: игрок успевает оценить
@@ -290,6 +294,13 @@ class Game {
     opts = opts || {};
     this.mode = opts.mode || 'ai';
     this.seed = opts.seed !== undefined ? opts.seed : (Math.random() * 1e9) | 0;
+    /* настройки боя: размер карты и котов в команде. Локальные режимы берут
+       их из меню; гость — из start-сообщения хоста (mapScale/catsPerTeam в
+       opts проставляет main.js ДО декода PNG: размер мира = размер карты).
+       Без opts остаются текущие значения (реванш хоста — настройки те же). */
+    if (opts.mapScale !== undefined) setWorldSize(opts.mapScale);
+    if (opts.catsPerTeam === 5 || opts.catsPerTeam === 3) CATS_PER_TEAM = opts.catsPerTeam;
+    this.mapScale = WORLD_W / WORLD_W0; // уезжает гостю в start-сообщении
     if (opts.names) this.names = opts.names.slice();
     // косметика и погода: гость получает от хоста, иначе — свои/случайные
     if (opts.hats) this.hats = opts.hats.slice();
@@ -302,6 +313,9 @@ class Game {
     this._deathSeen = new Set(); // смерти прошлой партии не считаются в новой
     // гость передаёт уже декодированный PNG-ландшафт хоста; иначе генерим из seed
     this.terrain = opts.terrain || new Terrain(WORLD_W, WORLD_H, this.seed);
+    // облака переразложены под текущий размер мира: карта может быть
+    // меньше/больше базовой, чем конструктор Game (декор, по сети не едет)
+    for (const cl of this.clouds) cl.x = rand(WORLD_W + 400) - 200;
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
     this.sprays = []; this.planes = [];
     this.crates = []; this.lavaBlobs = []; this.lavas = []; this.slips = []; this.turnCount = 0; this.crateWait = this._rollCrateWait(); this.crateCamT = 0;
@@ -341,10 +355,15 @@ class Game {
 
   spawnCats() {
     const W = WORLD_W;
-    const spots = [[0.115, 0.185, 0.255], [0.745, 0.815, 0.885]];
+    // спавн-полосы команд: 3 кота — как исторически, 5 — шире (центры
+    // боковых островов накрывают обе раскладки)
+    const spots = CATS_PER_TEAM === 5
+      ? [[0.105, 0.148, 0.19, 0.235, 0.28], [0.72, 0.765, 0.81, 0.852, 0.895]]
+      : [[0.115, 0.185, 0.255], [0.745, 0.815, 0.885]];
     // случайные имена перед битвой; между командами без повторов
-    const rolled0 = rollNames(2);
-    const rolled1 = rollNames(2, rolled0);
+    const extra = CATS_PER_TEAM - 1;
+    const rolled0 = rollNames(extra);
+    const rolled1 = rollNames(extra, rolled0);
     for (let t = 0; t < 2; t++) {
       const rolled = t === 0 ? rolled0 : rolled1;
       for (let i = 0; i < CATS_PER_TEAM; i++) {
@@ -416,9 +435,10 @@ class Game {
     // таблица баланса уезжает с хоста: JSON round-trip превращает Infinity
     // в null, гость восстановит Infinity в normalizeWeapons
     const wp = JSON.parse(JSON.stringify(WEAPONS));
+    // настройки боя тоже наследует гость: размер карты (ms) и котов в команде
     this.terrain.toPNG().then(
-      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx }),
-      () => Net.send({ s: 'start', seed, names, wp, hats, wx })
+      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM }),
+      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM })
     );
   }
 

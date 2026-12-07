@@ -93,6 +93,57 @@ function buildHatPicker() {
 }
 buildHatPicker();
 
+/* ---------- настройки боя: размер карты и котов в команде ----------
+ * Сегментированные пикеры под пикером шляп; выбор хранится в localStorage
+ * (catz-mapsize / catz-cats). В мультиплеере настройки гостя НЕ применяются:
+ * хост уезжает гостю в start-сообщении (ms/cats), гость наследует-host (см.
+ * doJoin) — свои галочки в лобби игнорируются, в тултипе полей это сказано. */
+const MAP_SIZES = [
+  { k: 0.5, label: 'Малая', hint: 'половина обычной карты' },
+  { k: 1, label: 'Средняя', hint: 'обычный размер карты' },
+  { k: 1.5, label: 'Большая', hint: 'в полтора раза больше обычной' },
+];
+let myMapScale = 1;
+try {
+  const v = parseFloat(localStorage.getItem('catz-mapsize'));
+  if (MAP_SIZES.some(s => s.k === v)) myMapScale = v;
+} catch (e) {}
+let myCatsPerTeam = 3;
+try { myCatsPerTeam = parseInt(localStorage.getItem('catz-cats'), 10) === 5 ? 5 : 3; } catch (e) {}
+
+/* generic-сборка сегментного пикера: items [{value,label,hint?}], current,
+   onPick(value) — сохранение; подсветка .sel перерисовывается при выборе */
+function buildSegPicker(box, items, current, onPick) {
+  box.innerHTML = '';
+  const paint = val => Array.prototype.forEach.call(box.children, (el, j) =>
+    el.classList.toggle('sel', items[j].value === val));
+  items.forEach(it => {
+    const b = document.createElement('button');
+    b.className = 'seg-item' + (it.value === current ? ' sel' : '');
+    b.textContent = it.label;
+    if (it.hint) b.title = it.hint;
+    b.addEventListener('click', () => {
+      Sfx.click();
+      onPick(it.value);
+      paint(it.value);
+    });
+    box.appendChild(b);
+  });
+}
+buildSegPicker($('mapsize-picker'),
+  MAP_SIZES.map(s => ({ value: s.k, label: s.label, hint: s.hint })),
+  myMapScale, v => {
+    myMapScale = v;
+    try { localStorage.setItem('catz-mapsize', String(v)); } catch (e) {}
+  });
+buildSegPicker($('cats-picker'),
+  [{ value: 3, label: '3 кота', hint: 'классическая расстановка' },
+   { value: 5, label: '5 котов', hint: 'отряд побольше' }],
+  myCatsPerTeam, v => {
+    myCatsPerTeam = v;
+    try { localStorage.setItem('catz-cats', String(v)); } catch (e) {}
+  });
+
 /* ---------- пасхалка «Кото-шёпот»: меню отзывается на имя и шляпу ----------
  * Меню тихо комментирует запоминающиеся имена и шляпы: под пикером шляп
  * появляется полоска (#menu-echo) с котом-репликой и звучит мурр/мяу.
@@ -864,7 +915,8 @@ function startLocal(mode) {
   const names = mode === 'hotseat' ? [myName(), 'Игрок 2'] : [myName(), ''];
   // своя шляпа — себе; сопернику (бот/игрок 2) — случайная для настроения
   const hats = [myHat, (Math.random() * HATS.length) | 0];
-  game.startMatch({ mode, names, hats });
+  // настройки боя из меню: размер карты и котов в команде
+  game.startMatch({ mode, names, hats, mapScale: myMapScale, catsPerTeam: myCatsPerTeam });
   hudNewMatch();
   showScreen('hud');
   toast(mode === 'ai' ? 'Цель — разгромить команду бота!' : 'Игрок 1 и Игрок 2 делят клавиатуру!');
@@ -1364,8 +1416,12 @@ $('btn-host').addEventListener('click', () => {
     setTimeout(() => {
       if (!Net.connected) return; // пользователь вышел из лобби — reset() уже рвёт связь
       const names = [myName(), guestName];
-      // шляпы обеих сторон уезжают гостю в start-сообщении (sendStart)
-      game.startMatch({ mode: 'host', names, hats: [myHat, guestHat] });
+      // шляпы обеих сторон уезжают гостю в start-сообщении (sendStart);
+      // настройки боя (размер карты, котов в команде) — тоже с хоста
+      game.startMatch({
+        mode: 'host', names, hats: [myHat, guestHat],
+        mapScale: myMapScale, catsPerTeam: myCatsPerTeam,
+      });
       game.sendStart(); // уровень уезжает гостю PNG-снапшотом
       hudNewMatch();
       showScreen('hud');
@@ -1411,10 +1467,14 @@ function doJoin() {
         // таблица баланса от хоста: действует только на эту партию
         // (локальный weapons.js не переписываем)
         if (m.wp) { setWeaponsTable(m.wp); buildWeaponDock(); }
-        // шляпы и погода — тоже от хоста (иначе у сторон разные коты/дождь)
+        // шляпы и погода — тоже от хоста (иначе у сторон разные коты/дождь);
+        // настройки боя (ms — масштаб карты, cats — котов в команде) гость
+        // наследует от хоста: свои локальные галочки меню игнорируются
         game.startMatch({
           mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'], terrain,
           hats: m.hats, weather: m.wx ? 'rain' : 'clear',
+          mapScale: m.ms !== undefined ? m.ms : 1,
+          catsPerTeam: m.cats === 5 ? 5 : 3,
         });
         hudNewMatch();
         showScreen('hud');
@@ -1422,6 +1482,9 @@ function doJoin() {
       };
       if (m.png) {
         setJoinStatus('Уровень получен, рисуем карту…');
+        // размер мира должен примениться ДО декода: у fromPNG размеры по
+        // умолчанию — текущие WORLD_W/H, т.е. карта гостя совпадёт с хостовой
+        setWorldSize(m.ms !== undefined ? m.ms : 1);
         Terrain.fromPNG(m.png).then(go, () => go(null)); // не декодировался — из seed
       } else go(null);
     }
