@@ -167,3 +167,32 @@ const WEAPONS_DATA = [
   { key: 'snow',     name: 'Снежный ком',     icon: '❄️', hint: 'катится и растёт: чем больше — тем больнее', minV: 280, maxV: 760, grav: 1.0, wind: 0.5, radius: 0, dmg: 0, fuse: 0, bounce: 0,
     snow: { life: 7, r0: 9, r1: 24, acc: 520, fric: 120, max: 620, dmg0: 16, dmg1: 50, knock0: 260, knock1: 560, splatR: 66 }, ammo: 3 },
 ];
+
+/* ============================ Стартовые арсеналы ============================
+ * Выбор в меню («Арсенал», localStorage catz-arsenal; порядок кнопок —
+ * min → std → rich): 'min' — минимум для боя (базука/рыба + молоко и
+ * пулемёт по одному); 'std' — урезанный стартовый набор; 'rich' — полный
+ * набор из таблицы WEAPONS_DATA. Карта ниже переопределяет СТАРТОВЫЕ заряды
+ * по weapon.key (game.js startMatch → teamAmmo); оружия нет в карте — берут
+ * ammo из таблицы. Базовое оружие (базука/рыба) бесконечно во всех арсеналах,
+ * секретное (котаклизм) стартует с 0 везде — в карты не включены.
+ * Оружие с 0 зарядов прячется из дока (refreshWeaponBtns), но пул ящиков
+ * _rollCrateWeapon катается из ТАБЛИЦЫ WEAPONS_DATA, а не из стартовых
+ * зарядов, — в урезанных арсеналах ящики припасов единственный путь добыть
+ * спрятанное оружие. В мультиплеере гость наследует арсенал хоста (поле ar
+ * в start-сообщении); валидация ключей — по этой таблице (ARSENALS[k]). */
+const ARSENALS = {
+  min: {
+    yarn: 0, milk: 1, rock: 0, pot: 0, mouse: 0, mint: 0, mine: 0, mg: 1,
+    air: 0, cluster: 0, valerian: 0, balloon: 0, beam: 0, pointer: 0,
+    cuke: 0, lava: 0, bug: 0, zap: 0, blackhole: 0, teleport: 0,
+    nest: 0, spring: 0, soap: 0, boomerang: 0, swap: 0, snow: 0,
+  },
+  std: {
+    yarn: 3, milk: 1, rock: 2, pot: 0, mouse: 1, mint: 0, mine: 1, mg: 1,
+    air: 1, cluster: 2, valerian: 0, balloon: 0, beam: 3, pointer: 0,
+    cuke: 0, lava: 0, bug: 2, zap: 1, blackhole: 0, teleport: 1,
+    nest: 0, spring: 0, soap: 1, boomerang: 0, swap: 1, snow: 0,
+  },
+  rich: {},
+};

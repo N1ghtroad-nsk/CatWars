@@ -93,11 +93,12 @@ function buildHatPicker() {
 }
 buildHatPicker();
 
-/* ---------- настройки боя: размер карты и котов в команде ----------
+/* ---------- настройки боя: размер карты, коты и арсенал ----------
  * Сегментированные пикеры под пикером шляп; выбор хранится в localStorage
- * (catz-mapsize / catz-cats). В мультиплеере настройки гостя НЕ применяются:
- * хост уезжает гостю в start-сообщении (ms/cats), гость наследует-host (см.
- * doJoin) — свои галочки в лобби игнорируются, в тултипе полей это сказано. */
+ * (catz-mapsize / catz-cats / catz-arsenal). В мультиплеере настройки гостя
+ * НЕ применяются: хост уезжает гостю в start-сообщении (ms/cats/ar), гость
+ * наследует-host (см. doJoin) — свои галочки в лобби игнорируются, в тултипе
+ * полей это сказано. */
 const MAP_SIZES = [
   { k: 0.5, label: 'Малая', hint: 'половина обычной карты' },
   { k: 1, label: 'Средняя', hint: 'обычный размер карты' },
@@ -110,6 +111,9 @@ try {
 } catch (e) {}
 let myCatsPerTeam = 3;
 try { myCatsPerTeam = parseInt(localStorage.getItem('catz-cats'), 10) === 5 ? 5 : 3; } catch (e) {}
+/* стартовый арсенал: ключ ARSENALS из weapons.js (минимум/стандарт/полный) */
+let myArsenal = 'rich';
+try { const a = localStorage.getItem('catz-arsenal'); if (a && ARSENALS[a]) myArsenal = a; } catch (e) {}
 
 /* generic-сборка сегментного пикера: items [{value,label,hint?}], current,
    onPick(value) — сохранение; подсветка .sel перерисовывается при выборе */
@@ -142,6 +146,15 @@ buildSegPicker($('cats-picker'),
   myCatsPerTeam, v => {
     myCatsPerTeam = v;
     try { localStorage.setItem('catz-cats', String(v)); } catch (e) {}
+  });
+/* порядок кнопок — от минимума к полному (наборы — ARSENALS в weapons.js) */
+buildSegPicker($('arsenal-picker'),
+  [{ value: 'min', label: 'Минимальный', hint: 'базука и рыба бесконечны, молоко и пулемёт по одному — остальное из ящиков' },
+   { value: 'std', label: 'Стандартный', hint: 'урезанный старт: часть оружия спрятана — добывается ящиками припасов' },
+   { value: 'rich', label: 'Богатый', hint: 'полный набор: все орудия с зарядками с самого старта' }],
+  myArsenal, v => {
+    myArsenal = v;
+    try { localStorage.setItem('catz-arsenal', v); } catch (e) {}
   });
 
 /* ---------- пасхалка «Кото-шёпот»: меню отзывается на имя и шляпу ----------
@@ -915,8 +928,8 @@ function startLocal(mode) {
   const names = mode === 'hotseat' ? [myName(), 'Игрок 2'] : [myName(), ''];
   // своя шляпа — себе; сопернику (бот/игрок 2) — случайная для настроения
   const hats = [myHat, (Math.random() * HATS.length) | 0];
-  // настройки боя из меню: размер карты и котов в команде
-  game.startMatch({ mode, names, hats, mapScale: myMapScale, catsPerTeam: myCatsPerTeam });
+  // настройки боя из меню: размер карты, коты и арсенал
+  game.startMatch({ mode, names, hats, mapScale: myMapScale, catsPerTeam: myCatsPerTeam, arsenal: myArsenal });
   hudNewMatch();
   showScreen('hud');
   toast(mode === 'ai' ? 'Цель — разгромить команду бота!' : 'Игрок 1 и Игрок 2 делят клавиатуру!');
@@ -1417,10 +1430,10 @@ $('btn-host').addEventListener('click', () => {
       if (!Net.connected) return; // пользователь вышел из лобби — reset() уже рвёт связь
       const names = [myName(), guestName];
       // шляпы обеих сторон уезжают гостю в start-сообщении (sendStart);
-      // настройки боя (размер карты, котов в команде) — тоже с хоста
+      // настройки боя (размер карты, коты, арсенал) — тоже с хоста
       game.startMatch({
         mode: 'host', names, hats: [myHat, guestHat],
-        mapScale: myMapScale, catsPerTeam: myCatsPerTeam,
+        mapScale: myMapScale, catsPerTeam: myCatsPerTeam, arsenal: myArsenal,
       });
       game.sendStart(); // уровень уезжает гостю PNG-снапшотом
       hudNewMatch();
@@ -1468,13 +1481,15 @@ function doJoin() {
         // (локальный weapons.js не переписываем)
         if (m.wp) { setWeaponsTable(m.wp); buildWeaponDock(); }
         // шляпы и погода — тоже от хоста (иначе у сторон разные коты/дождь);
-        // настройки боя (ms — масштаб карты, cats — котов в команде) гость
+        // настройки боя (ms — масштаб карты, cats — коты, ar — арсенал) гость
         // наследует от хоста: свои локальные галочки меню игнорируются
+        // (старый хост без ar / незнакомый ключ — арсенал «Богатый»)
         game.startMatch({
           mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'], terrain,
           hats: m.hats, weather: m.wx ? 'rain' : 'clear',
           mapScale: m.ms !== undefined ? m.ms : 1,
           catsPerTeam: m.cats === 5 ? 5 : 3,
+          arsenal: (m.ar && ARSENALS[m.ar]) ? m.ar : 'rich',
         });
         hudNewMatch();
         showScreen('hud');

@@ -205,6 +205,7 @@ class Game {
     this.state = 'menu';         // 'menu' | 'playing' | 'over'
     this.paused = false;         // пауза (одиночные режимы): симуляция заморожена
     this.phase = 'aim';          // 'aim' | 'flight' | 'over'
+    this.arsenal = 'rich';       // стартовый арсенал ('min' | 'std' | 'rich'; ARSENALS в weapons.js)
     this.terrain = null;
     this.cats = [];
     this.projectiles = [];
@@ -301,6 +302,10 @@ class Game {
     if (opts.mapScale !== undefined) setWorldSize(opts.mapScale);
     if (opts.catsPerTeam === 5 || opts.catsPerTeam === 3) CATS_PER_TEAM = opts.catsPerTeam;
     this.mapScale = WORLD_W / WORLD_W0; // уезжает гостю в start-сообщении
+    /* стартовый арсенал: локальные режимы берут из меню; гость — из
+       start-сообщения хоста (ar в opts проставляет main.js). Без opts
+       остаётся текущий (реванш хоста — арсенал тот же) */
+    if (opts.arsenal && ARSENALS[opts.arsenal]) this.arsenal = opts.arsenal; // валидация по ключам ARSENALS
     if (opts.names) this.names = opts.names.slice();
     // косметика и погода: гость получает от хоста, иначе — свои/случайные
     if (opts.hats) this.hats = opts.hats.slice();
@@ -338,8 +343,16 @@ class Game {
     this.pointer = null; this.pointerAt = null;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика — с чистого листа
     this.aim.charging = false; this.aim.power = 0;
+    /* стартовые заряды: поверх таблицы WEAPONS_DATA кладётся карта
+       переопределений ARSENALS[this.arsenal] (weapons.js) по weapon.key —
+       у 'rich' карта пуста (заряды как в таблице), 'std'/'min' урезаны.
+       w.ammo в таблице НЕ мутируется: пул ящиков _rollCrateWeapon катается
+       из таблицы, поэтому 0-зарядное оружие добывается ящиками */
+    const baseAmmo = WEAPONS.map(w => w.ammo);
+    const arOv = ARSENALS[this.arsenal] || {};
+    WEAPONS.forEach((w, i) => { if (arOv[w.key] !== undefined) baseAmmo[i] = arOv[w.key]; });
     // инвентарь общий на команду: оба кота команды получают ОДИН массив
-    this.teamAmmo = [WEAPONS.map(w => w.ammo), WEAPONS.map(w => w.ammo)];
+    this.teamAmmo = [baseAmmo.slice(), baseAmmo.slice()];
     this.spawnCats();
     this.state = 'playing';
     this.phase = 'aim';
@@ -435,10 +448,11 @@ class Game {
     // таблица баланса уезжает с хоста: JSON round-trip превращает Infinity
     // в null, гость восстановит Infinity в normalizeWeapons
     const wp = JSON.parse(JSON.stringify(WEAPONS));
-    // настройки боя тоже наследует гость: размер карты (ms) и котов в команде
+    // настройки боя тоже наследует гость: размер карты (ms), коты (cats)
+    // и стартовый арсенал (ar)
     this.terrain.toPNG().then(
-      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM }),
-      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM })
+      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal }),
+      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal })
     );
   }
 
