@@ -2,7 +2,9 @@
 
 /* ============================ Разрушаемый ландшафт ============================
  * Пиксельная карта: Uint8ClampedArray RGBA + offscreen canvas.
- * Коллизии — по alpha-каналу. Взрывы выедают круги и помечают dirty-участки.
+ * Коллизии — по alpha-каналу (см. «СЛОВАРЬ ALPHA-КАНАЛА» ниже: тем же каналом
+ * кодируется слой пикселя — земля / твёрдый объект / задник за котами /
+ * передник перед котами). Взрывы выедают круги и помечают dirty-участки.
  *
  * Генерация: архипелаг островов в океане (ниже OCEAN_Y — вода, падение
  * смертельно) -> пещерные тоннели-трубы с залом, пандусом-склоном к
@@ -44,6 +46,30 @@ const BEAM_LEN = 120, BEAM_TH = 14, BEAM_ROT = 2.2;
    (или до уровня океана). Чисто темп анимации — физика воды не нужна. */
 const FLOOD_RISE_SPEED = 220;
 
+/* ---------- СЛОВАРЬ ALPHA-КАНАЛА: «твёрдость» (тип) пикселя ----------
+   Альфа в карте — это НЕ прозрачность, а ТИП пикселя. Значения подобраны
+   плотными, поэтому в отрисовке альфа по-прежнему работает как булево
+   «видно/не видно», зато один буфер переносит слои и сквозь PNG гостю
+   (PNG хранит альфу побитово — как и метку 254 для computeSurfaceRef):
+
+     255 A_GROUND — земля (grunt). Ориентир теней подземья, кромка воды.
+     254 A_SOLID  — твёрдый пиксель ОБЪЕКТА: шляпка гриба, стена коробки.
+                    Он же метка «это объект» в _runIsProp — НЕ МЕНЯТЬ.
+     252 A_BACK   — ЗАДНИК: рисуется вместе с ландшафтом, то есть ЗА котами,
+                    но НЕ твёрдый. Внутренняя стенка домика/коробки: кот
+                    стоит внутри, и фон за ним — тёплая «норка», а не небо.
+     251 A_FRONT  — ПЕРЕДНИК: НЕ твёрдый, рисуется ПЕРЕД котами (чанками
+                    drawTerrainFront): решётка лаза, трава, занавеска — кот
+                    за ней прячется.
+       0          — воздух.
+
+   Твёрдое: a >= A_SOLID (Terrain.isSolid; groundY и вся физика идут от него).
+   Значения 1..250 в карте — мусор: их быть не должно, поэтому кромка кратера
+   в explode() реётся нацело (раньше там был плавный альфа-спад 0..255). */
+const A_GROUND = 255, A_SOLID = 254, A_BACK = 252, A_FRONT = 251;
+const A_SOLID_MIN = A_SOLID;   // твёрдое: a >= 254
+const FRONT_CHUNK = 128;       // размер чанка переднего слоя, мировые px
+
 class Terrain {
   constructor(w = WORLD_W, h = WORLD_H, seed = 1) {
     this.w = w; this.h = h;
@@ -65,6 +91,10 @@ class Terrain {
     const data = this.data;
     const surf = this.surfaceY = new Int16Array(w);
     this.props = [];   // что стоит на карте: {k, x, y} — для отладки/тестов
+    // передний слой (A_FRONT): чанки-канвасы для отрисовки поверх котов.
+    // Безделушки штампуются в generate ПОСЛЕДНИМИ, поэтому чанки, собранные
+    // при штампе, к концу генерации остаются честными.
+    this.front = new Map();
     // затопление пещер: активные поднимающиеся области + служебные маски
     // (pend — «уже поднимается», vis — посещённые при поиске связности)
     this.floods = [];
@@ -166,6 +196,11 @@ class Terrain {
     const shrooms = 1 + (rng() < 0.5 ? 1 : 0);
     for (let i = 0; i < shrooms; i++) this._genMushroom(rng);
 
+    // коробки и кошачьи домики — крупные объекты в три слоя (арт в props.js).
+    // ДО безделушек: крупный объект первый занимает место, мелкие потом
+    // обходят его по this.props (там лежит ширина штампа).
+    this._genBigProps(rng, zx0, zx1);
+
     // безделушки: лотки, дралиные столбики, плюшевые мыши и мячики
     this._genProps(rng, cavePts, zx0, zx1);
 
@@ -185,7 +220,7 @@ class Terrain {
     const { w, h, data } = this;
     const mask = this.waterMask = new Uint8Array(w * h);
     if (OCEAN_Y + 1 >= h) return;
-    const solid = (x, y) => data[(y * w + x) << 2 | 3] > 100;
+    const solid = (x, y) => data[(y * w + x) << 2 | 3] >= A_SOLID_MIN;
     const queue = new Int32Array(w * (h - OCEAN_Y));
     let qn = 0, head = 0;
     const yb = h - 1;
@@ -244,7 +279,7 @@ class Terrain {
   computeSurfaceRef() {
     const { w, h, data } = this;
     const ref = this.surfaceRef = new Int16Array(w);
-    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] > 100;
+    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] >= A_SOLID_MIN;
     /* Граница неба: чуть выше самой высокой возможной поверхности. Плита,
        которая кончается выше неё, — парящий остров (её низ ≤ поверхность-60,
        см. потолок высоты в _genIsland); свод пещеры (≥ поверхность+56) под
@@ -318,7 +353,7 @@ class Terrain {
       const row = y * w;
       for (let x = 0; x < w; x++) {
         const i = (row + x) << 2;
-        const solid = data[i + 3] > 100;
+        const solid = data[i + 3] >= A_SOLID_MIN;
         if (mask[row + x]) {
           bd[i] = bw; bd[i + 1] = bg; bd[i + 2] = bb; bd[i + 3] = 255;
           fd[i] = fr; fd[i + 1] = fg; fd[i + 2] = fb; fd[i + 3] = fa;
@@ -338,13 +373,100 @@ class Terrain {
   isSolid(x, y) {
     const xi = x | 0, yi = y | 0;
     if (xi < 0 || yi < 0 || xi >= this.w || yi >= this.h) return false;
-    return this.data[(yi * this.w + xi) << 2 | 3] > 100;
+    return this.data[(yi * this.w + xi) << 2 | 3] >= A_SOLID_MIN;
   }
 
   alphaAt(x, y) {
     const xi = x | 0, yi = y | 0;
     if (xi < 0 || yi < 0 || xi >= this.w || yi >= this.h) return 0;
     return this.data[(yi * this.w + xi) << 2 | 3];
+  }
+
+  /* Слой пикселя по альфе (см. словарь A_*): задник/передник — проходимые,
+     рисуются за котами и перед котами соответственно. */
+  isBack(x, y) { return this.alphaAt(x, y) === A_BACK; }
+  isFront(x, y) { return this.alphaAt(x, y) === A_FRONT; }
+
+  /*----- ПЕРЕДНИЙ слой (A_FRONT) -----
+     Передние пиксели лежат в том же буфере data (взрыв/балка/осадок их едят
+     как обычные), но canvas ландшафта рисуется ДО котов, поэтому для них
+     держатся чанки 128×128 — маленькие canvas, которые drawTerrainFront
+     выводит поверх котов. Чанк создаётся только там, где передник был;
+     содержимое всегда пересобирается из data, так что расхождения невозможны. */
+  _frontChunk(gx, gy) {
+    const key = gx + ',' + gy;
+    let c = this.front.get(key);
+    if (!c) {
+      const cv = document.createElement('canvas');
+      cv.width = FRONT_CHUNK; cv.height = FRONT_CHUNK;
+      c = { x: gx * FRONT_CHUNK, y: gy * FRONT_CHUNK, canvas: cv, ctx: cv.getContext('2d') };
+      this.front.set(key, c);
+    }
+    return c;
+  }
+
+  /* Пересобрать чанки передника в изменённом прямоугольнике. Пустые чанки не
+     заводим (штамп твёрдым объектом не должен плодить прозрачные canvas), но
+     уже существующий чанк пересобираем всегда — иначе в нём остались бы
+     съеденные взрывом пиксели. Опустевший чанк удаляем из Map. */
+  _frontSync(x0, y0, x1, y1) {
+    if (!this.front) return;
+    const { w, h, data } = this;
+    x0 = clamp(x0 | 0, 0, w - 1); x1 = clamp(x1 | 0, 0, w - 1);
+    y0 = clamp(y0 | 0, 0, h - 1); y1 = clamp(y1 | 0, 0, h - 1);
+    if (x1 < x0 || y1 < y0) return;
+    for (let gy = (y0 / FRONT_CHUNK) | 0; gy <= (y1 / FRONT_CHUNK) | 0; gy++) {
+      for (let gx = (x0 / FRONT_CHUNK) | 0; gx <= (x1 / FRONT_CHUNK) | 0; gx++) {
+        const key = gx + ',' + gy;
+        const old = this.front.get(key);
+        const bx0 = Math.max(x0, gx * FRONT_CHUNK), bx1 = Math.min(x1, gx * FRONT_CHUNK + FRONT_CHUNK - 1);
+        const by0 = Math.max(y0, gy * FRONT_CHUNK), by1 = Math.min(y1, gy * FRONT_CHUNK + FRONT_CHUNK - 1);
+        const bw = bx1 - bx0 + 1, bh = by1 - by0 + 1;
+        const img = new ImageData(bw, bh), o = img.data;
+        let n = 0;
+        for (let y = by0; y <= by1; y++) {
+          for (let x = bx0; x <= bx1; x++) {
+            const si = (y * w + x) << 2;
+            if (data[si | 3] !== A_FRONT) continue;
+            const di = ((y - by0) * bw + (x - bx0)) << 2;
+            o[di] = data[si]; o[di + 1] = data[si + 1]; o[di + 2] = data[si + 2]; o[di + 3] = 255;
+            n++;
+          }
+        }
+        if (!n && !old) continue;
+        const c = old || this._frontChunk(gx, gy);
+        c.ctx.putImageData(img, bx0 - c.x, by0 - c.y);
+        /* Чанк, у которого не осталось ни одного пикселя (взрыв доед передник),
+           убираем из Map: пустой canvas только гонялся бы в drawTerrainFront, а
+           у гостя его вообще нет — с равными Map проще отлаживать синхрон.
+           Размеры — у canvas (у обёртки чанка только ctx/x/y). */
+        const cv = c.ctx.canvas;
+        const left = c.ctx.getImageData(0, 0, cv.width, cv.height).data;
+        let any = false;
+        for (let i = 3; i < left.length; i += 4) { if (left[i] > 0) { any = true; break; } }
+        if (!any) this.front.delete(key);
+      }
+    }
+  }
+
+  /* Полная пересборка чанков (гость после PNG-снимка): ищем передник по карте,
+     заводим чанки только в тех ячейках, где он реально есть. */
+  _frontScanAll() {
+    this.front = new Map();
+    const { w, h, data } = this;
+    const cells = new Set();
+    for (let y = 0; y < h; y++) {
+      const row = y * w;
+      for (let x = 0; x < w; x++) {
+        if (data[((row + x) << 2) | 3] === A_FRONT) {
+          cells.add(((x / FRONT_CHUNK) | 0) + ',' + ((y / FRONT_CHUNK) | 0));
+        }
+      }
+    }
+    for (const k of cells) {
+      const p = k.split(','), gx = +p[0], gy = +p[1];
+      this._frontSync(gx * FRONT_CHUNK, gy * FRONT_CHUNK, (gx + 1) * FRONT_CHUNK - 1, (gy + 1) * FRONT_CHUNK - 1);
+    }
   }
 
   // Первый твёрдый пиксель ниже fromY (для приземления)
@@ -383,13 +505,20 @@ class Terrain {
           if (data[i] > 0) { removed++; changed[(y - y0) * cw + (x - x0)] = 1; }
           data[i] = 0;
         } else if (d <= edge) {
-          // рваный край + обугливание: пиксели кромки кратера темнеют
-          // (копоть), чтобы взрыв оставлял след, а не только дыру
-          const keep = ((d - radius) / 5) * 255;
+          /* Кромка кратера: пиксель либо остаётся (и темнеет — копоть), либо
+             его нет. Раньше здесь был плавный альфа-спад 0..255, но альфа
+             теперь кодирует СЛОЙ пикселя (A_BACK/A_FRONT), так что полутени
+             в карте оставлять нельзя — остались бы «висящие» задники.
+             Рваность края — детерминированный хэш координат (одинаков на
+             хосте и у гостя, PNG-синхрон не ломает). */
           const ii = (y * w + x) << 2;
-          if (data[ii + 3] > keep) {
-            data[ii] *= 0.78; data[ii + 1] *= 0.72; data[ii + 2] *= 0.70;
-            data[ii + 3] = keep | 0;
+          const near = (edge - d) / 5;                       // 1 у кратера, 0 на кромке
+          const n = (((x * 73856093) ^ (y * 19349663)) >>> 8 & 255) / 255;
+          if (n < near) {
+            const k = 0.70 + 0.26 * near;                    // чем ближе к кратеру, тем темнее
+            data[ii] *= k; data[ii + 1] *= k * 0.93; data[ii + 2] *= k * 0.88;
+          } else {
+            data[ii + 3] = 0;
           }
         }
       }
@@ -400,6 +529,7 @@ class Terrain {
       const rx = Math.max(0, x0 - 1), ry = Math.max(0, y0 - 1);
       const rw = Math.min(w, x1 + 2) - rx, rh = Math.min(h, y1 + 2) - ry;
       this.ctx.putImageData(this.imageData, 0, 0, rx, ry, rw, rh);
+      this._frontSync(x0, y0, x1, y1);   // передник кратер тоже обязан съесть
       this._patchOceanHole(x0, y0, cw, ch, changed);
       // пролом ниже ватерлинии мог сообщиться с морем — ищем затопления
       floods = this._floodCheck(x0, y0, cw, ch, changed);
@@ -425,7 +555,7 @@ class Terrain {
       if (changed[k] && y0 + ((k / rw) | 0) >= OCEAN_Y) { deep = true; break; }
     }
     if (!deep) return null;
-    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] > 100;
+    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] >= A_SOLID_MIN;
     let pend = this._floodPend;
     if (!pend) pend = this._floodPend = new Uint8Array(w * h);
     let vis = this._floodVis;
@@ -437,7 +567,7 @@ class Terrain {
     const trySeed = (x, y) => {
       if (x < 0 || y < 0 || x >= w || y >= h) return;
       const i = y * w + x;
-      if (mask[i] || pend[i] || vis[i] || data[(i << 2) | 3] > 100) return;
+      if (mask[i] || pend[i] || vis[i] || data[(i << 2) | 3] >= A_SOLID_MIN) return;
       vis[i] = 1; queue.push(i);
     };
     for (let k = 0; k < changed.length; k++) {
@@ -682,6 +812,7 @@ class Terrain {
     }
     if (painted > 0) {
       this.ctx.putImageData(this.imageData, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+      this._frontSync(x0, y0, x1, y1);   // балка закрашивает и передник
     }
     return painted;
   }
@@ -765,7 +896,10 @@ class Terrain {
       }
       y0 = Math.min(y0, top); y1 = Math.max(y1, surf);
     }
-    if (y1 >= y0 && x1 >= x0) this.ctx.putImageData(this.imageData, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+    if (y1 >= y0 && x1 >= x0) {
+      this.ctx.putImageData(this.imageData, 0, 0, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+      this._frontSync(x0, y0, x1, y1);   // остывшая лава заметает и передник
+    }
   }
 
   /*----- PNG-снимок: передача гостю пиксель-в-пиксель -----*/
@@ -916,7 +1050,7 @@ class Terrain {
     const { w, h, data, waterMask } = this;
     const top = this.bridgeTop = new Int16Array(w).fill(-1);
     if (!waterMask) return;
-    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] > 100;
+    const solidAt = (x, y) => data[(y * w + x) << 2 | 3] >= A_SOLID_MIN;
     for (let x = 0; x < w; x++) {
       let y = 0;
       while (y < h && !solidAt(x, y)) y++;
@@ -1103,7 +1237,7 @@ class Terrain {
     for (let x = 0; x < w; x++) {
       for (let y = surf[x] + 18; y < h; y++) {
         const i = (y * w + x) << 2;
-        if (data[i + 3] > 100 && data[(((y - 1) * w + x) << 2) | 3] <= 100) {
+        if (data[i + 3] >= A_SOLID_MIN && data[(((y - 1) * w + x) << 2) | 3] < A_SOLID_MIN) {
           const v = (x * 7 + y * 13) % 7;
           data[i] = 52 + v; data[i + 1] = 118 + v; data[i + 2] = 74 + (v >> 1);
           break;
@@ -1115,7 +1249,7 @@ class Terrain {
     for (let x = 2; x < w - 2; x++) {
       for (let y = surf[x] + 18; y < h - 30; y++) {
         const i = (y * w + x) << 2;
-        if (data[i + 3] > 100 && data[(((y + 1) * w + x) << 2) | 3] <= 100 &&
+        if (data[i + 3] >= A_SOLID_MIN && data[(((y + 1) * w + x) << 2) | 3] < A_SOLID_MIN &&
             x - last > 16 && rng() < 0.06) {
           last = x;
           const len = 6 + ((rng() * 13) | 0);
@@ -1126,7 +1260,7 @@ class Terrain {
               const xi = (x + dx) | 0, yi = y + 1 + dy;
               if (xi < 0 || xi >= w || yi >= h) continue;
               const ii = (yi * w + xi) << 2;
-              if (data[ii + 3] > 100) continue;   // сливается со стеной
+              if (data[ii + 3] >= A_SOLID_MIN) continue;   // сливается со стеной
               const v = (xi * 5 + yi * 11) % 9;
               data[ii] = 116 + v; data[ii + 1] = 106 + v; data[ii + 2] = 96 + v; data[ii + 3] = 255;
             }
@@ -1246,6 +1380,8 @@ class Terrain {
       for (let att = 0; att < 26; att++) {
         const x = zx0 + rng() * (zx1 - zx0);
         if (placed.some(p => Math.abs(p - x) < 130)) continue;
+        // крупные объекты (коробки/домики) уже стоят в this.props с шириной w
+        if (this.props.some(p => Math.abs(p.x - x) < (p.w ? p.w / 2 + 62 : 130))) continue;
         if (this.onBridge(x - 48) || this.onBridge(x) || this.onBridge(x + 48)) continue;
         const roll = rng();
         const kind = roll < 0.28 ? 'lotok' : roll < 0.52 ? 'stolb' : roll < 0.78 ? 'mysh' : 'myach';
@@ -1275,6 +1411,68 @@ class Terrain {
       this._stampProp(kind, rng, (p[0] - S[0] / 2) | 0, (fy - S[1] + 4) | 0);
       this.props.push({ k: kind, x: p[0] | 0, y: fy | 0 });
       put++;
+    }
+  }
+
+  /* Коробки и кошачьи домики (арт и таблица PROP_ART — в props.js).
+     Крупный объект (80..104 px) требует ПЛОСКОГО грунта по всей ширине: низ
+     штампа утоплен всего на 8 px, на склоне край «висит» в воздухе. Плюс
+     над объектом должно быть небо — иначе крыша упрётся в шляпку гриба или
+     парящий остров, и под ней ляжет лишняя тень. И только над сушей: ниже
+     ватерлинии стоять нечему (вода — маска, считается позже, поэтому порог
+     по OCEAN_Y). */
+  _genBigProps(rng, zx0, zx1) {
+    const { w, surfaceY: surf } = this;
+    const placed = [];
+    const n = 2 + (rng() < 0.55 ? 1 : 0);                 // 2..3 крупных объекта
+    for (let i = 0; i < n; i++) {
+      let done = false;
+      for (let att = 0; att < 60 && !done; att++) {
+        const x = zx0 + 60 + rng() * Math.max(1, zx1 - zx0 - 120);
+        // не впритык к уже поставленному (для крупных у соседа есть ширина w)
+        if (this.props.some(p => Math.abs(p.x - x) < (p.w ? p.w / 2 + 70 : 100))) continue;
+        if (placed.some(p => Math.abs(p - x) < 180)) continue;
+        const xi = clamp(x | 0, 0, w - 1);
+        const gy = this.groundY(x, surf[xi] - 12, 80);
+        if (gy === null || gy > surf[xi] + 20) continue;               // не рот пандуса/пещеры
+        if (gy > OCEAN_Y - 24) continue;                               // не морское дно
+        /* Собираем ВСЕ варианты, которым хватает места в этой точке, и берём
+           один случайно. «Первый подходящий» в случайном порядке не годился:
+           на любом месте всегда проходит вариант поуже, и широкая коробка
+           (boxOpen, 104 px) не выигрывала ни одной гонки за 14 карт. */
+        const fits = [];
+        for (const kind of PR_BOXES.concat(PR_HOUSES)) {
+          const A = PROP_ART[kind], half = A.w / 2;
+          if (x < half + 8 || x > w - half - 8) continue;
+          if (this.onBridge(x - half - 6) || this.onBridge(x) || this.onBridge(x + half + 6)) continue;
+          /* Грунт: НИЖЕ центра опускаться не должен (низ штампа утоплен на
+             8 px + запас), а повышение безвредно — там объект чуть закопан. */
+          let sMin = 1e9, sMax = -1e9;
+          for (let sx = x - half; sx <= x + half; sx += 6) {
+            const s = surf[clamp(sx | 0, 0, w - 1)];
+            if (s < sMin) sMin = s;
+            if (s > sMax) sMax = s;
+          }
+          const drop = sMax - surf[xi], rise = surf[xi] - sMin;
+          if (drop > 12 || rise > 16) continue;                        // слишком круто
+          const y0 = (gy - A.h + drop + 8) | 0;
+          let clear = true;                                            // над крышей — небо
+          for (let sx = (x - half) | 0; sx <= (x + half) | 0 && clear; sx += 6) {
+            for (let sy = Math.max(0, y0 - 60); sy < y0; sy += 4) {
+              if (this.isSolid(sx, sy)) { clear = false; break; }
+            }
+          }
+          if (!clear) continue;
+          fits.push({ kind, A, half, y0 });
+        }
+        if (fits.length) {
+          const f = fits[(rng() * fits.length) | 0];
+          stampPropArt(this, f.kind, rng, (x - f.half) | 0, f.y0);
+          this.props.push({ k: f.kind, x: x | 0, y: gy | 0, w: f.A.w });
+          placed.push(x);
+          done = true;
+        }
+      }
     }
   }
 
@@ -1387,14 +1585,22 @@ class Terrain {
   }
 
   /* штамп фигуры из временного canvas в карту: непрозрачные пиксели fn()
-     пишутся в this.data (цвет + alpha=255) — значит фигура полностью
-     разрушаема взрывами как обычная земля. */
-  _stampShape(w2, h2, x0, y0, fn) {
+     пишутся в this.data (цвет + альфа СЛОЯ layer) — значит фигура полностью
+     разрушаема взрывами как обычная земля. Слой:
+       A_SOLID (умолчание) — твёрдый объект; пишет метку 254, по которой
+                             computeSurfaceRef пропускает тонкие свесы без тени;
+       A_BACK  — задник (проходим, рисуется за котами);
+       A_FRONT — передник (проходим, рисуется перед котами, чанками).
+     Проходимые слои метку 254 НЕ несут и не твёрдые (isSolid >= 254), поэтому
+     не участвуют ни в ориентирах теней, ни в физике — только в картинке.
+     PNG альфу хранит побитово, поэтому гость после fromPNG видит те же слои. */
+  _stampShape(w2, h2, x0, y0, fn, layer) {
     x0 = clamp(x0 | 0, 0, this.w - 2);
     y0 = clamp(y0 | 0, 0, this.h - 2);
     w2 = Math.min(w2 | 0, this.w - x0);
     h2 = Math.min(h2 | 0, this.h - y0);
     if (w2 < 2 || h2 < 2) return;
+    const tag = layer === undefined ? A_SOLID : layer;
     const t = document.createElement('canvas');
     t.width = w2; t.height = h2;
     const tc = t.getContext('2d');
@@ -1407,14 +1613,14 @@ class Terrain {
         if (src[si + 3] > 100) {
           const di = ((y0 + y) * w + (x0 + x)) << 2;
           d[di] = src[si]; d[di + 1] = src[si + 1]; d[di + 2] = src[si + 2];
-          // 254 вместо 255 — метка «пиксель объекта» (гриб/безделушка):
-          // computeSurfaceRef по ней пропускает тонкие свесы без тени.
-          // Для игры это всё ещё твёрдое (isSolid > 100), PNG альфу хранит,
-          // поэтому гость после fromPNG различает метку так же детерминированно
-          d[di + 3] = 254;
+          d[di + 3] = tag;
         }
       }
     }
+    // канвас карты и чанки передника: штамп законен и в бою, не только в генерации
+    // (чанки пересобираются из data, поэтому перезатёртый передник сам исчезает)
+    this.ctx.putImageData(this.imageData, 0, 0, x0, y0, w2, h2);
+    this._frontSync(x0, y0, x0 + w2 - 1, y0 + h2 - 1);
   }
 }
 
@@ -1662,6 +1868,8 @@ Terrain.fromPNG = function (buf, w = WORLD_W, h = WORLD_H) {
       t.computeWater();
       t._buildOceanLayers();
       t.computeBridges();
+      // передник (альфа A_FRONT) приехал в PNG побитово — собираем чанки поверх котов
+      t._frontScanAll();
       res(t);
     };
     img.onerror = () => { URL.revokeObjectURL(url); rej(new Error('не удалось декодировать PNG')); };

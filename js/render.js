@@ -28,6 +28,7 @@ Game.prototype.render = function () {
     for (const s of this.slips) this.drawSlipPatch(ctx, s);
     this.drawCats(ctx);
     this.drawProjectiles(ctx);
+    this.drawTerrainFront(ctx);
     this.drawZaps(ctx);
     this.drawZapTarget(ctx);
     this.drawAimUI(ctx);
@@ -40,6 +41,21 @@ Game.prototype.render = function () {
   this.drawWindStreaks(ctx);
   this.drawHurtVignette(ctx);
   ctx.restore();
+};
+
+/* Передний слой ландшафта (альфа A_FRONT в карте): решётка лаза, трава,
+   занавеска — рисуется ПОВЕРХ котов и снарядов, поэтому кот за ним прячется.
+   Пиксели живут в том же буфере terrain.data, наружу они выводятся чанками
+   128×128 (terrain.front); в кадр попадают единицы — рисуем только их. */
+Game.prototype.drawTerrainFront = function (ctx) {
+  const t = this.terrain;
+  if (!t || !t.front || !t.front.size) return;
+  const x0 = this.cam.x - 20, x1 = this.cam.x + VIEW_W + 20;
+  const y0 = this.cam.y - 20, y1 = this.cam.y + VIEW_H + 20;
+  for (const c of t.front.values()) {
+    if (c.x > x1 || c.x + FRONT_CHUNK < x0 || c.y > y1 || c.y + FRONT_CHUNK < y0) continue;
+    ctx.drawImage(c.canvas, c.x, c.y);
+  }
 };
 
 Game.prototype.drawSky = function (ctx) {
