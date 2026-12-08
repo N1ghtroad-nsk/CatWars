@@ -8,7 +8,13 @@ const VIEW_W = 1280, VIEW_H = 720;
    startMatch применяет opts.catsPerTeam ДО spawnCats, catAt/инвентарь/HUD
    индексируются через эту же переменную. */
 let CATS_PER_TEAM = 3;
-const TURN_TIME = 45;
+/* Длительность хода в секундах — НАСТРАИВАЕМАЯ (меню «Длительность хода»:
+   10/20/30/45, по умолчанию 20). В мультиплеере гость наследует от хоста
+   (поле tt start-сообщения): startMatch применяет opts.turnTime ДО первого
+   nextTurn — он и ставит this.timer, поэтому отдельной синхронизации не надо */
+const TURN_TIMES = [10, 20, 30, 45]; // допустимые значения (пикер меню, main.js)
+const TURN_TIME_DEFAULT = 20;
+let TURN_TIME = TURN_TIME_DEFAULT;
 const GRAV = 900;
 // задержка камеры после затихания снарядов: игрок успевает оценить
 // последствия выстрела, прежде чем ход уйдёт противнику
@@ -308,12 +314,15 @@ class Game {
     opts = opts || {};
     this.mode = opts.mode || 'ai';
     this.seed = opts.seed !== undefined ? opts.seed : (Math.random() * 1e9) | 0;
-    /* настройки боя: размер карты и котов в команде. Локальные режимы берут
-       их из меню; гость — из start-сообщения хоста (mapScale/catsPerTeam в
-       opts проставляет main.js ДО декода PNG: размер мира = размер карты).
-       Без opts остаются текущие значения (реванш хоста — настройки те же). */
+    /* настройки боя: размер карты, коты в команде и длительность хода.
+       Локальные режимы берут их из меню; гость — из start-сообщения хоста
+       (mapScale/catsPerTeam/turnTime в opts проставляет main.js ДО декода
+       PNG: размер мира = размер карты). Без opts остаются текущие значения
+       (реванш хоста — настройки те же). */
     if (opts.mapScale !== undefined) setWorldSize(opts.mapScale);
     if (opts.catsPerTeam === 5 || opts.catsPerTeam === 3) CATS_PER_TEAM = opts.catsPerTeam;
+    // длительность хода: локальные режимы берут из меню, гость — от хоста
+    if (TURN_TIMES.indexOf(opts.turnTime) >= 0) TURN_TIME = opts.turnTime;
     this.mapScale = WORLD_W / WORLD_W0; // уезжает гостю в start-сообщении
     /* стартовый арсенал: локальные режимы берут из меню; гость — из
        start-сообщения хоста (ar в opts проставляет main.js). Без opts
@@ -462,11 +471,11 @@ class Game {
     // таблица баланса уезжает с хоста: JSON round-trip превращает Infinity
     // в null, гость восстановит Infinity в normalizeWeapons
     const wp = JSON.parse(JSON.stringify(WEAPONS));
-    // настройки боя тоже наследует гость: размер карты (ms), коты (cats)
-    // и стартовый арсенал (ar)
+    // настройки боя тоже наследует гость: размер карты (ms), коты (cats),
+    // стартовый арсенал (ar) и длительность хода (tt)
     this.terrain.toPNG().then(
-      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal }),
-      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal })
+      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME }),
+      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME })
     );
   }
 

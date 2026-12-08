@@ -93,12 +93,12 @@ function buildHatPicker() {
 }
 buildHatPicker();
 
-/* ---------- настройки боя: размер карты, коты и арсенал ----------
+/* ---------- настройки боя: размер карты, коты, арсенал и время хода ----------
  * Сегментированные пикеры под пикером шляп; выбор хранится в localStorage
- * (catz-mapsize / catz-cats / catz-arsenal). В мультиплеере настройки гостя
- * НЕ применяются: хост уезжает гостю в start-сообщении (ms/cats/ar), гость
- * наследует-host (см. doJoin) — свои галочки в лобби игнорируются, в тултипе
- * полей это сказано. */
+ * (catz-mapsize / catz-cats / catz-arsenal / catz-turn). В мультиплеере
+ * настройки гостя НЕ применяются: хост уезжает гостю в start-сообщении
+ * (ms/cats/ar/tt), гость наследует-host (см. doJoin) — свои галочки в лобби
+ * игнорируются, в тултипе полей это сказано. */
 const MAP_SIZES = [
   { k: 0.5, label: 'Малая', hint: 'половина обычной карты' },
   { k: 1, label: 'Средняя', hint: 'обычный размер карты' },
@@ -114,6 +114,13 @@ try { myCatsPerTeam = parseInt(localStorage.getItem('catz-cats'), 10) === 5 ? 5 
 /* стартовый арсенал: ключ ARSENALS из weapons.js (минимум/стандарт/полный) */
 let myArsenal = 'rich';
 try { const a = localStorage.getItem('catz-arsenal'); if (a && ARSENALS[a]) myArsenal = a; } catch (e) {}
+/* длительность хода в секундах (TURN_TIMES/TURN_TIME_DEFAULT — game.js);
+   значения валидируются по списку: битый localStorage — дефолт */
+let myTurnTime = TURN_TIME_DEFAULT;
+try {
+  const v = parseInt(localStorage.getItem('catz-turn'), 10);
+  if (TURN_TIMES.indexOf(v) >= 0) myTurnTime = v;
+} catch (e) {}
 
 /* generic-сборка сегментного пикера: items [{value,label,hint?}], current,
    onPick(value) — сохранение; подсветка .sel перерисовывается при выборе */
@@ -155,6 +162,19 @@ buildSegPicker($('arsenal-picker'),
   myArsenal, v => {
     myArsenal = v;
     try { localStorage.setItem('catz-arsenal', v); } catch (e) {}
+  });
+/* длительность хода: когда время вышло, ход уходит сопернику без выстрела */
+const TURN_HINTS = {
+  10: 'быстрый бой — каждый ход на счету',
+  20: 'по умолчанию: бодро, но успеть подумать можно',
+  30: 'с запасом на раздумья',
+  45: 'неспешный бой — как было раньше',
+};
+buildSegPicker($('turn-picker'),
+  TURN_TIMES.map(t => ({ value: t, label: t + ' с', hint: TURN_HINTS[t] || '' })),
+  myTurnTime, v => {
+    myTurnTime = v;
+    try { localStorage.setItem('catz-turn', String(v)); } catch (e) {}
   });
 
 /* ---------- пасхалка «Кото-шёпот»: меню отзывается на имя и шляпу ----------
@@ -931,8 +951,8 @@ function startLocal(mode) {
   const names = mode === 'hotseat' ? [myName(), 'Игрок 2'] : [myName(), ''];
   // своя шляпа — себе; сопернику (бот/игрок 2) — случайная для настроения
   const hats = [myHat, (Math.random() * HATS.length) | 0];
-  // настройки боя из меню: размер карты, коты и арсенал
-  game.startMatch({ mode, names, hats, mapScale: myMapScale, catsPerTeam: myCatsPerTeam, arsenal: myArsenal });
+  // настройки боя из меню: размер карты, коты, арсенал и длительность хода
+  game.startMatch({ mode, names, hats, mapScale: myMapScale, catsPerTeam: myCatsPerTeam, arsenal: myArsenal, turnTime: myTurnTime });
   hudNewMatch();
   showScreen('hud');
   toast(mode === 'ai' ? 'Цель — разгромить команду бота!' : 'Игрок 1 и Игрок 2 делят клавиатуру!');
@@ -1439,10 +1459,10 @@ $('btn-host').addEventListener('click', () => {
       if (!Net.connected) return; // пользователь вышел из лобби — reset() уже рвёт связь
       const names = [myName(), guestName];
       // шляпы обеих сторон уезжают гостю в start-сообщении (sendStart);
-      // настройки боя (размер карты, коты, арсенал) — тоже с хоста
+      // настройки боя (размер карты, коты, арсенал, время хода) — тоже с хоста
       game.startMatch({
         mode: 'host', names, hats: [myHat, guestHat],
-        mapScale: myMapScale, catsPerTeam: myCatsPerTeam, arsenal: myArsenal,
+        mapScale: myMapScale, catsPerTeam: myCatsPerTeam, arsenal: myArsenal, turnTime: myTurnTime,
       });
       game.sendStart(); // уровень уезжает гостю PNG-снапшотом
       hudNewMatch();
@@ -1490,15 +1510,16 @@ function doJoin() {
         // (локальный weapons.js не переписываем)
         if (m.wp) { setWeaponsTable(m.wp); buildWeaponDock(); }
         // шляпы и погода — тоже от хоста (иначе у сторон разные коты/дождь);
-        // настройки боя (ms — масштаб карты, cats — коты, ar — арсенал) гость
-        // наследует от хоста: свои локальные галочки меню игнорируются
-        // (старый хост без ar / незнакомый ключ — арсенал «Богатый»)
+        // настройки боя (ms — масштаб карты, cats — коты, ar — арсенал,
+        // tt — длительность хода) гость наследует от хоста: свои локальные
+        // галочки меню игнорируются (старый хост без tt/ar — дефолты)
         game.startMatch({
           mode: 'guest', seed: m.seed, names: m.names || ['Хост', 'Гость'], terrain,
           hats: m.hats, weather: m.wx ? 'rain' : 'clear',
           mapScale: m.ms !== undefined ? m.ms : 1,
           catsPerTeam: m.cats === 5 ? 5 : 3,
           arsenal: (m.ar && ARSENALS[m.ar]) ? m.ar : 'rich',
+          turnTime: TURN_TIMES.indexOf(m.tt) >= 0 ? m.tt : TURN_TIME_DEFAULT,
         });
         hudNewMatch();
         showScreen('hud');
