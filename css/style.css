@@ -136,6 +136,45 @@ html, body {
   text-shadow: 0 0 24px rgba(255, 200, 90, .35);
 }
 
+/* ---------- тач-контролы телефонов: ход и прыжок ----------
+   Круглые кнопки в нижних углах: не перекрывают нижние кнопки (центр низа) и
+   док оружия (правый край по центру). Показ — media (pointer: coarse): на
+   экранах с тонким курсором (десктоп) controls скрыты. Живут внутри #hud —
+   гасятся вместе с ним в меню. Удержание = нажатие клавиши (main.js);
+   touch-action: none — палец не прокручивает и не зумит страницу */
+#touch-controls {
+  position: absolute;
+  bottom: 10px; left: 10px; right: 10px;
+  display: none;
+  justify-content: space-between;
+  align-items: flex-end;
+  pointer-events: none; /* пробелы между кнопками не ловят жесты канваса */
+}
+.tc-cluster { display: flex; gap: 10px; }
+.tc-btn {
+  width: 58px; height: 58px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0;
+  font-size: 22px;
+  color: #cdd5ea;
+  background: rgba(14, 17, 28, .78);
+  border: 1px solid #2c3550;
+  border-radius: 50%;
+  pointer-events: auto;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.tc-btn:active { background: rgba(60, 48, 20, .85); border-color: #ffd479; color: #ffe9b0; }
+.tc-jump { width: 66px; height: 66px; font-size: 26px; }
+@media (pointer: coarse) {
+  #touch-controls { display: flex; }
+}
+body.compact #touch-controls { bottom: 6px; left: 6px; right: 6px; }
+body.compact .tc-btn { width: 48px; height: 48px; font-size: 18px; }
+body.compact .tc-jump { width: 54px; height: 54px; font-size: 22px; }
+
 /* ---------- HUD ---------- */
 #hud { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
 #hud button { pointer-events: auto; }
@@ -307,7 +346,13 @@ html, body {
   border: 1px solid #2c3550;
   border-radius: 12px;
 }
-#wdock:hover #wdock-list, #wdock.open #wdock-list { display: grid; }
+/* на тач-устройствах док открывается ТОЛЬКО тапом по wdock-cur (класс .open,
+   закрывается выбором оружия или тапом по полю): эмулированный :hover держал
+   бы его раскрытым после выбора. Наведение — только для точных указателей */
+@media (hover: hover) {
+  #wdock:hover #wdock-list { display: grid; }
+}
+#wdock.open #wdock-list { display: grid; }
 /* ячейка-кнопка: иконка по центру, заряды и клавиша в углах */
 .witem {
   position: relative;

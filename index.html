@@ -33,6 +33,16 @@
       <button id="btn-pause" class="btn small" title="Пауза (Esc)">⏸</button>
       <button id="btn-mute" class="btn small" title="Звук вкл/выкл">🔊</button>
     </div>
+    <!-- тач-контролы телефонов: ход и прыжок; видны только под media
+         (pointer: coarse) (style.css), живут внутри #hud — гасятся с HUD.
+         Удержание = нажатие клавиши (main.js bindTcHold) -->
+    <div id="touch-controls">
+      <div class="tc-cluster">
+        <button id="tc-left" class="tc-btn" title="Идти влево">◀</button>
+        <button id="tc-right" class="tc-btn" title="Идти вправо">▶</button>
+      </div>
+      <button id="tc-jump" class="tc-btn tc-jump" title="Прыжок">⬆</button>
+    </div>
     <div id="wdock" title="Оружие: наведи мышью">
       <div id="wdock-cur"><span id="wdock-icon">🐟</span><span id="wdock-name">Рыба</span></div>
       <div id="wdock-list"></div>

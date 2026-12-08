@@ -592,6 +592,12 @@ function buildWeaponDock() {
 buildWeaponDock();
 $('wdock').addEventListener('mouseleave', hideWeaponTip);
 $('wdock-cur').addEventListener('click', () => $('wdock').classList.toggle('open'));
+/* тип последнего указателя (capture-слушатель ниже): на тач-устройствах док
+   оружия закрывается выбором/тапом по полю — эмулированный :hover и всплывшая
+   по тапу подсказка иначе оставались бы висеть */
+let lastPtrTouch = false;
+window.addEventListener('pointerdown', e => { lastPtrTouch = e.pointerType !== 'mouse'; }, true);
+
 function selectWeapon(i) {
   i = clamp(i, 0, WEAPONS.length - 1);
   const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
@@ -600,6 +606,10 @@ function selectWeapon(i) {
   if (game.swapPick || game.swapPickB) { game.swapPick = null; game.swapPickB = null; }
   game.selectedWeapon = i;
   Sfx.click();
+  // телефон: выбор оружия закрывает док (открыт тапом по wdock-cur) и гасит
+  // всплывшую по эмулированному наведению подсказку
+  $('wdock').classList.remove('open');
+  if (lastPtrTouch) hideWeaponTip();
   refreshWeaponBtns();
   updateBeamSpin();
 }
@@ -1257,6 +1267,10 @@ els.btnMute.addEventListener('click', () => {
 /* ============================ Ввод: клавиатура ============================ */
 
 const keysDown = new Set();
+/* удержание тач-кнопки хода (main.js bindTcHold): touchDir складывается с
+   клавиатурами в keyDirFromKeys — клавиатура и тач-контролы не мешают друг
+   другу; blur сбрасывает (палец мог «уехать» вместе со сворачиванием окна) */
+let touchDir = 0;
 
 function buildSelected() {
   const w = WEAPONS[game.selectedWeapon];
@@ -1268,10 +1282,17 @@ function keyDirFromKeys() {
   // супер-жук забирает A/D на рульёж — в «отходе» кот при нём тоже ходит
   // стрелками (иначе WASD и поворот жука дрались бы за одну клавишу)
   const wasd = !buildSelected() && !game.bugFlying();
-  let d = 0;
+  let d = touchDir;
   if (keysDown.has('ArrowLeft') || (wasd && keysDown.has('KeyA'))) d -= 1;
   if (keysDown.has('ArrowRight') || (wasd && keysDown.has('KeyD'))) d += 1;
   return d;
+}
+
+/* пересчёт game.keyDir после ЛЮБОГО изменения ввода (клавиши, тач-кнопки)
+   и отправка направления хосту для гостя без жетона */
+function applyKeyDir() {
+  const nd = keyDirFromKeys();
+  if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
 }
 
 /* направление поворота балки с A/D (0 — не крутится) */
@@ -1314,8 +1335,7 @@ window.addEventListener('keydown', e => {
   updateBeamSpin();
   updateBugSteer();
 
-  const nd = keyDirFromKeys();
-  if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
+  applyKeyDir();
 
   if (isNew && (c === 'KeyW' || c === 'ArrowUp' || c === 'Space')) {
     game.keyJump = true;
@@ -1352,12 +1372,12 @@ window.addEventListener('keyup', e => {
   keysDown.delete(e.code);
   updateBeamSpin();
   updateBugSteer();
-  const nd = keyDirFromKeys();
-  if (nd !== game.keyDir) { game.keyDir = nd; sendGuestMv(nd); }
+  applyKeyDir();
 });
 
 window.addEventListener('blur', () => {
   keysDown.clear();
+  touchDir = 0;
   updateBeamSpin();
   updateBugSteer();
   game.keyDir = 0;
@@ -1424,10 +1444,29 @@ window.addEventListener('pointermove', e => {
 });
 
 
+/* ---------- тач-жесты на поле (телефоны) ----------
+ * Мышь: зажатие + таскание = набор силы, отпускание = выстрел (не тронуто).
+ * Касание: нажатие+таскание БЕЗ предыдущего тапа = прокрутка камеры —
+ * заряд НЕ набирается, общий pointermove ведёт aim.screen, и камера фазы
+ * прицела едет за серединой «кот + точка прицела». Чтобы выстрелить: тап по
+ * экрану (взводит следующий press на TAP_ARM_MS), затем снова нажатие+таскание
+ * — это обычный жест «заряд-довёл-отпустил». Тап-оружия (swap/build/pointer)
+ * работают ОДИН тап без взвода: они срабатывают на нажатии, а последующее
+ * таскание лишь прокручивает. Тап-жест выстрела, закончившийся тапом (без
+ * таскания), «нулевого» выстрела не даёт (pointerup ниже). */
+const TAP_ARM_MS = 1200;     // окно между тапом-взводом и нажатием выстрела
+const TOUCH_SLOP = 10;       // px: таскание дальше — это прокрутка, не тап
+const TOUCH_TAP_MS = 250;    // нажатие короче этого и без slop — тап
+let tapArmedUntil = 0;
+let touchGest = null;        // {x, y, t, mode:'pan'|'fire'} текущего касания
+const isTouchPtr = e => !!(e.pointerType && e.pointerType !== 'mouse');
+
 canvas.addEventListener('pointerdown', e => {
   Sfx.ensure();
   if (e.button !== undefined && e.button !== 0) return;
   if (!game.terrain || game.state !== 'playing') return;
+  // тап по полю (телефон) — раскрытый док оружия закрывается
+  if (lastPtrTouch) $('wdock').classList.remove('open');
   // фаза припасов: кликать некуда
   if (game.phase === 'supply') return;
   /* лазерная указка: фаза точки — клик гасит точку досрочно (для тех,
@@ -1449,6 +1488,18 @@ canvas.addEventListener('pointerdown', e => {
   if (!game.canLocalControl()) return;
   const c = game.activeCat();
   if (!c || !c.alive || c.lockT > 0) return;
+  /* тач-гейт (см. TAP_ARM_MS выше): без взвода нажатие заряжающегося оружия
+     — это прокрутка камеры, а не заряд; взвод снимается этим нажатием */
+  if (isTouchPtr(e)) {
+    const wsel = WEAPONS[game.selectedWeapon];
+    const tapWeapon = !!(wsel.swap || wsel.build || wsel.pointer);
+    if (!tapWeapon && performance.now() >= tapArmedUntil) {
+      touchGest = { x: e.clientX, y: e.clientY, t: performance.now(), mode: 'pan' };
+      return;
+    }
+    tapArmedUntil = 0;
+    touchGest = { x: e.clientX, y: e.clientY, t: performance.now(), mode: 'fire' };
+  }
   updateAimFromPointer(e);
   /* квантовый котик: два клика — два кота меняются местами; набор силы не
      нужен (как у указки/балки). Жетон у нас — выбираем и меняем локально;
@@ -1514,6 +1565,28 @@ canvas.addEventListener('pointerdown', e => {
   try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
 });
 
+/* Конец тач-жеста: тап по экрану взводит следующее нажатие на выстрел;
+   тап-жест выстрела без таскания — не «нулевой» выстрел. Этот слушатель
+   стоит ВЫШЕ общего «выстрел по pointerup» ниже — отмена заряда должна
+   успеть до него (оба на window, порядок регистрации = порядок вызова). */
+window.addEventListener('pointerup', e => {
+  if (!touchGest || !isTouchPtr(e)) return;
+  const g = touchGest;
+  touchGest = null;
+  const dt = performance.now() - g.t;
+  const moved = Math.hypot(e.clientX - g.x, e.clientY - g.y) > TOUCH_SLOP;
+  const tap = !moved && dt < TOUCH_TAP_MS;
+  if (g.mode === 'pan') {
+    if (tap) tapArmedUntil = performance.now() + TAP_ARM_MS; // тап взводит выстрел
+    return;
+  }
+  if (tap && game.aim.charging) { game.aim.charging = false; game.aim.power = 0; }
+});
+window.addEventListener('pointercancel', () => {
+  if (touchGest && touchGest.mode === 'fire') { game.aim.charging = false; game.aim.power = 0; }
+  touchGest = null;
+});
+
 window.addEventListener('pointerup', () => {
   if (!game.aim.charging) return;
   game.aim.charging = false;
@@ -1536,6 +1609,35 @@ window.addEventListener('pointerup', () => {
 });
 
 canvas.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------- тач-контролы телефонов: ход и прыжок ----------
+   Кнопки видны под media (pointer: coarse) (style.css); удержание = нажатие
+   клавиши: touchDir складывается в keyDirFromKeys, прыжок — как KeyW
+   (game.keyJump + запасной ввод хосту для гостя без жетона). Отпускание —
+   pointerup/cancel/leave; у тач-указателей implicit capture держит события
+   на кнопке, даже если палец уехал в сторону */
+function tcHold(d) {
+  touchDir = d;
+  applyKeyDir();
+}
+function bindTcHold(id, d) {
+  const b = $(id);
+  b.addEventListener('pointerdown', e => { e.preventDefault(); Sfx.ensure(); tcHold(d); });
+  const up = () => { if (touchDir === d) tcHold(0); };
+  b.addEventListener('pointerup', up);
+  b.addEventListener('pointercancel', up);
+  b.addEventListener('pointerleave', up);
+}
+bindTcHold('tc-left', -1);
+bindTcHold('tc-right', 1);
+$('tc-jump').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  Sfx.ensure();
+  if (game.paused) return;
+  game.keyJump = true;
+  // прыжок шлём и в «отходе» (гость без жетона — запасной ввод хосту)
+  if (game.mode === 'guest' && Net.connected && game.canMoveLocal()) Net.send({ s: 'i', k: 'jump' });
+});
 
 /* ============================ Сеть: сценарии ============================ */
 
