@@ -55,28 +55,39 @@
         <button id="btn-rec-reset" class="btn tiny link" title="Обнулить победы и поражения">сбросить</button>
       </div>
 
-      <label class="field">Твоё имя
-        <input id="inp-name" type="text" maxlength="16" placeholder="Барсик" value="Барсик">
-      </label>
+      <!-- настройки боя — в отдельной обёртке: на «телефонной» горизонтали
+           (body.lphone, main.js fitCanvas) раскладываются в два столбца;
+           имя — первая ячейка сетки (на десктопе/портрете обёртка блочная,
+           порядок полей не меняется) -->
+      <div id="settings-grid">
+        <label class="field">Твоё имя
+          <input id="inp-name" type="text" maxlength="16" placeholder="Барсик" value="Барсик">
+        </label>
 
-      <div class="field">Шляпа твоей команды
-        <div id="hat-picker"></div>
-      </div>
+        <div class="field field-row">
+          <span class="field-label">Шляпа твоей команды</span>
+          <div id="hat-picker"></div>
+        </div>
 
-      <div class="field" title="В мультиплеере используется размер карты хоста">Размер карты
-        <div id="mapsize-picker" class="seg-picker"></div>
-      </div>
+        <div class="field field-row" title="В мультиплеере используется размер карты хоста">
+          <span class="field-label">Размер карты</span>
+          <div id="mapsize-picker"></div>
+        </div>
 
-      <div class="field" title="В мультиплеере количество котов выбирает хост">Котов в команде
-        <div id="cats-picker" class="seg-picker"></div>
-      </div>
+        <div class="field field-row" title="В мультиплеере количество котов выбирает хост">
+          <span class="field-label">Котов в команде</span>
+          <div id="cats-picker"></div>
+        </div>
 
-      <div class="field" title="В мультиплеере арсенал выбирает хост">Арсенал
-        <div id="arsenal-picker" class="seg-picker"></div>
-      </div>
+        <div class="field field-row" title="В мультиплеере арсенал выбирает хост">
+          <span class="field-label">Арсенал</span>
+          <div id="arsenal-picker"></div>
+        </div>
 
-      <div class="field" title="В мультиплеере длительность хода выбирает хост">Длительность хода
-        <div id="turn-picker" class="seg-picker"></div>
+        <div class="field field-row" title="В мультиплеере длительность хода выбирает хост">
+          <span class="field-label">Длительность хода</span>
+          <div id="turn-picker"></div>
+        </div>
       </div>
 
       <!-- пасхалка «Кото-шёпот»: меню тихо комментирует запоминающиеся

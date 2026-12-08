@@ -66,39 +66,159 @@ function drawHatPreview(cv, kind) {
   c2.restore();
 }
 
-function buildHatPicker() {
-  const box = $('hat-picker');
-  box.innerHTML = '';
-  HATS.forEach((h, i) => {
-    const b = document.createElement('button');
-    b.className = 'hat-item' + (i === myHat ? ' sel' : '');
-    b.title = h.name;
-    const cv = document.createElement('canvas');
-    cv.width = 56; cv.height = 56;
-    drawHatPreview(cv, i);
-    b.appendChild(cv);
-    const nm = document.createElement('span');
-    nm.textContent = h.name;
-    b.appendChild(nm);
-    b.addEventListener('click', () => {
-      const changed = i !== myHat; // шёпот — только при СМЕНЕ шляпы
-      myHat = i;
-      try { localStorage.setItem('catz-hat', String(i)); } catch (e) {}
-      Sfx.click();
-      Array.prototype.forEach.call(box.children, (el, j) => el.classList.toggle('sel', j === myHat));
-      if (changed && ECHO_HATS[i]) menuEcho(ECHO_HATS[i]); // запоминающаяся шляпа
-    });
-    box.appendChild(b);
-  });
+/* ---------- выпадающие пикеры меню: шляпа и настройки боя ----------
+ * Кнопка (.drop-btn) показывает только ВЫБРАННЫЙ вариант; по клику список
+ * всех вариантов (.drop-list) выпадает ПОВЕРХ соседних полей (как табличка
+ * дока оружия, но по клику). Список append'ится на body (position:fixed) —
+ * не режется прокруткой панели и лежит поверх всего; координаты считает
+ * positionDrop (под кнопкой, а если снизу не влезает — над ней). Открыт
+ * максимум один список: клик по другой кнопке закрывает этот, клик мимо /
+ * прокрутка панели / ресайз / смена экрана / Escape закрывают его.
+ * items [{value,label,hint?,preview?(cv)}] — preview отрисовывает превью
+ * (шляпы: drawHatPreview); opt.grid — список-табличка сеткой (шляпы).
+ * Выбор хранится в localStorage (catz-hat / catz-mapsize / catz-cats /
+ * catz-arsenal / catz-turn). В мультиплеере настройки гостя НЕ применяются:
+ * хост уезжает гостю в start-сообщении (ms/cats/ar/tt), гость наследует
+ * хоста (см. doJoin) — свои галочки в лобби игнорируются, в тултипе полей
+ * это сказано. */
+let openDrop = null; // {box, list} открытого пикера (null — все закрыты)
+
+function closeDrop() {
+  if (!openDrop) return;
+  openDrop.box.classList.remove('open');
+  openDrop.list.classList.add('hidden');
+  openDrop = null;
 }
-buildHatPicker();
+
+function positionDrop(box, list) {
+  const r = box.querySelector('.drop-btn').getBoundingClientRect();
+  list.classList.remove('hidden');
+  list.style.left = '-9999px'; // скрытая примерка: измеряем размер до установки
+  const grid = list.classList.contains('grid-mode');
+  if (!grid) list.style.width = r.width + 'px';
+  const lw = list.offsetWidth, lh = list.offsetHeight;
+  // обычный список по левому краю кнопки, сетка-табличка (шляпы) шире кнопки —
+  // центрируем её по кнопке, чтобы не вылезать за край панели
+  const anchor = grid ? r.left + r.width / 2 - lw / 2 : r.left;
+  const left = Math.max(8, Math.min(anchor, window.innerWidth - lw - 8));
+  let top = r.bottom + 6;
+  if (top + lh > window.innerHeight - 8) top = Math.max(8, r.top - lh - 6); // снизу тесно — над кнопкой
+  list.style.left = left + 'px';
+  list.style.top = top + 'px';
+}
+
+document.addEventListener('click', e => {
+  if (openDrop && !openDrop.box.contains(e.target) && !openDrop.list.contains(e.target)) closeDrop();
+});
+window.addEventListener('resize', closeDrop);
+/* прокрутка anywhere закрывает список (координаты устаревают); прокрутку
+   САМОГО списка не трогаем */
+window.addEventListener('scroll', e => {
+  if (openDrop && openDrop.list.contains(e.target)) return;
+  closeDrop();
+}, true);
+window.addEventListener('keydown', e => {
+  if (e.code === 'Escape' && openDrop) closeDrop();
+});
+
+function buildDropPicker(box, items, current, onPick, opt) {
+  opt = opt || {};
+  box.innerHTML = '';
+  box.classList.add('drop');
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'drop-btn';
+  const val = document.createElement('span');
+  val.className = 'drop-val';
+  const arrow = document.createElement('span');
+  arrow.className = 'drop-arrow';
+  arrow.textContent = '▼';
+  btn.appendChild(val);
+  btn.appendChild(arrow);
+  const list = document.createElement('div');
+  list.className = 'drop-list hidden' + (opt.grid ? ' grid-mode' : '');
+  list.setAttribute('role', 'listbox');
+
+  let cur = current;
+  const itemAt = v => items.find(it => it.value === v);
+  const paintVal = () => {
+    val.innerHTML = '';
+    const it = itemAt(cur);
+    if (it && it.preview) {
+      const cv = document.createElement('canvas');
+      cv.width = 56; cv.height = 56;
+      it.preview(cv);
+      val.appendChild(cv);
+    }
+    const s = document.createElement('span');
+    s.textContent = it ? it.label : '';
+    val.appendChild(s);
+  };
+  const paintSel = () => Array.prototype.forEach.call(list.children, (el, j) =>
+    el.classList.toggle('sel', items[j].value === cur));
+
+  items.forEach(it => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'drop-item';
+    b.setAttribute('role', 'option');
+    b.title = it.hint || it.label;
+    if (it.preview) {
+      const cv = document.createElement('canvas');
+      cv.width = 56; cv.height = 56;
+      it.preview(cv);
+      b.appendChild(cv);
+    }
+    const txt = document.createElement('span');
+    txt.className = 'di-txt';
+    const lb = document.createElement('span');
+    lb.className = 'di-label';
+    lb.textContent = it.label;
+    txt.appendChild(lb);
+    if (it.hint) {
+      const h = document.createElement('span');
+      h.className = 'di-hint';
+      h.textContent = it.hint;
+      txt.appendChild(h);
+    }
+    b.appendChild(txt);
+    b.addEventListener('click', () => {
+      const prev = cur;
+      cur = it.value;
+      Sfx.click();
+      onPick(it.value, prev);
+      paintVal();
+      paintSel();
+      closeDrop();
+    });
+    list.appendChild(b);
+  });
+
+  btn.addEventListener('click', () => {
+    const was = openDrop && openDrop.box === box;
+    closeDrop();
+    if (was) return; // повторный клик по открытой кнопке — просто закрыть
+    openDrop = { box, list };
+    box.classList.add('open');
+    positionDrop(box, list);
+  });
+
+  box.appendChild(btn);
+  document.body.appendChild(list); // на body: fixed-координаты от вьюпорта и без реза прокруткой панели
+  paintVal();
+  paintSel();
+}
+
+buildDropPicker($('hat-picker'),
+  HATS.map((h, i) => ({ value: i, label: h.name, preview: cv => drawHatPreview(cv, i) })),
+  myHat, (v, prev) => {
+    myHat = v;
+    try { localStorage.setItem('catz-hat', String(v)); } catch (e) {}
+    if (v !== prev && ECHO_HATS[v]) menuEcho(ECHO_HATS[v]); // шёпот — только при СМЕНЕ шляпы
+  }, { grid: true });
 
 /* ---------- настройки боя: размер карты, коты, арсенал и время хода ----------
- * Сегментированные пикеры под пикером шляп; выбор хранится в localStorage
- * (catz-mapsize / catz-cats / catz-arsenal / catz-turn). В мультиплеере
- * настройки гостя НЕ применяются: хост уезжает гостю в start-сообщении
- * (ms/cats/ar/tt), гость наследует-host (см. doJoin) — свои галочки в лобби
- * игнорируются, в тултипе полей это сказано. */
+ * те же выпадающие пикеры, что и у шляп (buildDropPicker выше) */
 const MAP_SIZES = [
   { k: 0.5, label: 'Малая', hint: 'половина обычной карты' },
   { k: 1, label: 'Средняя', hint: 'обычный размер карты' },
@@ -122,40 +242,21 @@ try {
   if (TURN_TIMES.indexOf(v) >= 0) myTurnTime = v;
 } catch (e) {}
 
-/* generic-сборка сегментного пикера: items [{value,label,hint?}], current,
-   onPick(value) — сохранение; подсветка .sel перерисовывается при выборе */
-function buildSegPicker(box, items, current, onPick) {
-  box.innerHTML = '';
-  const paint = val => Array.prototype.forEach.call(box.children, (el, j) =>
-    el.classList.toggle('sel', items[j].value === val));
-  items.forEach(it => {
-    const b = document.createElement('button');
-    b.className = 'seg-item' + (it.value === current ? ' sel' : '');
-    b.textContent = it.label;
-    if (it.hint) b.title = it.hint;
-    b.addEventListener('click', () => {
-      Sfx.click();
-      onPick(it.value);
-      paint(it.value);
-    });
-    box.appendChild(b);
-  });
-}
-buildSegPicker($('mapsize-picker'),
+buildDropPicker($('mapsize-picker'),
   MAP_SIZES.map(s => ({ value: s.k, label: s.label, hint: s.hint })),
   myMapScale, v => {
     myMapScale = v;
     try { localStorage.setItem('catz-mapsize', String(v)); } catch (e) {}
   });
-buildSegPicker($('cats-picker'),
+buildDropPicker($('cats-picker'),
   [{ value: 3, label: '3 кота', hint: 'классическая расстановка' },
    { value: 5, label: '5 котов', hint: 'отряд побольше' }],
   myCatsPerTeam, v => {
     myCatsPerTeam = v;
     try { localStorage.setItem('catz-cats', String(v)); } catch (e) {}
   });
-/* порядок кнопок — от минимума к полному (наборы — ARSENALS в weapons.js) */
-buildSegPicker($('arsenal-picker'),
+/* порядок вариантов — от минимума к полному (наборы — ARSENALS в weapons.js) */
+buildDropPicker($('arsenal-picker'),
   [{ value: 'min', label: 'Минимальный', hint: 'базука и рыба бесконечны, молоко и пулемёт по одному — остальное из ящиков' },
    { value: 'std', label: 'Стандартный', hint: 'урезанный старт: часть оружия спрятана — добывается ящиками припасов' },
    { value: 'rich', label: 'Богатый', hint: 'полный набор: все орудия с зарядками с самого старта' }],
@@ -170,7 +271,7 @@ const TURN_HINTS = {
   30: 'с запасом на раздумья',
   45: 'неспешный бой — как было раньше',
 };
-buildSegPicker($('turn-picker'),
+buildDropPicker($('turn-picker'),
   TURN_TIMES.map(t => ({ value: t, label: t + ' с', hint: TURN_HINTS[t] || '' })),
   myTurnTime, v => {
     myTurnTime = v;
@@ -348,6 +449,12 @@ const wrap = $('wrap');
    в css/style.css (раздел «Компактный HUD»). На обычном десктопе (масштаб
    >= 0.82) ничего не меняется. */
 const UI_COMPACT_SCALE = 0.82;
+/* Масштаб канваса считается от innerWidth/innerHeight ОКНА. На телефоне
+   начальные значения могут не соответствовать устоявшемуся viewport
+   (полоса браузера доезжает после скрипта) — пересчёт завязан не только на
+   resize: load, orientationchange и visualViewport.resize ловят устоявшийся
+   viewport без прокрутки пользователем. Структура меню на телефонах
+   (портрет/горизонталь) от JS НЕ зависит — там media-запросы в style.css. */
 function fitCanvas() {
   const scale = Math.min(window.innerWidth / VIEW_W, window.innerHeight / VIEW_H);
   const w = Math.floor(VIEW_W * scale), h = Math.floor(VIEW_H * scale);
@@ -358,10 +465,14 @@ function fitCanvas() {
   document.body.classList.toggle('compact', scale < UI_COMPACT_SCALE);
 }
 window.addEventListener('resize', fitCanvas);
+window.addEventListener('orientationchange', fitCanvas);
+window.addEventListener('load', fitCanvas);
+if (window.visualViewport) window.visualViewport.addEventListener('resize', fitCanvas);
 fitCanvas();
 
 /* ---------- экраны ---------- */
 function showScreen(name) {
+  closeDrop(); // выпавший список пикера поверх боя не таскаем (переход по сети, старт матча)
   els.menu.classList.toggle('hidden', name !== 'menu');
   els.lobby.classList.toggle('hidden', name !== 'lobby');
   els.gameover.classList.toggle('hidden', name !== 'gameover');
