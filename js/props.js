@@ -624,13 +624,17 @@ const PROP_ART = {
 const PR_BOXES = ['boxOpen', 'boxTape', 'boxStack', 'boxTorn', 'boxTornR', 'boxTwine'];
 const PR_HOUSES = ['houseGable', 'houseIgloo', 'houseLoft', 'houseTerrace', 'houseBasket'];
 
-/* Штамп одного варианта в три слоя. t — Terrain (нужен _stampShape); x0,y0 —
+/* Штамп одного варианта в три слоя. t — Terrain (нужен _stampShapeTilt); x0,y0 —
    левый верх штампа в мире. Задник пишется первым, твёрдое затирает его,
-   передник — сверху (он же пересобирает чанки переднего слоя). */
-function stampPropArt(t, kind, rng, x0, y0) {
+   передник — сверху (он же пересобирает чанки переднего слоя).
+   ang — наклон по ландшафту (rad, ≤ PROP_TILT_MAX из terrain.js): все три слоя
+   поворачиваются вокруг НИЖНЕГО ЦЕНТРА штампа — той точки, на которой объект
+   стоит, — поэтому основание не уезжает из-под грунта и слои не расходятся. */
+function stampPropArt(t, kind, rng, x0, y0, ang) {
   const A = PROP_ART[kind];
   if (!A) return;
-  if (A.back) t._stampShape(A.w, A.h, x0, y0, tc => A.back(tc, rng), A_BACK);
-  t._stampShape(A.w, A.h, x0, y0, tc => A.draw(tc, rng), A_SOLID);
-  if (A.front) t._stampShape(A.w, A.h, x0, y0, tc => A.front(tc, rng), A_FRONT);
+  const ax = A.w / 2, ay = A.h;
+  if (A.back) t._stampShapeTilt(A.w, A.h, x0, y0, ax, ay, ang, tc => A.back(tc, rng), A_BACK);
+  t._stampShapeTilt(A.w, A.h, x0, y0, ax, ay, ang, tc => A.draw(tc, rng), A_SOLID);
+  if (A.front) t._stampShapeTilt(A.w, A.h, x0, y0, ax, ay, ang, tc => A.front(tc, rng), A_FRONT);
 }

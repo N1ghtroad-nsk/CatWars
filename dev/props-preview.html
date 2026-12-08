@@ -61,9 +61,17 @@
   коты → <b>передник</b>. Белый кот — масштаб (30 px wide, ~41 px с ушами, прыжок
   ~103 px), рыжий — показывает, что кот помещается внутри.
 </p>
+<p class="note">
+  Тумблер «наклонить по склону» — декорации в игре <b>не стоят против гравитации</b>:
+  предмет поворачивается вокруг точки основания на угол грунта под ним, но не больше
+  <code>PROP_TILT_MAX = 10°</code> (<code>_propSlope</code> + <code>_stampShapeTilt</code>
+  в terrain.js). Повернутый штамп печатается в пиксели тем же проходом, что и прямой,
+  поэтому слои, разрушаемость и снимок карты гостю не меняются.
+</p>
 <div class="toolbar">
   <label><input type="checkbox" id="toggle-cat" checked> показывать котов</label>
   <label><input type="checkbox" id="toggle-xray"> подсветку слоёв (задник голубым, передник зелёным)</label>
+  <label><input type="checkbox" id="toggle-tilt"> наклонить по склону (10° — максимум в игре)</label>
   <span class="cnt" id="counter">Выбрано: 0</span>
 </div>
 
@@ -719,7 +727,8 @@ const PROPS = [
 ];
 
 const ZOOM = 2, SCENE_W = 186, SCENE_H = 134, GY = 104;
-let showCat = true, xray = false;
+const TILT_DEG = 10;   // тот же максимум, что PROP_TILT_MAX в terrain.js
+let showCat = true, xray = false, tilt = false;
 const picked = new Set();
 
 /* проход слоя: canvas → та же проверка альфы, что в _stampShape */
@@ -745,6 +754,25 @@ function layerCanvas(p, which, seed) {
   return c;
 }
 
+/* грунт сцены — отдельным канвасом, шире и НИЖЕ сцены: поворот не должен
+   обнажить небо по углам. В игре холм стоит на месте, а наклоняется предмет;
+   здесь для наглядности поворачивается и холм, и предмет — одной операцией. */
+const GROUND = (() => {
+  const c = document.createElement('canvas');
+  c.width = SCENE_W + 80; c.height = SCENE_H + 60;
+  const t = c.getContext('2d');
+  const rng0 = mulberry32(77);
+  for (let x = 0; x < c.width; x += 4) {
+    for (let y = GY; y < c.height; y += 4) {
+      const v = (rng0() * 26) | 0;
+      if (y - GY < 5) t.fillStyle = 'rgb(' + (74 + v) + ',' + (150 + v) + ',' + (66 + (v >> 1)) + ')';
+      else t.fillStyle = 'rgb(' + (148 + v) + ',' + (99 + (v * 0.7 | 0)) + ',' + (60 + (v * 0.5 | 0)) + ')';
+      t.fillRect(x, y, 4, 4);
+    }
+  }
+  return c;
+})();
+
 function buildScene(p) {
   const sc = document.createElement('canvas');
   sc.width = SCENE_W; sc.height = SCENE_H;
@@ -754,28 +782,26 @@ function buildScene(p) {
   sky.addColorStop(0, '#4b3f74'); sky.addColorStop(0.6, '#9a7494'); sky.addColorStop(1, '#dd9a72');
   g.fillStyle = sky; g.fillRect(0, 0, SCENE_W, SCENE_H);
 
-  const rng0 = mulberry32(77);
-  for (let x = 0; x < SCENE_W; x += 4) {
-    for (let y = GY; y < SCENE_H; y += 4) {
-      const v = (rng0() * 26) | 0;
-      if (y - GY < 5) g.fillStyle = 'rgb(' + (74 + v) + ',' + (150 + v) + ',' + (66 + (v >> 1)) + ')';
-      else g.fillStyle = 'rgb(' + (148 + v) + ',' + (99 + v * 0.7 | 0) + ',' + (60 + v * 0.5 | 0) + ')';
-      g.fillRect(x, y, 4, 4);
-    }
-  }
+  /* поворот — вокруг точки под основанием предмета: ТОЙ ЖЕ точки привязки, что
+     в _stampShapeTilt (низ штампа по центру), поэтому «ноги» никуда не уезжают */
+  const ang = tilt ? TILT_DEG * Math.PI / 180 : 0;
+  const CX = SCENE_W / 2, CY = GY;
+  const R = fn => { g.save(); g.translate(CX, CY); g.rotate(ang); fn(); g.restore(); };
+
+  R(() => g.drawImage(GROUND, -(CX + 40), -GY));
 
   const seed = 1000 + p.key.length * 7 + p.w;
   const px = (SCENE_W - p.w) / 2 | 0, py = GY - p.h + 8;
   const L = { back: layerCanvas(p, 'back', seed + 1), solid: layerCanvas(p, 'draw', seed), front: layerCanvas(p, 'front', seed + 2) };
-  g.drawImage(L.back, px, py);      // задник — вместе с ландшафтом
-  g.drawImage(L.solid, px, py);     // твёрдое
+  R(() => g.drawImage(L.back, px - CX, py - CY));      // задник — вместе с ландшафтом
+  R(() => g.drawImage(L.solid, px - CX, py - CY));     // твёрдое
 
-  if (showCat) {
-    scaleCat(g, Math.max(18, px - 16), GY, 'rgba(232,226,216,0.92)');
-    if (p.catIn) scaleCat(g, px + p.catIn[0], GY, 'rgba(255,214,140,0.95)');
-  }
-  g.drawImage(L.front, px, py);     // передник — поверх котов
-  g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(0, GY, SCENE_W, 1);
+  if (showCat) R(() => {
+    scaleCat(g, Math.max(18, px - 16) - CX, -CY, 'rgba(232,226,216,0.92)');
+    if (p.catIn) scaleCat(g, px + p.catIn[0] - CX, -CY, 'rgba(255,214,140,0.95)');
+  });
+  R(() => g.drawImage(L.front, px - CX, py - CY));     // передник — поверх котов
+  R(() => { g.fillStyle = 'rgba(0,0,0,0.4)'; g.fillRect(-(CX + 40), 0, SCENE_W + 80, 1); });
   return sc;
 }
 
@@ -830,6 +856,7 @@ function render() {
 
 document.getElementById('toggle-cat').addEventListener('change', e => { showCat = e.target.checked; render(); });
 document.getElementById('toggle-xray').addEventListener('change', e => { xray = e.target.checked; render(); });
+document.getElementById('toggle-tilt').addEventListener('change', e => { tilt = e.target.checked; render(); });
 render();
 </script>
 </body>

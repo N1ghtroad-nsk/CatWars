@@ -70,6 +70,18 @@ const A_GROUND = 255, A_SOLID = 254, A_BACK = 252, A_FRONT = 251;
 const A_SOLID_MIN = A_SOLID;   // твёрдое: a >= 254
 const FRONT_CHUNK = 128;       // размер чанка переднего слоя, мировые px
 
+/* Наклон декораций по ландшафту: коробка, домик, гриб и безделушка
+   поворачиваются ВОКРУГ ТОЧКИ ОСНОВАНИЯ на угол не больше PROP_TILT_MAX —
+   котам виден предмет, стоящий перпендикулярно склону, а не «против гравитации»
+   на холме. Основание предмета — прямая линия, поэтому одного поворота мало:
+   грунт вокруг неё не должен гулять больше PROP_BUMP (иначе под краем щель), а
+   остаток прячется за утоплением низа штампа (PROP_SINK — он же запас на то,
+   что грунт измеряется колонками с шагом 3 px). */
+const PROP_TILT_MAX = 10 * Math.PI / 180;   // максимум наклона, рад
+const PROP_SINK = 8;                        // минимум, на который низ штампа в грунте
+const PROP_BUMP = 14;                       // разброс грунта вокруг линии основания (крупный объект)
+const PROP_BUMP_SMALL = 10;                 // то же для безделушек и ножки гриба (база уже)
+
 class Terrain {
   constructor(w = WORLD_W, h = WORLD_H, seed = 1) {
     this.w = w; this.h = h;
@@ -478,6 +490,54 @@ class Terrain {
       if (this.isSolid(x0, y)) return y;
     }
     return null;
+  }
+
+  /* Наклон грунта под предмет: по первому твёрдому пикселю колонок основания
+     (окно ±win вокруг уровня центра gy — парящий остров сверху не цепляется)
+     прямая методом наименьших квадратов даёт ЖЕЛАТЕЛЬНЫЙ наклон, он клампится к
+     PROP_TILT_MAX, и уже финальная линия проверяется на допуск. Возвращает null,
+     если грунта нет/он не везде/склон КРУЧЕ максимума/рельеф БУГРИСТЫЙ (иначе
+     прямое дно предмета ляжет с щелью или одним боком в грунт), иначе
+     {ang, hi, lo, flatHi}:
+       ang     — поворот штампа, рад (положительный — наклон ВПРАВО: для склона,
+                 идущего вниз вправо, вертикаль после поворота идёт по нормали);
+       hi / lo — где грунт оказался НИЖЕ линии основания через (cx, gy) / ВЫШЕ её:
+                 основание надо опустить не меньше чем на hi, и тогда самое
+                 глубокое утопление будет hi - lo;
+       flatHi  — то же «грунт ниже линии» для НЕнаклонённого предмета (круглый
+                 мячик не наклоняем — утопление считаем по горизонтальной линии). */
+  _propSlope(cx, gy, half, maxSpread, win = 40) {
+    const xs = [], ys = [];
+    for (let sx = Math.ceil(cx - half); sx <= Math.floor(cx + half); sx += 3) {
+      /* КАЖДАЯ колонка основания обязана дать грунт. «Над окном уже грунт» —
+         уступ/крыша прямо над точкой (измерить нечего), «грунта нет в окне» —
+         под предметом пустота (рот пещеры, край плиты): и то, и другое отказ.
+         Пропускать такие колонки нельзя: предмет встанет краем над пустотой. */
+      if (this.isSolid(sx, gy - win)) return null;
+      const g = this.groundY(sx, gy - win, win * 2.5);
+      if (g === null) return null;
+      xs.push(sx - cx); ys.push(g - gy);
+    }
+    const n = xs.length;
+    if (n < 3) return null;
+    let sx_ = 0, sy_ = 0, sxx = 0, sxy = 0;
+    for (let i = 0; i < n; i++) { sx_ += xs[i]; sy_ += ys[i]; sxx += xs[i] * xs[i]; sxy += xs[i] * ys[i]; }
+    const den = n * sxx - sx_ * sx_;
+    const b = Math.abs(den) < 1e-9 ? 0 : (n * sxy - sx_ * sy_) / den;
+    /* Угол — из МНК, но ДОПУСК проверяется уже по финальной (клампированной!)
+       линии. Мерить до клама нельзя: крутой, но РОВНЫЙ склон (50°) имеет нулевой
+       разброс вокруг своей прямой и проходил бы, а предмет, повёрнутый максимум
+       на PROP_TILT_MAX, одним боком утонул бы в грунт на десятки px. */
+    const t = Math.tan(clamp(Math.atan(b), -PROP_TILT_MAX, PROP_TILT_MAX));
+    let hi = -1e9, lo = 1e9, flatHi = -1e9;
+    for (let i = 0; i < n; i++) {
+      const r = ys[i] - t * xs[i];
+      if (r > hi) hi = r;
+      if (r < lo) lo = r;
+      if (ys[i] > flatHi) flatHi = ys[i];
+    }
+    if (hi - lo > maxSpread) return null;
+    return { ang: Math.atan(t), hi, lo, flatHi };
   }
 
   /*----- взрыв: выесть круг -----*/
@@ -1358,9 +1418,16 @@ class Terrain {
       const g = this.groundY(sx, gy - 20, 160);
       if (g !== null && g + 10 > gyBot) gyBot = g + 10;
     }
+    /* Гриб растёт ПО НОРМАЛИ к склону (как трава на холме), а не «против
+       гравитации»: весь рисунок поворачивается вокруг точки роста (cx, gy) на
+       угол грунта под ножкой, не больше PROP_TILT_MAX. Ножка и так вкоренена до
+       gyBot (самый низкий грунт под ней), поэтому после поворота низ остаётся
+       в земле. Бугристый грунт под ножкой — ang = 0, как было. */
+    const sl = this._propSlope(cx, gy, Math.max(tw, 40) / 2, PROP_BUMP_SMALL);
+    const ang = sl ? sl.ang : 0;
     const x0 = (cx - crx - mx) | 0, y0 = (capCy - top) | 0;
     const w2 = (crx * 2 + mx * 2) | 0, h2 = (gyBot - y0) | 0;
-    this._stampShape(w2, h2, x0, y0, tc => {
+    this._stampShapeTilt(w2, h2, x0, y0, cx - x0, gy - y0, ang, tc => {
       tc.save();
       tc.translate(-x0, -y0);
       MUSHROOM_DRAW[ki](tc, { cx, gy, gyBot, tw, th, crx, cry, capCy, rng });
@@ -1391,11 +1458,16 @@ class Terrain {
         const xi = clamp(x | 0, 0, w - 1);
         const gy = this.groundY(x, this.surfaceY[xi] - 12, 80);
         if (gy === null || gy > this.surfaceY[xi] + 20) continue;  // не рот пандуса
-        const gl = this.groundY(x - 34, this.surfaceY[clamp((x - 34) | 0, 0, w - 1)] - 12, 80);
-        const gr = this.groundY(x + 34, this.surfaceY[clamp((x + 34) | 0, 0, w - 1)] - 12, 80);
-        if (gl === null || gr === null || Math.abs(gl - gr) > 22) continue;  // слишком круто
+        /* Раньше требовали плоско (перепад gl/gr за 68 px ≤ 22). Теперь линия
+           основания наклоняется вместе со склоном (≤ PROP_TILT_MAX), поэтому
+           годится и уклон — отказ только на буграх (см. _propSlope). Мячик
+           круглый: его не наклоняем, но утопление считаем по ГОРИЗОНТАЛИ. */
+        const sl = this._propSlope(x, gy, 34, PROP_BUMP_SMALL);
+        if (!sl) continue;
+        const tilt = kind === 'myach' ? 0 : sl.ang;
+        const sink = Math.max(PROP_SINK, Math.ceil((tilt ? sl.hi : sl.flatHi) + 1));
         const S = SIZES[kind];
-        this._stampProp(kind, rng, (x - S[0] / 2) | 0, (gy - S[1] + 8) | 0);
+        this._stampProp(kind, rng, (x - S[0] / 2) | 0, (gy + sink - S[1]) | 0, tilt);
         this.props.push({ k: kind, x: x | 0, y: gy | 0 });
         placed.push(x);
         break;
@@ -1407,16 +1479,24 @@ class Terrain {
       const fy = this.groundY(p[0], p[1] - 6, 260);
       if (fy === null) continue;
       const kind = rng() < 0.5 ? 'myach' : 'mysh';
+      /* Пол пещеры короткий и кривой — окно поиска грунта узкое (в свод не
+         тыкаемся) и отказ не блокирует расстановку: не удалось снять наклон —
+         ставим горизонтально, как было. */
+      const sl = this._propSlope(p[0], fy, 30, PROP_BUMP_SMALL, 20);
       const S = SIZES[kind];
-      this._stampProp(kind, rng, (p[0] - S[0] / 2) | 0, (fy - S[1] + 4) | 0);
+      const tilt = kind === 'myach' || !sl ? 0 : sl.ang;
+      const sink = sl ? Math.max(PROP_SINK, Math.ceil((tilt ? sl.hi : sl.flatHi) + 1)) : 4;
+      this._stampProp(kind, rng, (p[0] - S[0] / 2) | 0, (fy + sink - S[1]) | 0, tilt);
       this.props.push({ k: kind, x: p[0] | 0, y: fy | 0 });
       put++;
     }
   }
 
   /* Коробки и кошачьи домики (арт и таблица PROP_ART — в props.js).
-     Крупный объект (80..104 px) требует ПЛОСКОГО грунта по всей ширине: низ
-     штампа утоплен всего на 8 px, на склоне край «висит» в воздухе. Плюс
+     Крупный объект (80..104 px) требует, чтобы его ПРЯМОЕ дно легло на грунт:
+     низ штампа утоплен всего на PROP_SINK px. Дно теперь НАКЛОННОЕ — объект
+     поворачивается по склону (≤ PROP_TILT_MAX), поэтому годится не только
+     плоское место, а бугристая земля всё равно отпадает (см. _propSlope). Плюс
      над объектом должно быть небо — иначе крыша упрётся в шляпку гриба или
      парящий остров, и под ней ляжет лишняя тень. И только над сушей: ниже
      ватерлинии стоять нечему (вода — маска, считается позже, поэтому порог
@@ -1436,6 +1516,15 @@ class Terrain {
         const gy = this.groundY(x, surf[xi] - 12, 80);
         if (gy === null || gy > surf[xi] + 20) continue;               // не рот пандуса/пещеры
         if (gy > OCEAN_Y - 24) continue;                               // не морское дно
+        /* Грунт под основанием: _propSlope даёт наклон (дно ложится на склон)
+           и, что важнее, отказывает там, где прямое дно легло бы с щелью.
+           Утопление низа — остаток неровности вокруг линии. Мерка — по САМОМУ
+           ШИРОКОМУ основанию (boxOpen, 104 px): узкий объект на таком грунте
+           поместится тем более (раньше мерка была своя у каждого варианта, и
+           широкая коробка проигрывала её всегда). */
+        const sl = this._propSlope(x, gy, 52, PROP_BUMP);
+        if (!sl) continue;
+        const sink = Math.max(PROP_SINK, Math.ceil(sl.hi + 1));
         /* Собираем ВСЕ варианты, которым хватает места в этой точке, и берём
            один случайно. «Первый подходящий» в случайном порядке не годился:
            на любом месте всегда проходит вариант поуже, и широкая коробка
@@ -1445,17 +1534,7 @@ class Terrain {
           const A = PROP_ART[kind], half = A.w / 2;
           if (x < half + 8 || x > w - half - 8) continue;
           if (this.onBridge(x - half - 6) || this.onBridge(x) || this.onBridge(x + half + 6)) continue;
-          /* Грунт: НИЖЕ центра опускаться не должен (низ штампа утоплен на
-             8 px + запас), а повышение безвредно — там объект чуть закопан. */
-          let sMin = 1e9, sMax = -1e9;
-          for (let sx = x - half; sx <= x + half; sx += 6) {
-            const s = surf[clamp(sx | 0, 0, w - 1)];
-            if (s < sMin) sMin = s;
-            if (s > sMax) sMax = s;
-          }
-          const drop = sMax - surf[xi], rise = surf[xi] - sMin;
-          if (drop > 12 || rise > 16) continue;                        // слишком круто
-          const y0 = (gy - A.h + drop + 8) | 0;
+          const y0 = (gy + sink - A.h) | 0;
           let clear = true;                                            // над крышей — небо
           for (let sx = (x - half) | 0; sx <= (x + half) | 0 && clear; sx += 6) {
             for (let sy = Math.max(0, y0 - 60); sy < y0; sy += 4) {
@@ -1463,11 +1542,11 @@ class Terrain {
             }
           }
           if (!clear) continue;
-          fits.push({ kind, A, half, y0 });
+          fits.push({ kind, A, half, y0, ang: sl.ang });
         }
         if (fits.length) {
           const f = fits[(rng() * fits.length) | 0];
-          stampPropArt(this, f.kind, rng, (x - f.half) | 0, f.y0);
+          stampPropArt(this, f.kind, rng, (x - f.half) | 0, f.y0, f.ang);
           this.props.push({ k: f.kind, x: x | 0, y: gy | 0, w: f.A.w });
           placed.push(x);
           done = true;
@@ -1476,7 +1555,7 @@ class Terrain {
     }
   }
 
-  _stampProp(kind, rng, x0, y0) {
+  _stampProp(kind, rng, x0, y0, ang) {
     const S = { lotok: [92, 40], stolb: [60, 96], mysh: [56, 42], myach: [38, 38] }[kind];
     let hBox = S[1];
     if (kind === 'stolb') {
@@ -1491,7 +1570,8 @@ class Terrain {
       }
       if (gyBot > y0 + hBox) hBox = gyBot - y0;
     }
-    this._stampShape(S[0], hBox, x0, y0, tc => {
+    // наклон — вокруг НИЖНЕГО ЦЕНТРА штампа: на этой точке предмет стоит
+    this._stampShapeTilt(S[0], hBox, x0, y0, S[0] / 2, hBox, ang, tc => {
       if (kind === 'lotok') {
         const PAL = [['#6a3fb5', '#8458c9', '#cbb3e8'], ['#3f6bb5', '#5a8bd0', '#bcd2f0']];
         const P = PAL[(rng() * 2) | 0];
@@ -1595,23 +1675,27 @@ class Terrain {
      не участвуют ни в ориентирах теней, ни в физике — только в картинке.
      PNG альфу хранит побитово, поэтому гость после fromPNG видит те же слои. */
   _stampShape(w2, h2, x0, y0, fn, layer) {
-    x0 = clamp(x0 | 0, 0, this.w - 2);
-    y0 = clamp(y0 | 0, 0, this.h - 2);
-    w2 = Math.min(w2 | 0, this.w - x0);
-    h2 = Math.min(h2 | 0, this.h - y0);
-    if (w2 < 2 || h2 < 2) return;
+    x0 = x0 | 0; y0 = y0 | 0; w2 = w2 | 0; h2 = h2 | 0;
+    /* Обрезка ПО НАСТОЯЩЕМУ: раньше x0/y0 просто клампилось к нулю, и штамп,
+       вылезший за край карты, сдвигался целиком внутрь. Наклонный штамп
+       (_stampShapeTilt) шире рисунка на величину поворота — у края мира он и
+       правда бывает за краем. */
+    const cx0 = Math.max(0, x0), cy0 = Math.max(0, y0);
+    const cx1 = Math.min(this.w, x0 + w2), cy1 = Math.min(this.h, y0 + h2);
+    const cw = cx1 - cx0, ch = cy1 - cy0;
+    if (cw < 2 || ch < 2) return;
     const tag = layer === undefined ? A_SOLID : layer;
     const t = document.createElement('canvas');
     t.width = w2; t.height = h2;
     const tc = t.getContext('2d');
     fn(tc);
-    const src = tc.getImageData(0, 0, w2, h2).data;
+    const src = tc.getImageData(cx0 - x0, cy0 - y0, cw, ch).data;
     const d = this.data, w = this.w;
-    for (let y = 0; y < h2; y++) {
-      for (let x = 0; x < w2; x++) {
-        const si = (y * w2 + x) << 2;
+    for (let y = 0; y < ch; y++) {
+      for (let x = 0; x < cw; x++) {
+        const si = (y * cw + x) << 2;
         if (src[si + 3] > 100) {
-          const di = ((y0 + y) * w + (x0 + x)) << 2;
+          const di = ((cy0 + y) * w + (cx0 + x)) << 2;
           d[di] = src[si]; d[di + 1] = src[si + 1]; d[di + 2] = src[si + 2];
           d[di + 3] = tag;
         }
@@ -1619,8 +1703,38 @@ class Terrain {
     }
     // канвас карты и чанки передника: штамп законен и в бою, не только в генерации
     // (чанки пересобираются из data, поэтому перезатёртый передник сам исчезает)
-    this.ctx.putImageData(this.imageData, 0, 0, x0, y0, w2, h2);
-    this._frontSync(x0, y0, x0 + w2 - 1, y0 + h2 - 1);
+    this.ctx.putImageData(this.imageData, 0, 0, cx0, cy0, cw, ch);
+    this._frontSync(cx0, cy0, cx1 - 1, cy1 - 1);
+  }
+
+  /* Штамп С НАКЛОНОМ: то же, что _stampShape, но рисунок повёрнут на ang радиан
+     вокруг точки (ax, ay) местных координат штампа — она стоит на месте и в
+     мире (x0+ax, y0+ay). Для декораций это НИЖНИЙ ЦЕНТР: на этой точке предмет
+     стоит, поэтому поворот не «уводит» основание из-под грунта.
+     Поворот растит ограничивающий прямоугольник, поэтому канвас раздвигается, а
+     точка привязки в нём пересчитывается — в мир штамп едет так, чтобы привязка
+     не сдвинулась. Угол меньше ~0.3° — обычный штамп (без ресемплинга). */
+  _stampShapeTilt(w2, h2, x0, y0, ax, ay, ang, fn, layer) {
+    ang = ang || 0;
+    if (Math.abs(ang) < 0.005) return this._stampShape(w2, h2, x0, y0, fn, layer);
+    const c = Math.cos(ang), s = Math.sin(ang);
+    let minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+    const corners = [[-ax, -ay], [w2 - ax, -ay], [w2 - ax, h2 - ay], [-ax, h2 - ay]];
+    for (const [px, py] of corners) {
+      const rx = px * c - py * s, ry = px * s + py * c;
+      if (rx < minX) minX = rx;
+      if (rx > maxX) maxX = rx;
+      if (ry < minY) minY = ry;
+      if (ry > maxY) maxY = ry;
+    }
+    const W = Math.ceil(maxX - minX), H = Math.ceil(maxY - minY);
+    const ox = Math.round(-minX), oy = Math.round(-minY);   // привязка в новом канвасе
+    this._stampShape(W, H, x0 + ax - ox, y0 + ay - oy, tc => {
+      tc.save();
+      tc.translate(ox, oy); tc.rotate(ang); tc.translate(-ax, -ay);
+      fn(tc);
+      tc.restore();
+    }, layer);
   }
 }
 
