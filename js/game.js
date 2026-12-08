@@ -2371,9 +2371,14 @@ class Game {
     p.ang = p.face >= 0 ? -0.42 : Math.PI + 0.42;
     p.vx = Math.cos(p.ang) * w.fly.speed;
     p.vy = Math.sin(p.ang) * w.fly.speed;
+    /* пока жук летит, управление ПОЛНОСТЬЮ жука: окно «отхода» закрыто —
+       кот не ходит (canMoveLocal/applyCatControl), а камера-ветка отхода
+       updateCamera не перехватывает его у жука (колбасило между котом и
+       жуком: кот бежит — камера на коте, отпустил — на жуке) */
+    this.retreatT = 0;
     this.spawnParticles('puff', p.x, p.y, 4);
     Sfx.whistle(0.5);
-    this.toast('Супер-жук в полёте — A/D поворот');
+    this.toast('Супер-жук в полёте — поворот A/D или ◀▶');
     this.pushEvent({ k: 'bugFly' });
   }
 

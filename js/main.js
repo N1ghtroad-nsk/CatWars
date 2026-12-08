@@ -1305,11 +1305,16 @@ function updateBeamSpin() {
   game.beamSpin = s;
 }
 
-/* поворот супер-жука в полёте с A/D (0 — не поворачивает); кот в фазе
-   полёта снаряда сам не ходит, конфликта нет */
+/* поворот супер-жука в полёте с A/D И тач-кнопок хода (0 — не поворачивает).
+   На тач-телефонах клавиш нет, и ◀▶ — единственный ввод: пока свой жук в
+   полёте, они рулят жуком (и заодно ходят котом в окне «отхода» — на десктопе
+   те же функции разведены по клавишам: A/D руль, стрелки ход; здесь одна
+   пара кнопок на оба, иначе жук на телефоне не повернуть вовсе). Гость без
+   жетона рулит хосту через mv (guestDir) — тот же touchDir едет в keyDir */
 function updateBugSteer() {
   let s = 0;
   if (game.bugFlying()) {
+    s += touchDir;
     if (keysDown.has('KeyA')) s -= 1;
     if (keysDown.has('KeyD')) s += 1;
   }
@@ -1619,6 +1624,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
 function tcHold(d) {
   touchDir = d;
   applyKeyDir();
+  updateBugSteer(); // тач-кнопки рулят и летящим жуком (см. updateBugSteer)
 }
 function bindTcHold(id, d) {
   const b = $(id);
