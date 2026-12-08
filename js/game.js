@@ -13,6 +13,10 @@ const GRAV = 900;
 // задержка камеры после затихания снарядов: игрок успевает оценить
 // последствия выстрела, прежде чем ход уйдёт противнику
 const CAM_HOLD_T = 2.0;
+/* Режим следования: пока активный кот идёт, камера фокусируется на нём,
+   а после остановки залипает на коте ещё CAM_FOLLOW_T секунд (и столько же
+   в начале хода — даже при выбранном оружии со свободным прицелом) */
+const CAM_FOLLOW_T = 0.5;
 const WALK_SPEED = 150;
 const JUMP_VY = -430;
 const COYOTE_T = 0.12;         // льгота прыжка после схода с края/склона (сек)
@@ -236,6 +240,8 @@ class Game {
     this.waitT = 0;
     this.holdT = 0;      // задержка камеры между ходами
     this.camFree = false; // камера заморожена на месте взрыва (включается в settle)
+    this.camFollowT = 0; // режим следования: остаток фокуса на активном коте
+    this._cfX = 0; this._cfT = -1; this._cfI = -1; // детектор ходьбы: прошлый x активного кота
     this.aiT = 0;
     // поведение ИИ: движение (цель/направление), прыжок при застревании, прошлое оружие
     this.aiDir = 0; this.aiJump = false; this.aiGoalX = WORLD_W / 2; this.aiStuckT = 0; this.aiLastW = -1;
@@ -331,7 +337,7 @@ class Game {
     this._waspSeen = 0; // счётчик ос для гудения наблюдателя — с чистого листа
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
-    this.wind = 0; this._windLvl = -1; this._windPan = 0; this._windBoost = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false;
+    this.wind = 0; this._windLvl = -1; this._windPan = 0; this._windBoost = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false; this.camFollowT = 0;
     this.paused = false;
     this.lastIdx = [-1, -1];
     this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiLastW = -1;
@@ -657,6 +663,10 @@ class Game {
     this.lastIdx[team] = idx;
     this.turnTeam = team; this.turnIdx = idx;
     this.phase = 'aim';
+    /* начало хода: камера центрируется на активном коте (режим следования) —
+       даже если выбрано оружие со свободным прицелом (авиаудар, молния):
+       CAM_FOLLOW_T секунд камера держит кота, потом прицел отпускается */
+    this.camFollowT = CAM_FOLLOW_T;
     this.timer = TURN_TIME;
     this.wind = (Math.random() * 2 - 1) * WIND_MAX;
     this.aim.charging = false; this.aim.power = 0;
@@ -3235,6 +3245,20 @@ class Game {
 
   updateCamera(dt) {
     if (this.state === 'menu' || !this.terrain) return;
+    /* Режим следования: активный кот идёт — камера фокусируется на нём,
+       после остановки ещё CAM_FOLLOW_T залипает на коте. Ходьба меряется
+       скоростью по позиции, а не vx: так же работает у наблюдателя
+       (позиции кота у гостя лерпятся снапшотами, vx по сети не едет).
+       Таймер тикает ДО guard'а holdT/camFree — в окно заморозки он не должен
+       уезжать замороженным на старом значении */
+    this.camFollowT = Math.max(0, this.camFollowT - dt);
+    const fc = this.activeCat();
+    if (fc && fc.alive && this.phase === 'aim') {
+      if (fc.team !== this._cfT || fc.idx !== this._cfI) { // сменился кот — без фантомного шага
+        this._cfT = fc.team; this._cfI = fc.idx; this._cfX = fc.x;
+      } else if (Math.abs(fc.x - this._cfX) > 40 * dt) this.camFollowT = CAM_FOLLOW_T;
+      this._cfX = fc.x;
+    }
     if (this.holdT > 0 || this.camFree) return; // камера стоит на месте взрыва
     /* зарядка молнии: камера СРАЗУ центрируется на точке будущего удара —
        выстрел виден до разряда (стрелявшему и наблюдателю одинаково:
@@ -3243,6 +3267,15 @@ class Game {
     if (this.zapPending) {
       this.cam.x = clamp(this.zapPending.x - VIEW_W / 2, 0, WORLD_W - VIEW_W);
       this.cam.y = clamp(this.zapPending.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H);
+      return;
+    }
+    /* режим следования СТАРШЕ любых прицельных веток — в том числе свободных
+       (авиаудар/молния): начало хода или идущий кот — камера плавно летит
+       к активному коту и держит его CAM_FOLLOW_T после остановки */
+    if (this.camFollowT > 0 && this.phase === 'aim' && fc && fc.alive) {
+      const k = Math.min(1, dt * 4.5);
+      this.cam.x += (clamp(fc.x - VIEW_W / 2, 0, WORLD_W - VIEW_W) - this.cam.x) * k;
+      this.cam.y += (clamp(fc.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H) - this.cam.y) * k;
       return;
     }
     /* авиаудар/лава/молния/телепорт/котаклизм/квантовый котик: камера следует за прицелом,
@@ -3262,23 +3295,18 @@ class Game {
         return;
       }
     }
-    /* прицеливание обычным оружием: та же пропорциональная прокрутка за мышью,
-       но ЗАЖАТА — окно кадра всегда содержит кота и стрелку орудия (с
-       наконечником; у пулемёта — веер пуль) с запасом, так что стрелки не
-       уезжают за край. Балка исключена: её превью и так живёт у курсора.
-       Квантовый котик исключён: его «прицел» — коты на карте, прокрутка
-       свободная (как у авиаудара). Если камера вне окна (прилетели с
-       полёта/взрыва) — сначала плавно тянем её к окну, прокрутку за мышью
-       в этот кадр не применяем */
+    /* прицеливание обычным оружием: фокус стремится ВСТАТЬ ПО СЕРЕДИНЕ МЕЖДУ
+       КОТОМ И КУРСОРОМ (камера плавно летит к этой точке), но ЗАЖАТ окном
+       «кот + стрелка орудия (с наконечником; у пулемёта — веер пуль 160) +
+       запас M» — стрелки не уезжают за край кадра. Балка исключена: её превью
+       и так живёт у курсора. Квантовый котик исключён: его «прицел» — коты на
+       карте, прокрутка свободная (как у авиаудара). Курсор рядом с котом —
+       середина ≈ кот, камера центрируется на коте */
     const wSel = WEAPONS[this.selectedWeapon];
     if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap) {
-      const s = this.cursorNorm();
       const c = this.activeCat();
-      if (s && c && c.alive) {
-        const dz = 0.06;
-        // ax/ay зажимает: курсор мог уйти за край canvas (слушатель на window)
-        const ax = Math.min(1, Math.abs(s.nx) > dz ? (Math.abs(s.nx) - dz) / (0.5 - dz) : 0);
-        const ay = Math.min(1, Math.abs(s.ny) > dz ? (Math.abs(s.ny) - dz) / (0.5 - dz) : 0);
+      const cur = this.worldFromScreen(this.aim.screen);
+      if (cur && c && c.alive) {
         const M = 30; // запас от стрелки до края кадра
         const reach = wSel.burst ? 160 : 34 + (this.aim.charging ? this.aim.power : 50) * 0.9 + 14;
         const a = this.aim.angle;
@@ -3287,16 +3315,11 @@ class Game {
         const hiX = clamp(Math.min(c.x, ex) - M, 0, WORLD_W - VIEW_W);
         const loY = clamp(Math.max(c.y, ey) + M - VIEW_H, 0, WORLD_H - VIEW_H);
         const hiY = clamp(Math.min(c.y, ey) - M, 0, WORLD_H - VIEW_H);
-        if (this.cam.x >= loX && this.cam.x <= hiX && this.cam.y >= loY && this.cam.y <= hiY) {
-          this.cam.x = clamp(this.cam.x + Math.sign(s.nx) * ax * 950 * dt, loX, hiX);
-          this.cam.y = clamp(this.cam.y + Math.sign(s.ny) * ay * 700 * dt, loY, hiY);
-        } else {
-          // камера вне окна стрелки (прилетели с полёта/взрыва): плавно
-          // к коту — прежняя цель следования; за мышью поедет внутри окна
-          const k = Math.min(1, dt * 6);
-          this.cam.x += (clamp(c.x - VIEW_W / 2, 0, WORLD_W - VIEW_W) - this.cam.x) * k;
-          this.cam.y += (clamp(c.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H) - this.cam.y) * k;
-        }
+        const k = Math.min(1, dt * 4.5);
+        const tx = clamp((c.x + cur.x) / 2 - VIEW_W / 2, loX, hiX);
+        const ty = clamp((c.y + cur.y) / 2 - VIEW_H / 2 - 40, loY, hiY);
+        this.cam.x += (tx - this.cam.x) * k;
+        this.cam.y += (ty - this.cam.y) * k;
         return;
       }
     }
@@ -3683,8 +3706,11 @@ class Game {
     /* ход сменился — выбор квантового котика не переезжает: nextTurn у гостя
        локально НЕ вызывается (ходы судит хост), снапшот — единственный
        источник правды о смене хода для наблюдателя */
-    if ((prevTurn !== this.turnTeam || prevIdx !== this.turnIdx) && (this.swapPick || this.swapPickB)) {
-      this.swapPick = null; this.swapPickB = null;
+    if (prevTurn !== this.turnTeam || prevIdx !== this.turnIdx) {
+      /* новый ход: камера наблюдателя тоже летит к активному коту
+         (режим следования, как nextTurn у симулятора) */
+      this.camFollowT = CAM_FOLLOW_T;
+      if (this.swapPick || this.swapPickB) { this.swapPick = null; this.swapPickB = null; }
     }
     this.timer = m.tl;
     this.pendingOver = m.po;
