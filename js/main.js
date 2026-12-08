@@ -566,7 +566,8 @@ function updateHUD() {
   // плашка «⚔N» на чипе перерисовывается ровно когда урон изменился)
   const sig = [
     game.names.join('|'), game.mode, game.turnTeam, game.turnIdx, game.phase,
-    Math.ceil(game.timer), game.wind.toFixed(1), game.selectedWeapon,
+    Math.ceil(game.timer), game.retreatT > 0 ? Math.ceil(game.retreatT) : 0,
+    game.wind.toFixed(1), game.selectedWeapon,
     game.cats.map(c => (c.alive ? '' : 'x') + c.hp + (c.dmg > 0 ? ':' + Math.round(c.dmg) : '')).join(','),
     game.cats.map(c => c.ammo.join('.')).join('|'),
   ].join('#');
@@ -649,13 +650,15 @@ function updateHUD() {
   let tn = active ? active.name : '—';
   if (game.phase === 'supply') tn = 'Развозка припасов…';
   if (game.phase === 'pointer') tn = 'Приманка-указка…';
+  if (game.phase === 'flight' && game.retreatT > 0) tn = (active ? active.name + ' — ' : '') + 'отход…';
   if (game.mode === 'ai' && game.turnTeam === 1 && game.phase === 'aim') tn += ' думает…';
   if (game.mode === 'guest' && game.turnTeam === 1 && game.phase === 'aim') tn += ' (ты)';
   if (game.mode === 'host' && game.turnTeam === 0 && game.phase === 'aim') tn += ' (ты)';
   els.turnName.textContent = tn;
 
   const tl = Math.max(0, Math.ceil(game.timer));
-  els.turnTimer.textContent = game.phase === 'aim' ? tl : '—';
+  // в «отходе» таймер показывает остаток секунд свободной ходьбы, а не ходовой таймер
+  els.turnTimer.textContent = game.phase === 'aim' ? tl : (game.retreatT > 0 ? Math.max(0, Math.ceil(game.retreatT)) : '—');
   els.turnTimer.classList.toggle('urgent', game.phase === 'aim' && tl <= 10);
 
   els.btnSkip.disabled = !game.canLocalControl() || game.phase !== 'aim';
@@ -1029,8 +1032,11 @@ function pauseTurnHtml() {
       if (game.mode === 'ai' && t === 1) val += ' — думает…';
       val += ' · ⏳ ' + Math.max(0, Math.ceil(game.timer)) + ' с';
     } else if (game.phase === 'flight') {
-      /* снаряд в полёте — почему ход ещё не закончился, видно без карты */
-      val += ' (снаряд в полёте)';
+      /* снаряд в полёте — почему ход ещё не закончился, видно без карты;
+         открытое «отход»-окно показывается остатком секунд */
+      val += game.retreatT > 0
+        ? ' (снаряд в полёте · отход ' + Math.max(0, Math.ceil(game.retreatT)) + ' с)'
+        : ' (снаряд в полёте)';
     }
   }
   return '<span class="pt-label">Сейчас ход:</span> <b>' + val + '</b>';
@@ -1127,8 +1133,10 @@ function buildSelected() {
 }
 
 function keyDirFromKeys() {
-  // пока держим балку, A/D крутят её, а кот ходит стрелками
-  const wasd = !buildSelected();
+  // пока держим балку, A/D крутят её, а кот ходит стрелками; летящий
+  // супер-жук забирает A/D на рульёж — в «отходе» кот при нём тоже ходит
+  // стрелками (иначе WASD и поворот жука дрались бы за одну клавишу)
+  const wasd = !buildSelected() && !game.bugFlying();
   let d = 0;
   if (keysDown.has('ArrowLeft') || (wasd && keysDown.has('KeyA'))) d -= 1;
   if (keysDown.has('ArrowRight') || (wasd && keysDown.has('KeyD'))) d += 1;
@@ -1180,7 +1188,8 @@ window.addEventListener('keydown', e => {
 
   if (isNew && (c === 'KeyW' || c === 'ArrowUp' || c === 'Space')) {
     game.keyJump = true;
-    if (game.mode === 'guest' && Net.connected && game.canLocalControl()) Net.send({ s: 'i', k: 'jump' });
+    // прыжок шлём и в «отходе» (гость без жетона — запасной ввод хосту)
+    if (game.mode === 'guest' && Net.connected && game.canMoveLocal()) Net.send({ s: 'i', k: 'jump' });
   }
   if (isNew && /^Digit[0-9]$/.test(c)) selectWeapon(c === 'Digit0' ? 9 : +c.slice(5) - 1);
   /* Q/E листают оружие ЦИКЛОМ ПО ДОСТУПНЫМ: с нулём зарядов ячейка в доке

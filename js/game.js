@@ -17,6 +17,11 @@ const CAM_HOLD_T = 2.0;
    а после остановки залипает на коте ещё CAM_FOLLOW_T секунд (и столько же
    в начале хода — даже при выбранном оружии со свободным прицелом) */
 const CAM_FOLLOW_T = 0.5;
+/* «Отход» после выстрела (как в оригинальной игре): окно свободной ходьбы
+   открывается СРАЗУ выстрелом (openRetreat) и тикает во время полёта
+   снаряда; урон по активному коту закрывает его. Ход завершается, когда
+   всё затихло (0.85 с) И отход истёк */
+const RETREAT_T = 3.0;
 const WALK_SPEED = 150;
 const JUMP_VY = -430;
 const COYOTE_T = 0.12;         // льгота прыжка после схода с края/склона (сек)
@@ -208,7 +213,7 @@ class Game {
     this.mode = 'ai';            // 'ai' | 'hotseat' | 'host' | 'guest'
     this.state = 'menu';         // 'menu' | 'playing' | 'over'
     this.paused = false;         // пауза (одиночные режимы): симуляция заморожена
-    this.phase = 'aim';          // 'aim' | 'flight' | 'over'
+    this.phase = 'aim';          // 'aim' | 'flight' | 'supply' | 'pointer' | 'over'
     this.arsenal = 'rich';       // стартовый арсенал ('min' | 'std' | 'rich'; ARSENALS в weapons.js)
     this.terrain = null;
     this.cats = [];
@@ -241,6 +246,8 @@ class Game {
     this.holdT = 0;      // задержка камеры между ходами
     this.camFree = false; // камера заморожена на месте взрыва (включается в settle)
     this.camFollowT = 0; // режим следования: остаток фокуса на активном коте
+    this.retreatT = 0;   // «отход»: окно свободной ходьбы, открытое выстрелом (остаток секунд)
+    this._rtX = 0;       // детектор ходьбы в отходе: прошлый x активного кота
     this._cfX = 0; this._cfT = -1; this._cfI = -1; // детектор ходьбы: прошлый x активного кота
     this.aiT = 0;
     // поведение ИИ: движение (цель/направление), прыжок при застревании, прошлое оружие
@@ -338,6 +345,7 @@ class Game {
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
     this.wind = 0; this._windLvl = -1; this._windPan = 0; this._windBoost = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false; this.camFollowT = 0;
+    this.retreatT = 0; this._rtX = 0; // «отход» прошлой партии в новую не переезжает
     this.paused = false;
     this.lastIdx = [-1, -1];
     this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiLastW = -1;
@@ -481,6 +489,7 @@ class Game {
      ящиком); ход начинается, когда ящик упал. Коты в это время не ходят
      и таймер не тикает: applyCatControl/tryFire/таймер закрыты фазой aim. */
   passTurn() {
+    this.retreatT = 0; // «отход» живёт до передачи хода (и у гостя с жетоном — до returnToken)
     /* гость с жетоном ход НЕ водит локально: turnCount/crateWait/развозка —
        счёта хоста; гость возвращает жетон, хост считает следующий ход сам */
     if (this.mode === 'guest' && this.guestHasToken) { this.returnToken(false); return; }
@@ -672,6 +681,7 @@ class Game {
     this.aim.charging = false; this.aim.power = 0;
     this.airTarget = null;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика между ходами не живёт
+    this.retreatT = 0; // «отход» — на один выстрел, между ходами не живёт
     this.net.guestJump = false; // без призрачных прыжков от прошлого хода
     if (this.mode === 'ai' && team === 1) this.aiPlanTurn();
     this.pushEvent({ k: 'turn', team, idx });
@@ -715,6 +725,14 @@ class Game {
     return this.state === 'playing' && this.phase === 'aim' && this.localTeam() === this.turnTeam;
   }
 
+  /* локальный игрок МОЖЕТ ХОДИТЬ: в фазе прицела и в «отходе» (окно
+     свободной ходьбы, открытое выстрелом: flight + retreatT > 0; стрелять
+     в отходе нельзя — tryFire закрыт фазой aim) */
+  canMoveLocal() {
+    return this.state === 'playing' && this.localTeam() === this.turnTeam &&
+      (this.phase === 'aim' || (this.phase === 'flight' && this.retreatT > 0));
+  }
+
   /* ---------- жетон симуляции ----------
      Мультиплеер без авторитарности: машину, ЧЕЙ ХОЙ, полностью симулирует
      (коты, снаряды, физика, таймер); вторая сторона наблюдает снапшоты 20 Гц.
@@ -731,6 +749,7 @@ class Game {
   /* гость вернул жетон: ход закончен, хост посчитает следующий */
   returnToken(sk) {
     this.guestHasToken = false;
+    this.retreatT = 0; // «отход» чужого хода гостю не нужен (passTurn до guard'а не дошёл)
     if (Net.connected) Net.send({ s: 'i', k: 'ret', sk: sk ? 1 : 0 });
   }
 
@@ -814,6 +833,7 @@ class Game {
       c.face = Math.cos(angle) >= 0 ? 1 : -1;
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
+      this.openRetreat(c);
       Sfx.meow(1.2, 0.12, 0.12);
       this.pushEvent({ k: 'shot', team });
       return true;
@@ -845,6 +865,7 @@ class Game {
       c.face = dir;
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
+      this.openRetreat(c);
       Sfx.planeHum(true);
       this.pushEvent({ k: 'shot', team });
       return true;
@@ -875,6 +896,7 @@ class Game {
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
       this.doSwap(a, b);
+      this.openRetreat(c); // флоатер — уже на новом месте кота
       return true;
     }
     /* молния: разряд бьёт с неба в САМУЮ ВЫСОКУЮ точку окрестности ±w.radius
@@ -892,6 +914,7 @@ class Game {
       c.face = tgt.x >= c.x ? 1 : -1;
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
+      this.openRetreat(c);
       // точка удара фиксируется СЕЙЧАС (до zapPending): и камера, и zapWarn
       // сразу несут финальные координаты — рельеф за 0.5 с зарядки не меняется
       const sp = this.zapStrikePoint(tgt.x, tgt.y, w.radius);
@@ -908,6 +931,7 @@ class Game {
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
       this.teleportCat(c, tgt.x, tgt.y);
+      this.openRetreat(c); // флоатер — уже в точке телепорта
       this.pushEvent({ k: 'shot', team });
       return true;
     }
@@ -925,6 +949,7 @@ class Game {
       c.face = tgt.x >= c.x ? 1 : -1;
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
+      this.openRetreat(c);
       this.dropMeteor(tgt.x, tgt.y, weaponIdx, team, c.idx);
       // счётчик применённого секрета (финальный экран и сводка паузы): растёт
       // у симулятора здесь, у наблюдателя — из флага mt события 'shot'
@@ -946,6 +971,7 @@ class Game {
     this.phase = 'flight';
     this.waitT = 0;
     this.aim.charging = false; this.aim.power = 0;
+    this.openRetreat(c); // «отход» с самого выстрела
     // сочность выстрела: вспышка у дула; у тяжёлого — крупнее, низкий гул
     // ствола и отдача (кота дёргает назад; чистый визуал, физику не трогает)
     this.spawnMuzzleFx(mx, my, angle, heavy);
@@ -956,6 +982,18 @@ class Game {
     // (старый клиент лишние поля проигнорирует; старый формат — guard в applySnapshot)
     this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: heavy ? 1 : 0, bm: w.boomerang ? 1 : 0 });
     return true;
+  }
+
+  /* «отход» открыт СРАЗУ выстрелом (как в оригинальной игре): RETREAT_T
+     секунд свободной ходьбы, не прерывая полёт снаряда. Окно закрывает
+     урон по активному коту (damageCat) или его гибель; passTurn обнуляет.
+     Камера: кот бежит — ведёт кота, стоит — следит за снарядом (updateCamera) */
+  openRetreat(c) {
+    this.retreatT = RETREAT_T;
+    this._rtX = c.x;
+    this.toast(c.name + ' отходит!');
+    this.addFloater(c.x, c.y - 46, 'Отход!', '#ffd98a');
+    this.pushEvent({ k: 'retreat', team: c.team, idx: c.idx });
   }
 
   /* цель авиаудара без клика: ближайший враг */
@@ -1383,6 +1421,18 @@ class Game {
       }
       if (pt.t <= 0) { this.pointer = null; this.passTurn(); }
     }
+    /* «отход» тикает с самого выстрела (фаза flight): окно свободной ходьбы.
+       Закрывается раньше срока при уроне по активному коту (damageCat) или
+       его гибели; passTurn обнуляет. Ход передаётся в settle-блоке
+       updateProjectiles: 0.85 с после затихания И истёкший отход. Бот тоже
+       отходит: aiThink ведёт его к цели, обходя воду/обрывы (aiT не тикает —
+       выстрела в этом ходу уже не будет) */
+    if (this.phase === 'flight' && this.retreatT > 0 && this.pendingOver < 0) {
+      if (this.mode === 'ai' && this.turnTeam === 1) this.aiThink(dt);
+      const rc = this.activeCat();
+      if (!rc || !rc.alive) this.retreatT = 0; // кот погиб в отходе — не держим ход
+      else this.retreatT = Math.max(0, this.retreatT - dt);
+    }
     // зарядка силы
     this.updateCharge(dt);
     this.applyCatControl(dt);
@@ -1417,7 +1467,9 @@ class Game {
   }
 
   applyCatControl(dt) {
-    if (this.phase !== 'aim' || this.state !== 'playing') return;
+    if (this.state !== 'playing') return;
+    // ходить можно в фазе прицела и в «отходе» (flight, пока окно открыто)
+    if (this.phase !== 'aim' && !(this.phase === 'flight' && this.retreatT > 0)) return;
     const c = this.activeCat();
     if (!c || !c.alive) return;
     if (c.panic) { this.keyJump = false; this.net.guestJump = false; return; } // в панике кот не слушается
@@ -2264,15 +2316,12 @@ class Game {
         this.sprays.length === 0 && !busyPlanes && this.pendingOver < 0 && !this.zapPending &&
         this._airCats().length === 0) {
       // всё затихло: камера замирает СРАЗУ на месте последнего удара
-      // (иначе в окне settle она уезжала бы к коту), стоит holdT секунд;
-      // по истечении passTurn сбрасывает camFree — камера едет к новому коту
+      // (иначе в окне settle она уезжала бы к коту); ход завершается, когда
+      // всё затихло (0.85 с) И истёк «отход», открытый выстрелом (для
+      // безвыстрельных путей — балка/мина/спящий — retreatT и так 0)
       this.camFree = true;
       this.waitT += dt;
-      if (this.waitT > 0.85) {
-        if (this.holdT === 0) this.holdT = CAM_HOLD_T;
-        this.holdT -= dt;
-        if (this.holdT <= 0) { this.holdT = 0; this.passTurn(); }
-      }
+      if (this.waitT > 0.85 && this.retreatT <= 0) this.passTurn();
     } else if (this.holdT > 0) {
       this.holdT = 0; // обстановка поменялась — камеру не морозим
     }
@@ -2959,6 +3008,8 @@ class Game {
   damageCat(c, dmg, byTeam, cause, byIdx, quiet) {
     if (!c.alive || dmg <= 0) return;
     if (c.sleeping) c.sleeping = false;   // урон будит
+    // урон по активному коту закрывает «отход»: отступающий под огнём замирает
+    if (this.retreatT > 0 && c === this.activeCat()) this.retreatT = 0;
     if (byTeam !== undefined && byTeam >= 0 && byTeam < 2) {
       const dealt = Math.min(dmg, c.hp);
       this.stats.dmg[byTeam] += dealt;
@@ -3259,6 +3310,22 @@ class Game {
       } else if (Math.abs(fc.x - this._cfX) > 40 * dt) this.camFollowT = CAM_FOLLOW_T;
       this._cfX = fc.x;
     }
+    /* «отход» (окно открыто выстрелом): пока активный кот БЕЖИТ — камера
+       ведёт его; стоит — не мешаем: ниже снаряд/воронка (фолбэк-цепочка и
+       camFree). Ветка СТАРШЕ guard'а camFree: в хвосте отхода камера уже
+       заморожена на воронке, а кот мог побежать — она обязана отмерзнуть.
+       Ходьба меряется скоростью позиции (работает и у наблюдателя: позиции
+       лерпятся снапшотами, vx по сети не едет) */
+    if (this.retreatT > 0 && fc && fc.alive) {
+      const running = Math.abs(fc.x - this._rtX) > 40 * dt;
+      this._rtX = fc.x;
+      if (running) {
+        const k = Math.min(1, dt * 4.5);
+        this.cam.x += (clamp(fc.x - VIEW_W / 2, 0, WORLD_W - VIEW_W) - this.cam.x) * k;
+        this.cam.y += (clamp(fc.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H) - this.cam.y) * k;
+        return;
+      }
+    } else if (fc && fc.alive) this._rtX = fc.x; // окно закрыто — трекер не «заряжается» старым
     if (this.holdT > 0 || this.camFree) return; // камера стоит на месте взрыва
     /* зарядка молнии: камера СРАЗУ центрируется на точке будущего удара —
        выстрел виден до разряда (стрелявшему и наблюдателю одинаково:
@@ -3666,6 +3733,7 @@ class Game {
       po: this.pendingOver,
       hd: this.holdT > 0 ? 1 : 0, // камера держит между ходами — гость морозит тоже
       cf: this.camFree ? 1 : 0,   // камера свободна (стоит на месте взрыва)
+      rt: +this.retreatT.toFixed(1), // «отход»: остаток секунд (countdown в HUD наблюдателя)
       /* 9-е поле — dmg: урон, нанесённый котом («MVP матча»). Старый клиент
          лишнее поле проигнорирует; новый со старым хостом a[8] не получит —
          guard в applySnapshot оставит локальное значение */
@@ -3718,6 +3786,7 @@ class Game {
     // камера гостя стоит на месте, иначе она перескочила бы на следующего кота
     if (m.hd) { if (this.holdT <= 0) this.holdT = CAM_HOLD_T; } else this.holdT = 0;
     this.camFree = !!m.cf;
+    if (m.rt !== undefined) this.retreatT = m.rt; // «отход»: секунды на HUD (старый хост поля не шлёт)
     for (const a of m.c) {
       const c = this.catAt(a[0], a[1]);
       if (!c) continue;
@@ -3843,6 +3912,10 @@ class Game {
         this.gasSplash(e.x, e.y, { radius: e.r });
       } else if (e.k === 'jump') { // прыжок: короткий «мяу» слышен и наблюдателю (как у симулятора)
         Sfx.meow(1.6, 0.13, 0.12);
+      } else if (e.k === 'retreat') { // «отход» после выстрела: тост и надпись над котом — как у симулятора
+        const c = this.catAt(e.team, e.idx);
+        this.toast((c ? c.name : 'Кот') + ' отходит!');
+        if (c) this.addFloater(c.x, c.y - 46, 'Отход!', '#ffd98a');
       } else if (e.k === 'land') { // приземление: облачко пыли и глухой удар у кота (e.v — скорость касания)
         const c = this.catAt(e.team, e.idx);
         if (c) this.spawnLandFx(c, e.v);
