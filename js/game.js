@@ -583,6 +583,21 @@ class Game {
     return pool.length ? pool[(Math.random() * pool.length) | 0] : 0;
   }
 
+  /* Содержимое ящика ГАРАНТИРОВАНО: индекс кидается при сбросе, но снапшот
+     (поле sc) индекс НЕ везёт (содержимое скрыто от гостя) — после пересборки
+     ящика на другой стороне жетона cr.w потерян. Без этого подобранный после
+     передачи жетона ящик говорил «пусто», а подбитый молча исчезал бы (в
+     crateBoom ветки не срабатывали). Здесь кидается заново (золотому —
+     секретное); результат уезжает сопернику дельтой боезапаса/событиями
+     симулятора, поэтому рассинхрона нет. Протокол не тронут */
+  _crateWeapon(cr) {
+    const wi = cr.w;
+    if (wi !== undefined && WEAPONS[wi] && WEAPONS[wi].ammo !== Infinity) return wi;
+    const r = cr.golden && SECRET_WI >= 0 ? SECRET_WI : this._rollCrateWeapon();
+    cr.w = r; // пишем обратно: тот же объект может понадобиться до удаления из массива
+    return r;
+  }
+
   /* передача хода: раз в 1-3 хода между ходами включается фаза припасов —
      самолёт летит и сбрасывает ящик (камера следит за самолётом, потом за
      ящиком); ход начинается, когда ящик упал. Коты в это время не ходят
@@ -713,18 +728,17 @@ class Game {
   /* припасы: +1 заряд оружию из ящика (содержимое определено при сбросе;
      балка-стройка в ящики не попадает). За фазу припасов падает не больше
      одного ящика. Золотой ящик даёт секретное оружие (SECRET_WI) и тост-
-     открытие; событие/анимация сундука несут флаг gold — гость повторяет */
+     открытие; событие/анимация сундука несут флаг gold — гость повторяет.
+     Содержимое ЕСТЬ ВСЕГДА: _crateWeapon кидает заново, если индекс
+     потерялся при пересборке снапшота («пустых» ящиков больше нет) */
   takeCrate(cat, cr, byName) {
-    const got = [];
-    const wi = cr.w;
-    if (wi !== undefined && WEAPONS[wi] && WEAPONS[wi].ammo !== Infinity) {
-      got.push(wi);
-      cat.ammo[wi] = (cat.ammo[wi] | 0) + 1;
-      this.net.pendingAmmo.push([cat.team * CATS_PER_TEAM + cat.idx, wi, cat.ammo[wi]]);
-    }
+    const wi = this._crateWeapon(cr);
+    const got = [wi];
+    cat.ammo[wi] = (cat.ammo[wi] | 0) + 1;
+    this.net.pendingAmmo.push([cat.team * CATS_PER_TEAM + cat.idx, wi, cat.ammo[wi]]);
     const who = byName || cat.name; // мышь «подбирает» — тост от её имени
-    if (cr.golden) this.toast(who + ': ЗОЛОТОЙ ящик! Секретное оружие — ' + (WEAPONS[wi] ? WEAPONS[wi].name : '?!') + ' +1');
-    else this.toast(who + ': ящик! ' + (got.length ? WEAPONS[wi].name + ' +1' : 'пусто'));
+    if (cr.golden) this.toast(who + ': ЗОЛОТОЙ ящик! Секретное оружие — ' + WEAPONS[wi].name + ' +1');
+    else this.toast(who + ': ящик! ' + WEAPONS[wi].name + ' +1');
     this.spawnParticles('puff', cr.x, cr.y, 8);
     Sfx.win();
     this.pushEvent({ k: 'crate', x: cr.x | 0, y: cr.y | 0, nm: who, got, gold: cr.golden ? 1 : 0 });
@@ -2854,17 +2868,19 @@ class Game {
      обычное оружие бьёт как выстрел, поле (мята/пузырь) заводит поле, молоко
      лечит, валерьяна усыпляет, кластер дробится; пулемёт вместо взрыва
      стреляет очередью в случайном направлении. Вызывается из столкновений
-     со снарядми и из взрывов (цепная реакция) */
+     со снарядми и из взрывов (цепная реакция). Содержимое ЕСТЬ ВСЕГДА:
+     _crateWeapon кидает заново потерянный индекс (пересборка снапшота) */
   crateBoom(i) {
     const cr = this.crates[i];
     this.crates.splice(i, 1); // сначала убираем — от цепных срабатываний
-    const w = WEAPONS[cr.w];
+    const wi = this._crateWeapon(cr);
+    const w = WEAPONS[wi];
     this.spawnParticles('dirt', cr.x, cr.y, 6);
     if (w && w.burst) {
-      this.sprays.push({ left: w.burst.count, t: 0, w: cr.w, x: cr.x, y: cr.y - 6, angle: rand(0, TAU) });
+      this.sprays.push({ left: w.burst.count, t: 0, w: wi, x: cr.x, y: cr.y - 6, angle: rand(0, TAU) });
       Sfx.mgShot();
     } else if (w && w.field) {
-      const fp = { kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 };
+      const fp = { kind: w.key, w: wi, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 };
       this.projectiles.push(fp);
       this.armField(fp, w);
     } else if (w && w.lava) { // лава из ящика: горящее пятно на месте
@@ -2873,14 +2889,14 @@ class Game {
       this.spawnParticles('fire', cr.x, cr.y - 4, 6);
       Sfx.boom(0.6);
     } else if (w && w.cuke) { // огурец из ящика: ложится страшилкой на землю
-      const fp = { kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, owner: 0, t: 0, st: 2, fuse: 5, grace: 0.4 };
+      const fp = { kind: w.key, w: wi, x: cr.x, y: cr.y, vx: 0, vy: 0, owner: 0, t: 0, st: 2, fuse: 5, grace: 0.4 };
       const gy = this.terrain.groundY(cr.x, cr.y, 30);
       if (gy !== null) fp.y = gy - 4;
       this.projectiles.push(fp);
       this.spawnParticles('dirt', cr.x, cr.y + 4, 5);
       Sfx.bounce();
     } else if (w) {
-      this.impactProjectile({ kind: w.key, w: cr.w, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: -1, t: 0, st: 0 }, null);
+      this.impactProjectile({ kind: w.key, w: wi, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: -1, t: 0, st: 0 }, null);
     }
     if (this.phase === 'supply') this.supplyEndT = this.supplyEndT > 0 ? Math.min(this.supplyEndT, 0.9) : 0.9;
   }
@@ -3957,7 +3973,9 @@ class Game {
       return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0, owner: a[7] | 0, fuseT: a[8] !== undefined && a[8] > 0 ? a[8] : undefined };
     });
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
-    // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру
+    // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру.
+    // Индекса содержимого в sc НЕТ (скрыто от гостя) — cr.w восстанавливает
+    // _crateWeapon при подборе/подрыве (кидает заново; золотому — секретное)
     const prevCrates = this.crates;
     this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2], mimic: !!a[3], golden: !!a[4] }));
     this.lavas = (m.lb || []).map(a => ({ x: a[0], y: a[1], turns: a[2], seed: a[3], t: 0 }));
