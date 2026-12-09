@@ -624,10 +624,17 @@ Game.prototype.drawCats = function (ctx) {
 
 Game.prototype.drawCat = function (ctx, c) {
   const t = this.time;
-  const furCol = c.team === 0 ? '#e8a24c' : '#9aa0ad';
-  const furDark = c.team === 0 ? '#c9823a' : '#767c89';
-  const bellyCol = c.team === 0 ? '#f7d9ae' : '#ccd1da';
+  let furCol = c.team === 0 ? '#e8a24c' : '#9aa0ad';
+  let furDark = c.team === 0 ? '#c9823a' : '#767c89';
+  let bellyCol = c.team === 0 ? '#f7d9ae' : '#ccd1da';
+  let eyeCol = '#2e2418'; // цвет глаз (на чёрной шерсти тёмные не читались)
+  let lidCol = '#33261a'; // цвет линий закрытых/спящих глаз
   const teamCol = c.team === 0 ? '#e05555' : '#4d8fe0';
+  /* «Имена-легенды» (skinForName в game.js): 1 — «Бегемот» (отряд чёрный,
+     глаза янтарные), 2 — «Матроскин» (серый с тёмными полосками — их рисуют
+     блоки тела и головы ниже) */
+  if (c.skin === 1) { furCol = '#33313a'; furDark = '#201e26'; bellyCol = '#4a4753'; eyeCol = '#e2a83e'; lidCol = '#a79fb5'; }
+  else if (c.skin === 2) { furCol = '#a0a6b2'; furDark = '#5f6573'; bellyCol = '#d3d8e0'; }
 
   ctx.save();
   /* отдача тяжёлого выстрела: кот дёргается назад против направления выстрела
@@ -671,6 +678,15 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.beginPath(); ctx.ellipse(0, 6, 14, 11, 0, 0, TAU); ctx.fill();
   ctx.fillStyle = bellyCol;
   ctx.beginPath(); ctx.ellipse(2, 9, 8, 6, 0, 0, TAU); ctx.fill();
+  /* «Матроскин»: тёмные полоски на спине — до лап и головы (голова сама
+     накрывает передние концы); точки лежат ВНУТРИ эллипса тела */
+  if (c.skin === 2) {
+    ctx.strokeStyle = furDark; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-9.5, 2.5); ctx.quadraticCurveTo(-9, -0.5, -7.5, -2.5);
+    ctx.moveTo(-5, 1.5); ctx.quadraticCurveTo(-4.5, -1.5, -3, -3.5);
+    ctx.stroke();
+  }
 
   // лапки
   const walking = Math.abs(c.vx) > 25 && c.onGround;
@@ -694,6 +710,16 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.moveTo(hx - 7.5, hy - 5); ctx.lineTo(hx - 8, hy - 12); ctx.lineTo(hx - 3, hy - 7.5); ctx.closePath(); ctx.fill();
   ctx.beginPath();
   ctx.moveTo(hx + 3, hy - 7.5); ctx.lineTo(hx + 6, hy - 12); ctx.lineTo(hx + 7, hy - 5.5); ctx.closePath(); ctx.fill();
+  /* «Матроскин»: три полоски на лбу между ушами (нижние концы не залезают
+     на глаза — те рисжаются ниже и всё равно перекроют) */
+  if (c.skin === 2) {
+    ctx.strokeStyle = furDark; ctx.lineWidth = 2.2; ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hx - 2.5, hy - 6.5); ctx.lineTo(hx - 2.5, hy - 4);
+    ctx.moveTo(hx + 0.5, hy - 7); ctx.lineTo(hx + 0.5, hy - 4.5);
+    ctx.moveTo(hx + 3.5, hy - 6.5); ctx.lineTo(hx + 3.5, hy - 4);
+    ctx.stroke();
+  }
 
   // Bandana команды
   ctx.fillStyle = teamCol;
@@ -709,12 +735,12 @@ Game.prototype.drawCat = function (ctx, c) {
   // глаза (спящий кот спит с закрытыми глазами; в панике/от боли/на мыле — распахнуты)
   const shock = !!(c.panic || c.hurtT > 0 || c.slipT > 0);
   if (c.blink > 0 || c.sleeping) {
-    ctx.strokeStyle = '#33261a'; ctx.lineWidth = 1.6;
+    ctx.strokeStyle = lidCol; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(hx - 6, hy - 1); ctx.lineTo(hx - 2, hy - 1); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(hx + 3, hy - 1); ctx.lineTo(hx + 7, hy - 1); ctx.stroke();
   } else {
     const er = shock ? 2.9 : 2.1;
-    ctx.fillStyle = '#2e2418';
+    ctx.fillStyle = eyeCol;
     ctx.beginPath(); ctx.ellipse(hx - 4, hy - 1.5, er, er + 0.7, 0, 0, TAU); ctx.fill();
     ctx.beginPath(); ctx.ellipse(hx + 5, hy - 1.5, er, er + 0.7, 0, 0, TAU); ctx.fill();
     ctx.fillStyle = '#fff';
