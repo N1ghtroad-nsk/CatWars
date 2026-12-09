@@ -1102,7 +1102,8 @@ const Sfx = {
      lowpass с высоким Q, частота среза которого сползает вниз (резонанс
      «тянет» гул за собой, оттого пушечный «у-у-ум», а не сухой щелчок);
      плюс саб «в грудь» и катящийся хвост раската. У тяжёлого оружия
-     поверх играет гул ствола heavyShot (он про отдачу). Разовый (~1 с);
+     поверх играет гул ствола heavyShot (он про отдачу). Громкость поднята
+     по просьбе владельца: выстрел громче взрыва (~0.29). Разовый (~1 с);
      играет симулятор в tryFire, наблюдатель MP — из флага snd='g'
      события 'shot' снапшота */
   bang() {
@@ -1114,7 +1115,7 @@ const Sfx = {
     n0.playbackRate.value = rand(0.95, 1.05);
     const f0 = this.ctx.createBiquadFilter();
     f0.type = 'bandpass'; f0.frequency.value = rand(2500, 2700); f0.Q.value = 1;
-    this._env(f0, t0, 0.003, 0.22, 0.05);
+    this._env(f0, t0, 0.003, 0.37, 0.05);
     n0.connect(f0);
     n0.start(t0); n0.stop(t0 + 0.1);
     // «бу-у-ум»: голос пушки — lowpass с высоким Q и сползающей частотой среза
@@ -1125,7 +1126,7 @@ const Sfx = {
     f1.type = 'lowpass'; f1.Q.value = 9;
     f1.frequency.setValueAtTime(rand(480, 560), t0);
     f1.frequency.exponentialRampToValueAtTime(85, t0 + 0.38);
-    this._env(f1, t0, 0.006, 0.5, 0.6);
+    this._env(f1, t0, 0.006, 0.85, 0.6);
     n1.connect(f1);
     n1.start(t0); n1.stop(t0 + 0.65);
     // саб «в грудь» — вес выстрела
@@ -1133,7 +1134,7 @@ const Sfx = {
     o.type = 'sine';
     o.frequency.setValueAtTime(rand(100, 110), t0);
     o.frequency.exponentialRampToValueAtTime(30, t0 + 0.3);
-    this._env(o, t0, 0.005, 0.35, 0.5);
+    this._env(o, t0, 0.005, 0.6, 0.5);
     o.start(t0); o.stop(t0 + 0.55);
     // хвост раската — далёкий гул, катящийся после выстрела
     const n2 = this.ctx.createBufferSource();
@@ -1143,7 +1144,7 @@ const Sfx = {
     f2.type = 'lowpass';
     f2.frequency.setValueAtTime(320, t0);
     f2.frequency.exponentialRampToValueAtTime(70, t0 + 0.85);
-    this._env(f2, t0, 0.03, 0.1, 0.95);
+    this._env(f2, t0, 0.03, 0.17, 0.95);
     n2.connect(f2);
     n2.start(t0); n2.stop(t0 + 1.0);
   },
@@ -1153,7 +1154,8 @@ const Sfx = {
      (850 Гц) в петле: раскат катится по каньону, каждый повтор тише и
      мрачнее прежнего. Хвост перед отключением плавно гаснет, а сама
      эхо-сеть отключается через ~2.9 с (тихий осциллятор-таймер — приём
-     как у _muffleBreathe), чтобы не висеть в памяти. Разовый (~1.5 с);
+     как у _muffleBreathe), чтобы не висеть в памяти. Громкость поднята
+     по просьбе владельца (как у bang — выстрел громче взрыва). Разовый (~1.5 с);
      играет симулятор в tryFire, наблюдатель MP — из флага snd='c'
      события 'shot' снапшота */
   artyShot() {
@@ -1182,7 +1184,7 @@ const Sfx = {
     f0.type = 'bandpass'; f0.frequency.value = rand(2650, 2950); f0.Q.value = 0.8;
     const g0 = this.ctx.createGain();
     g0.gain.setValueAtTime(0.0001, t0);
-    g0.gain.exponentialRampToValueAtTime(0.3, t0 + 0.002);
+    g0.gain.exponentialRampToValueAtTime(0.5, t0 + 0.002);
     g0.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.07);
     n0.connect(f0); f0.connect(g0); g0.connect(bus);
     n0.start(t0); n0.stop(t0 + 0.12);
@@ -1195,7 +1197,7 @@ const Sfx = {
     f1.frequency.exponentialRampToValueAtTime(75, t0 + 0.32);
     const g1 = this.ctx.createGain();
     g1.gain.setValueAtTime(0.0001, t0);
-    g1.gain.exponentialRampToValueAtTime(0.4, t0 + 0.005);
+    g1.gain.exponentialRampToValueAtTime(0.68, t0 + 0.005);
     g1.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.5);
     n1.connect(f1); f1.connect(g1); g1.connect(bus);
     n1.start(t0); n1.stop(t0 + 0.55);
@@ -1205,7 +1207,7 @@ const Sfx = {
     o.frequency.exponentialRampToValueAtTime(32, t0 + 0.22);
     const og = this.ctx.createGain();
     og.gain.setValueAtTime(0.0001, t0);
-    og.gain.exponentialRampToValueAtTime(0.4, t0 + 0.005);
+    og.gain.exponentialRampToValueAtTime(0.68, t0 + 0.005);
     og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
     o.connect(og); og.connect(bus);
     o.start(t0); o.stop(t0 + 0.47);
