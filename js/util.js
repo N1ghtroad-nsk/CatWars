@@ -675,6 +675,50 @@ const Sfx = {
     }
   },
 
+  /* Шуршание бегущей заводной мыши: шум через полосовой фильтр (яркое
+     скребение) с быстрым тремоло — отчётливое «цып-цып» маленьких лапок —
+     и медленным неровным качанием (несоизмеримая частота — ритм не
+     забивается в такт). Луп с guard'ом (_mouse), как bugBuzz: заводится,
+     когда на поле появилась мышь-бегун (st=1), глохнет вместе с последней;
+     сторож читает массив снарядов у ОБЕИХ сторон (st едет снапшотом),
+     по сети ничего не едет. Уровень фоновый — текстура боя, не акцент */
+  mouseRustle(on) {
+    if (!this.ensure()) return;
+    if (on && !this._mouse) {
+      const t0 = this.ctx.currentTime;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.09, t0 + 0.15);
+      g.connect(this.master);
+      const src = this.ctx.createBufferSource();
+      src.buffer = this._noise();
+      src.loop = true; // бег может тянуться дольше секундного буфера
+      src.playbackRate.value = 0.9 + Math.random() * 0.25; // у каждой мыши свой «голос»
+      const bp = this.ctx.createBiquadFilter();
+      bp.type = 'bandpass'; bp.frequency.value = 2900; bp.Q.value = 1.1;
+      src.connect(bp); bp.connect(g);
+      // цыканье лапок: быстрое тремоло — отчётливое скребение, не сплошной шорох
+      const lfo = this.ctx.createOscillator();
+      lfo.type = 'sine'; lfo.frequency.value = 17.5;
+      const lfoG = this.ctx.createGain(); lfoG.gain.value = 0.065;
+      lfo.connect(lfoG); lfoG.connect(g.gain);
+      // неровный ритм: медленное качание — текстура не «залипает» в один такт
+      const lfo2 = this.ctx.createOscillator();
+      lfo2.type = 'sine'; lfo2.frequency.value = 5.7;
+      const lfo2G = this.ctx.createGain(); lfo2G.gain.value = 0.028;
+      lfo2.connect(lfo2G); lfo2G.connect(g.gain);
+      src.start(t0); lfo.start(t0); lfo2.start(t0);
+      this._mouse = { g: g, nodes: [src, lfo, lfo2] };
+    } else if (!on && this._mouse) {
+      const t0 = this.ctx.currentTime;
+      const m = this._mouse; this._mouse = null;
+      m.g.gain.cancelScheduledValues(t0);
+      m.g.gain.setValueAtTime(Math.max(0.0002, m.g.gain.value), t0);
+      m.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
+      for (const n of m.nodes) { try { n.stop(t0 + 0.25); } catch (e) {} }
+    }
+  },
+
   /* Разрыв «Осиного гнезда»: злое жужжание роя — два расстроенных
      пилообразных осциллятора через lowpass, с быстрым тремоло громкости
      (трепет крыльев) и глиссандо высоты (рой нарастает и оседает).

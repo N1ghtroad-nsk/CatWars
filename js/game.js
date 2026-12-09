@@ -287,6 +287,7 @@ class Game {
     this._windPan = 0;    // текущая стереопанорама ветра (-1..1, куда дует)
     this._windBoost = 0;  // порыв ветра в полёте снарядов (0/1)
     this._bugBuzzOn = false; // жужжание летящего супер-жука (луп Sfx.bugBuzz)
+    this._mouseRustleOn = false; // шуршание бегущей заводной мыши (луп Sfx.mouseRustle)
     this.turnTeam = 0; this.turnIdx = 0;
     this.timer = TURN_TIME;
     this.lastIdx = [-1, -1];
@@ -396,6 +397,7 @@ class Game {
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жук прошлой партии не жужжит в новой
+    Sfx.mouseRustle(false); this._mouseRustleOn = false; // мышь прошлой партии не шуршит в новой
     this._waspSeen = 0; // счётчик ос для гудения наблюдателя — с чистого листа
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
@@ -1504,6 +1506,8 @@ class Game {
       this._updateWindSound();
       // жужжание супер-жука: пока на поле есть жук в режимном полёте (st=2)
       this._updateBugBuzz();
+      // шуршание заводной мыши: пока на поле есть мышь-бегун (st=1)
+      this._updateMouseRustle();
       // писк замедлителя мины: тик на каждую десятую отсчёта (обе стороны)
       this._updateMineBeeps();
     }
@@ -1590,6 +1594,19 @@ class Game {
     if (on === this._bugBuzzOn) return;
     this._bugBuzzOn = on;
     Sfx.bugBuzz(on);
+  }
+
+  /* Шуршание бегущей заводной мыши: как жужжание жука — читает массив
+     снарядов (st=1 приходит наблюдателю снапшотом, поэтому луп звучит у
+     обеих сторон MP и во всех режимах), вызывается из update() рядом с
+     _updateBugBuzz — по сети ничего не едет (протокол не тронут).
+     Жук исключён (w.bug — это жук, а не мышь); мышь свалилась с обрыва
+     (стала st=0) — шуршание гаснет */
+  _updateMouseRustle() {
+    const on = this.projectiles.some(p => WEAPONS[p.w] && WEAPONS[p.w].runner && !WEAPONS[p.w].bug && p.st === 1);
+    if (on === this._mouseRustleOn) return;
+    this._mouseRustleOn = on;
+    Sfx.mouseRustle(on);
   }
 
   /* Писк замедлителя мины: тик на каждую десятую отсчёта, чем ближе к
@@ -3359,6 +3376,7 @@ class Game {
     this.zapPending = null; // зарядка молнии с матча не переезжает
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
+    Sfx.mouseRustle(false); this._mouseRustleOn = false; // шуршание мыши замолкает вместе с матчем
     Sfx.holeHum(false);
     Sfx.wind(-1); this._windLvl = -1; this._windPan = 0; this._windBoost = 0; // ветер замолкает вместе с матчем
     Sfx.win();

@@ -1100,6 +1100,7 @@ function backToMenu() {
   Sfx.holeHum(false);
   Sfx.planeHum(false);
   Sfx.bugBuzz(false); game._bugBuzzOn = false; // жук прошлой партии в меню не жужжит
+  Sfx.mouseRustle(false); game._mouseRustleOn = false; // мышь прошлой партии в меню не шуршит
   Sfx.wind(-1); game._windLvl = -1; // ветер прошлой партии в меню не воет
   game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
   game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
