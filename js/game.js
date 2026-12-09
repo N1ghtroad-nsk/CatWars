@@ -26,7 +26,9 @@ const CAM_FOLLOW_T = 0.5;
 /* «Отход» после выстрела (как в оригинальной игре): окно свободной ходьбы
    открывается СРАЗУ выстрелом (openRetreat) и тикает во время полёта
    снаряда; урон по активному коту закрывает его. Ход завершается, когда
-   всё затихло (0.85 с) И отход истёк */
+   всё затихло (0.85 с) И отход истёк. Исключение — молния: у неё отсчёт
+   зарядки ZAP_DELAY, и окно отходит открывается лишь в момент разряда
+   (иначе отход срывал бы камеру с точки удара до него) */
 const RETREAT_T = 3.0;
 const WALK_SPEED = 150;
 const JUMP_VY = -430;
@@ -1075,14 +1077,16 @@ class Game {
        кучкой лавы. УДАР С ЗАДЕРЖКОЙ ZAP_DELAY (zapPending): за это время
        камера СРАЗУ центрируется на точке удара (updateCamera), наблюдателю
        ушло событие zapWarn — выстрел виден до самого разряда; ход не уходит
-       раньше удара (zapPending держит затихание) */
+       раньше удара (zapPending держит затихание). «Отход» при выстреле НЕ
+       открывается: всю зарядку активный кот неподвижен (retreatT = 0 — кот
+       и бот стоят, камера не уезжает от точки заряда); окно отходит
+       открывается в момент разряда (тикет zapPending в update) */
     if (w.zap) {
       const tgt = this.airTarget || this.fallbackAirTarget(team, c);
       this.airTarget = null;
       c.face = tgt.x >= c.x ? 1 : -1;
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
-      this.openRetreat(c);
       Sfx.morse(); // морзянка наведения — разряд бьёт через ZAP_DELAY, вызов слышен заранее
       // точка удара фиксируется СЕЙЧАС (до zapPending): и камера, и zapWarn
       // сразу несут финальные координаты — рельеф за 0.5 с зарядки не меняется
@@ -1482,7 +1486,17 @@ class Game {
         if (this.zapPending.t <= 0) {
           const z = this.zapPending;
           this.zapPending = null;
-          if (this.isSim() && z.wi !== undefined) this.lightningStrike(z.x, z.y, WEAPONS[z.wi], z.team, z.byIdx);
+          if (this.isSim() && z.wi !== undefined) {
+            /* отход молнии открывается СРАЗУ после разряда (а не выстрела):
+               пока молния заряжается, активный кот неподвижен (retreatT = 0 —
+               applyCatControl и aiThink его не зовут), камера не срывается
+               отходом с точки заряда — видно, куда пришёлся удар. Урон по
+               стрелявшему окно не открывает (damageCat и так его закрывает) */
+            const zc = this.catAt(z.team, z.byIdx);
+            const hp0 = zc ? zc.hp : 0;
+            this.lightningStrike(z.x, z.y, WEAPONS[z.wi], z.team, z.byIdx);
+            if (zc && zc.alive && zc.hp === hp0 && this.pendingOver < 0) this.openRetreat(zc);
+          }
         }
       }
       // поворот балки крутится и у гостя (превью локальное)
