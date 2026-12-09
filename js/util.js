@@ -1072,4 +1072,215 @@ const Sfx = {
     mk('triangle', 2.02, 0.35); // пронзительный обертон на октаву выше
     lfo.start(t0); lfo.stop(t0 + dur + 0.1);
   },
+
+  /* Взмах метательного оружия (рыба, клубок, мина, мышь…): короткий воздушный
+     «ф-ш» — шум через полосовой фильтр, разъезжающийся вверх и обратно с
+     мягкой нарастающей огибающей (метаемое тело рассекает воздух). Разовый
+     (~0.35 с), тише выстрела; играет симулятор в tryFire, наблюдатель MP —
+     из флага snd='w' события 'shot' снапшота (старый клиент мяв не слышит —
+     деградация мягкая) */
+  whoosh() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    src.playbackRate.value = rand(0.9, 1.1);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.Q.value = 0.9; // полоса чуть шире — шум взмаха слышен, но не спорит
+    f.frequency.setValueAtTime(rand(480, 580), t0);
+    f.frequency.exponentialRampToValueAtTime(rand(1250, 1550), t0 + 0.09); // свист проходит мимо уха
+    f.frequency.exponentialRampToValueAtTime(rand(400, 480), t0 + 0.3);    // и затихает
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.34, t0 + 0.06);   // мягкая атака — «разгон»
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.32);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t0); src.stop(t0 + 0.35);
+  },
+
+  /* Хлопок гаубицы (базука, рыбомёт): резонансный «бу-у-ум» — шум через
+     lowpass с высоким Q, частота среза которого сползает вниз (резонанс
+     «тянет» гул за собой, оттого пушечный «у-у-ум», а не сухой щелчок);
+     плюс саб «в грудь» и катящийся хвост раската. У тяжёлого оружия
+     поверх играет гул ствола heavyShot (он про отдачу). Разовый (~1 с);
+     играет симулятор в tryFire, наблюдатель MP — из флага snd='g'
+     события 'shot' снапшота */
+  bang() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    // острота выстрела: короткий треск
+    const n0 = this.ctx.createBufferSource();
+    n0.buffer = this._noise();
+    n0.playbackRate.value = rand(0.95, 1.05);
+    const f0 = this.ctx.createBiquadFilter();
+    f0.type = 'bandpass'; f0.frequency.value = rand(2500, 2700); f0.Q.value = 1;
+    this._env(f0, t0, 0.003, 0.22, 0.05);
+    n0.connect(f0);
+    n0.start(t0); n0.stop(t0 + 0.1);
+    // «бу-у-ум»: голос пушки — lowpass с высоким Q и сползающей частотой среза
+    const n1 = this.ctx.createBufferSource();
+    n1.buffer = this._noise();
+    n1.playbackRate.value = rand(0.9, 1.05);
+    const f1 = this.ctx.createBiquadFilter();
+    f1.type = 'lowpass'; f1.Q.value = 9;
+    f1.frequency.setValueAtTime(rand(480, 560), t0);
+    f1.frequency.exponentialRampToValueAtTime(85, t0 + 0.38);
+    this._env(f1, t0, 0.006, 0.5, 0.6);
+    n1.connect(f1);
+    n1.start(t0); n1.stop(t0 + 0.65);
+    // саб «в грудь» — вес выстрела
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(rand(100, 110), t0);
+    o.frequency.exponentialRampToValueAtTime(30, t0 + 0.3);
+    this._env(o, t0, 0.005, 0.35, 0.5);
+    o.start(t0); o.stop(t0 + 0.55);
+    // хвост раската — далёкий гул, катящийся после выстрела
+    const n2 = this.ctx.createBufferSource();
+    n2.buffer = this._noise();
+    n2.playbackRate.value = 0.5;
+    const f2 = this.ctx.createBiquadFilter();
+    f2.type = 'lowpass';
+    f2.frequency.setValueAtTime(320, t0);
+    f2.frequency.exponentialRampToValueAtTime(70, t0 + 0.85);
+    this._env(f2, t0, 0.03, 0.1, 0.95);
+    n2.connect(f2);
+    n2.start(t0); n2.stop(t0 + 1.0);
+  },
+
+  /* Раскат артобстрела: ядро гаубичного хлопка + ЭХО — сухой звук уходит
+     в DelayNode (115 мс) с обратной связью 0.42 и темнеющим lowpass
+     (850 Гц) в петле: раскат катится по каньону, каждый повтор тише и
+     мрачнее прежнего. Хвост перед отключением плавно гаснет, а сама
+     эхо-сеть отключается через ~2.9 с (тихий осциллятор-таймер — приём
+     как у _muffleBreathe), чтобы не висеть в памяти. Разовый (~1.5 с);
+     играет симулятор в tryFire, наблюдатель MP — из флага snd='c'
+     события 'shot' снапшота */
+  artyShot() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const bus = this.ctx.createGain();
+    bus.connect(this.master);
+    // эхо-сеть: delay → lowpass → обратная связь → delay (петля), мокрый сигнал — на мастер
+    const dl = this.ctx.createDelay(1.0);
+    dl.delayTime.value = 0.115;
+    const fbF = this.ctx.createBiquadFilter();
+    fbF.type = 'lowpass'; fbF.frequency.value = 850; fbF.Q.value = 0.7;
+    const fb = this.ctx.createGain();
+    fb.gain.value = 0.42;
+    bus.connect(dl);
+    dl.connect(fbF); fbF.connect(fb); fb.connect(dl);
+    const wet = this.ctx.createGain();
+    wet.gain.value = 0.5;
+    wet.gain.setTargetAtTime(0, t0 + 1.6, 0.2); // хвост плавно в ноль до отключения
+    dl.connect(wet); wet.connect(this.master);
+    // ядро — в шину (эхо повторяет и сухое, и мокрое)
+    const n0 = this.ctx.createBufferSource();
+    n0.buffer = this._noise();
+    n0.playbackRate.value = rand(0.95, 1.05);
+    const f0 = this.ctx.createBiquadFilter();
+    f0.type = 'bandpass'; f0.frequency.value = rand(2650, 2950); f0.Q.value = 0.8;
+    const g0 = this.ctx.createGain();
+    g0.gain.setValueAtTime(0.0001, t0);
+    g0.gain.exponentialRampToValueAtTime(0.3, t0 + 0.002);
+    g0.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.07);
+    n0.connect(f0); f0.connect(g0); g0.connect(bus);
+    n0.start(t0); n0.stop(t0 + 0.12);
+    const n1 = this.ctx.createBufferSource();
+    n1.buffer = this._noise();
+    n1.playbackRate.value = rand(0.9, 1.05);
+    const f1 = this.ctx.createBiquadFilter();
+    f1.type = 'lowpass'; f1.Q.value = 7;
+    f1.frequency.setValueAtTime(rand(450, 520), t0);
+    f1.frequency.exponentialRampToValueAtTime(75, t0 + 0.32);
+    const g1 = this.ctx.createGain();
+    g1.gain.setValueAtTime(0.0001, t0);
+    g1.gain.exponentialRampToValueAtTime(0.4, t0 + 0.005);
+    g1.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.5);
+    n1.connect(f1); f1.connect(g1); g1.connect(bus);
+    n1.start(t0); n1.stop(t0 + 0.55);
+    const o = this.ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(rand(115, 125), t0);
+    o.frequency.exponentialRampToValueAtTime(32, t0 + 0.22);
+    const og = this.ctx.createGain();
+    og.gain.setValueAtTime(0.0001, t0);
+    og.gain.exponentialRampToValueAtTime(0.4, t0 + 0.005);
+    og.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.42);
+    o.connect(og); og.connect(bus);
+    o.start(t0); o.stop(t0 + 0.47);
+    // эхо-сеть отключить, когда раскат уже умер (иначе петля висит в памяти);
+    // start раньше stop — иначе InvalidStateError
+    const kill = this.ctx.createOscillator();
+    kill.start(t0);
+    kill.stop(t0 + 2.9);
+    kill.onended = () => {
+      try { dl.disconnect(); fbF.disconnect(); fb.disconnect(); wet.disconnect(); } catch (e) { /* уже отключена — не страшно */ }
+    };
+  },
+
+  /* Морзянка вызова авиаудара: радиопосылка «SOS» (…---…) точками и тире —
+     узнаваемый сигнал наведения. Тон ~740 Гц через lowpass — «радийный»
+     тембр без пилы; точка 0.055 с, тире ×3, пауза внутри буквы — точка,
+     между буквами — двойная (~1.4 с). Играет авиаудар/лавовый удар/молния/
+     Котаклизм: симулятор в tryFire, наблюдатель MP — из флага snd='m'
+     события 'shot' снапшота */
+  morse() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const D = 0.055; // длительность точки
+    // SOS: три точки, три тире, три точки; 0 — пауза между буквами
+    const seq = [D, D, D, 0, D * 3, D * 3, D * 3, 0, D, D, D];
+    let t = t0;
+    for (const el of seq) {
+      if (!el) { t += D * 2; continue; } // между буквами — длиннее, чем внутри
+      const o = this.ctx.createOscillator();
+      o.type = 'square';
+      o.frequency.value = 740;
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 1500;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.17, t + 0.008);
+      g.gain.setValueAtTime(0.17, t + el - 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + el);
+      o.connect(f); f.connect(g); g.connect(this.master);
+      o.start(t); o.stop(t + el + 0.02);
+      t += el + D; // внутри буквы — пауза в одну точку
+    }
+  },
+
+  /* Фанфары взлёта супер-жука: горновая «ту-ту-ДУ!» — две короткие ноты и
+     длинная с вибрато, квинта сверху приглушённо — «медь» звучит шире.
+     Треугольник+пила через lowpass — без резкости. Разовые (~0.8 с);
+     играет симулятор в launchBug, наблюдатель MP — из события 'bugFly' */
+  fanfare() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const note = (fr, st, dur, vol, vib) => {
+      const o = this.ctx.createOscillator();
+      o.type = 'sawtooth';
+      o.frequency.setValueAtTime(fr, st);
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'lowpass'; f.frequency.value = 2400; f.Q.value = 0.7;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, st);
+      g.gain.exponentialRampToValueAtTime(vol, st + 0.018);
+      g.gain.setValueAtTime(vol, st + dur - 0.07);
+      g.gain.exponentialRampToValueAtTime(0.0001, st + dur);
+      o.connect(f); f.connect(g); g.connect(this.master);
+      if (vib) { // вибрато на длинной ноте — «живая» медь
+        const lfo = this.ctx.createOscillator();
+        lfo.type = 'sine'; lfo.frequency.value = 6.5;
+        const lg = this.ctx.createGain(); lg.gain.value = 8;
+        lfo.connect(lg); lg.connect(o.frequency);
+        lfo.start(st); lfo.stop(st + dur + 0.05);
+      }
+      o.start(st); o.stop(st + dur + 0.05);
+    };
+    note(523, t0, 0.11, 0.2, 0);        // ту  (C5)
+    note(523, t0 + 0.13, 0.11, 0.2, 0); // ту  (C5)
+    note(784, t0 + 0.27, 0.5, 0.22, 1); // ДУ! (G5, с вибрато)
+    note(1046, t0 + 0.27, 0.5, 0.07, 1); // квинта сверху — размах
+  },
 };

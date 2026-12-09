@@ -1032,7 +1032,8 @@ class Game {
       this.aim.charging = false; this.aim.power = 0;
       this.openRetreat(c);
       Sfx.planeHum(true);
-      this.pushEvent({ k: 'shot', team });
+      Sfx.morse(); // морзянка наведения — радиоконтакт поверх гула двигателя
+      this.pushEvent({ k: 'shot', team, snd: 'm' });
       return true;
     }
     /* лазерная указка: снаряда нет — включается фаза 'pointer' с точкой-
@@ -1080,11 +1081,12 @@ class Game {
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
       this.openRetreat(c);
+      Sfx.morse(); // морзянка наведения — разряд бьёт через ZAP_DELAY, вызов слышен заранее
       // точка удара фиксируется СЕЙЧАС (до zapPending): и камера, и zapWarn
       // сразу несут финальные координаты — рельеф за 0.5 с зарядки не меняется
       const sp = this.zapStrikePoint(tgt.x, tgt.y, w.radius);
       this.zapPending = { x: sp.x, y: sp.y, team, byIdx: c.idx, wi: weaponIdx, t: ZAP_DELAY };
-      this.pushEvent({ k: 'shot', team });
+      this.pushEvent({ k: 'shot', team, snd: 'm' });
       this.pushEvent({ k: 'zapWarn', x: sp.x | 0, y: sp.y | 0 });
       return true;
     }
@@ -1097,7 +1099,10 @@ class Game {
       this.aim.charging = false; this.aim.power = 0;
       this.teleportCat(c, tgt.x, tgt.y);
       this.openRetreat(c); // флоатер — уже в точке телепорта
-      this.pushEvent({ k: 'shot', team });
+      // snd='t' — своего звука выстрела нет: телепорт озвучен событием 'tp'
+      // (у симулятора — teleportCat, у наблюдателя — applySnapshot); старый
+      // клиент поле проигнорирует и услышит привычное «мяу» (как раньше)
+      this.pushEvent({ k: 'shot', team, snd: 't' });
       return true;
     }
     /* КОТАКЛИЗМ (секретное оружие): с неба падает метеорит в точку прицела
@@ -1115,11 +1120,12 @@ class Game {
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
       this.openRetreat(c);
+      Sfx.morse(); // морзянка вызова — поверх свиста падения метеорита (dropMeteor)
       this.dropMeteor(tgt.x, tgt.y, weaponIdx, team, c.idx);
       // счётчик применённого секрета (финальный экран и сводка паузы): растёт
       // у симулятора здесь, у наблюдателя — из флага mt события 'shot'
       this.stats.secrets[team]++;
-      this.pushEvent({ k: 'shot', team, mt: 1 });
+      this.pushEvent({ k: 'shot', team, mt: 1, snd: 'm' });
       return true;
     }
 
@@ -1175,11 +1181,20 @@ class Game {
     // ствола и отдача (кота дёргает назад; чистый визуал, физику не трогает)
     this.spawnMuzzleFx(mx, my, angle, heavy);
     if (heavy) { c.recoilT = RECOIL_T; c.recoilA = angle; Sfx.heavyShot(); }
-    Sfx.meow(1.35, 0.16, 0.14); // «п-фр!»
+    /* звук выстрела по типу оружия: базука/рыбомёт (общий флаг bazooka) —
+       гаубичный хлопок; артобстрел (флаг arty) — раскат пушки с эхом;
+       метательное оружие — взмах. У бумеранга свой свист броска
+       (Sfx.boomerang, флаг bm события) — общего звука нет, чтобы не было
+       двух взмахов подряд */
+    const snd = w.bazooka ? (w.arty ? 'c' : 'g') : (w.boomerang ? 'b' : 'w');
+    if (snd === 'g') Sfx.bang();
+    else if (snd === 'c') Sfx.artyShot();
+    else if (snd === 'w') Sfx.whoosh();
     if (w.boomerang) Sfx.boomerang(); // свист броска (наблюдатель слышит его из флага bm события 'shot')
-    // событие для наблюдателя расширено координатами дула и флагом тяжести
-    // (старый клиент лишние поля проигнорирует; старый формат — guard в applySnapshot)
-    this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: heavy ? 1 : 0, bm: w.boomerang ? 1 : 0 });
+    // событие для наблюдателя расширено координатами дула, флагом тяжести и
+    // звуком выстрела (старый клиент лишние поля проигнорирует; старый формат
+    // — guard в applySnapshot: без snd он слышит «мяу», как раньше)
+    this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: heavy ? 1 : 0, bm: w.boomerang ? 1 : 0, snd });
     return true;
   }
 
@@ -2620,7 +2635,7 @@ class Game {
        жуком: кот бежит — камера на коте, отпустил — на жуке) */
     this.retreatT = 0;
     this.spawnParticles('puff', p.x, p.y, 4);
-    Sfx.whistle(0.5);
+    Sfx.fanfare(); // «ту-ту-ДУ!» — взлёт жука торжественный (наблюдатель слышит из события bugFly)
     this.toast('Супер-жук в полёте — поворот A/D или ◀▶');
     this.pushEvent({ k: 'bugFly' });
   }
@@ -4204,14 +4219,26 @@ class Game {
       } else if (e.k === 'shot') {
         // выстрел снарядом (новый формат события): вспышка у дула, у тяжёлого —
         // низкий гул и отдача у стрелявшего; старый симулятор шлёт без координат.
-        // Флаг mt (метод «Котаклизм»): вместо «мяу» — свист падающего метеорита;
-        // наблюдатель считает применение секрета отсюда (симулятор — в tryFire,
+        // Звук выстрела — по флагу snd: 'w' — взмах метаемого, 'g' — гаубичный
+        // хлопок, 'c' — раскат артобстрела с эхом, 'm' — морзянка вызова
+        // авиаудара, 't' — телепорт (тихо, звук из события 'tp'), 'b' — у
+        // бумеранга свой свист (флаг bm). Старый симулятор snd не шлёт:
+        // Котаклизм (mt) — свист падения, остальное — «мяу» (как раньше).
+        // Флаг mt также считает применение секрета (симулятор — в tryFire,
         // свои события наблюдатель не применяет — двойного счёта нет)
-        if (e.mt) {
-          Sfx.whistle(1.25);
-          this.stats.secrets[e.team]++;
-        } else Sfx.meow(1.35, 0.16, 0.14);
-        if (e.bm) Sfx.boomerang(); // рыбный бумеранг: свист поверх «п-фр!» (старый симулятор флаг не шлёт)
+        if (e.mt) Sfx.whistle(1.25); // свист метеорита — у обеих сторон (у симулятора его играет dropMeteor)
+        if (e.snd === 'g') Sfx.bang();
+        else if (e.snd === 'c') Sfx.artyShot();
+        else if (e.snd === 'm') Sfx.morse();
+        else if (e.snd === 'w') Sfx.whoosh();
+        /* «мяу» — самый старый звук выстрела; больше не играет там, где у
+           оружия уже есть свой: бумеранг (флаг bm), динамит (флаг dy — у
+           симулятора только шипение фитиля), телепорт (snd='t' — событие 'tp'
+           озвучено отдельно). Старый симулятор этих флагов snd не шлёт —
+           там «мяу» остаётся, как раньше */
+        else if (!e.mt && !e.dy && e.snd !== 'b' && e.snd !== 't') Sfx.meow(1.35, 0.16, 0.14);
+        if (e.mt) this.stats.secrets[e.team]++;
+        if (e.bm) Sfx.boomerang(); // рыбный бумеранг: свист броска (старый симулятор флаг не шлёт)
         if (e.dy) Sfx.hiss(); // динамит: фитиль зашипел (старый симулятор флаг не шлёт)
         if (e.x !== undefined) {
           this.spawnMuzzleFx(e.x, e.y, e.a || 0, !!e.hv);
@@ -4230,6 +4257,7 @@ class Game {
         // симулятор его не шлёт — обычный тост, совместимость в обе стороны)
         this.toast(e.g ? 'Приземлился ЗОЛОТОЙ ящик — что внутри?' : 'Ящик с патронами приземлился!');
       } else if (e.k === 'bugFly') {
+        Sfx.fanfare(); // «ту-ту-ДУ!» — взлёт жука слышен и наблюдателю
         this.toast('Супер-жук в полёте — A/D поворот');
       } else if (e.k === 'crate') { // ящик подобран: эффекты, тост и анимация сундука гостю
         this.spawnParticles('puff', e.x, e.y, 8);

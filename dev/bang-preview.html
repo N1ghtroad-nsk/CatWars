@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Хлопок артиллерии — прослушка пяти вариантов</title>
+<style>
+  body {
+    margin: 0; padding: 28px 20px; min-height: 100vh; box-sizing: border-box;
+    background: radial-gradient(1200px 700px at 50% -10%, #2a2438, #17141f 60%);
+    color: #efe9dc; font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  h1 { margin: 0 0 6px; font-size: 26px; text-align: center; }
+  .sub { margin: 0 auto 22px; max-width: 640px; text-align: center; color: #b9b0a2; font-size: 14px; }
+  .sub code { color: #ffd98a; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; max-width: 860px; margin: 0 auto 16px; }
+  button {
+    font: inherit; color: inherit; cursor: pointer; text-align: left;
+    background: linear-gradient(180deg, #3a3350, #2c2740);
+    border: 1px solid #565073; border-radius: 12px; padding: 12px 14px;
+    transition: transform 0.06s, border-color 0.15s, box-shadow 0.15s;
+  }
+  button:hover { border-color: #8f86c2; }
+  button:active, button.on { transform: scale(0.98); border-color: #ffd98a; box-shadow: 0 0 18px rgba(255, 217, 138, 0.25); }
+  button b { display: block; font-size: 16px; margin-bottom: 3px; }
+  button span { display: block; font-size: 12.5px; color: #b9b0a2; }
+  button em { display: block; font-style: normal; font-size: 11px; color: #7f7896; margin-top: 4px; }
+  button.ref { background: linear-gradient(180deg, #33313a, #28262e); border-color: #4c4a55; }
+  #all {
+    display: block; margin: 0 auto 10px; text-align: center; font-size: 15px;
+    background: linear-gradient(180deg, #6b4f2a, #55401f); border-color: #a3803f;
+  }
+  #all:hover { border-color: #ffd98a; }
+  .hint { text-align: center; color: #7f7896; font-size: 12.5px; margin: 8px 0 0; }
+  .err { color: #ff8f8f; }
+</style>
+</head>
+<body>
+<h1>💥 Хлопок артиллерии — пять вариантов</h1>
+<p class="sub">Нажми на кнопку, чтобы послушать. Победителя перенесём в <code>Sfx.bang()</code> игры.
+Все варианты синтезируются тем же WebAudio, что и бой, — уровни как в игре (master 0.5).</p>
+
+<div class="grid">
+  <button data-v="v1"><b>1. Гаубица</b><span>резонансный сползающий «бу-у-ум» + катящийся хвост</span><em data-peak=""></em></button>
+  <button data-v="v2"><b>2. Корабельная</b><span>мощный двойной залп + глубокий раскат</span><em data-peak=""></em></button>
+  <button data-v="v3"><b>3. Ущелье</b><span>пушка с катящимся эхом — раскат по каньону</span><em data-peak=""></em></button>
+  <button data-v="v4"><b>4. Мина</b><span>грузинский «вумп» в грудь — тяжёлый спуск тона</span><em data-peak=""></em></button>
+  <button data-v="v5"><b>5. Фэнтези-пушка</b><span>звенящий резонанс «боин-у-у-ум» + хвост</span><em data-peak=""></em></button>
+  <button data-v="cur" class="ref"><b>Текущий</b><span>для сравнения — что сейчас в игре</span><em data-peak=""></em></button>
+</div>
+
+<button id="all">▶ Проиграть все по очереди (с паузами)</button>
+<p class="hint">Клавиши: <b>1–5</b> — варианты, <b>0</b> — текущий, <b>Enter</b> — всё по очереди.</p>
+
+<script>
+'use strict';
+
+/* ======================= синтез =======================
+   Каждая версия — функция (ctx, out): создаёт узлы и планирует их на
+   out (мастер-гейн 0.5, как в игре). Случайные разбросы частот и
+   playbackRate — как в боевом Sfx, чтобы залпы не звучали одинаково. */
+
+const rand = (a, b) => a + Math.random() * (b - a);
+
+let _noiseBuf = null;
+function noise(ctx) {
+  if (!_noiseBuf || _noiseBuf.sampleRate !== ctx.sampleRate) {
+    const len = ctx.sampleRate * 2;
+    _noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = _noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const s = ctx.createBufferSource();
+  s.buffer = _noiseBuf;
+  return s;
+}
+
+// огибающая: тишина → пик за a секунд → спад к dur (как Sfx._env в игре)
+function env(ctx, t0, a, peak, dur) {
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak), t0 + a);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  return g;
+}
+
+// щелчок/треск: шум через полосовой (или верхний) фильтр
+function crack(ctx, out, t0, o) {
+  const n = noise(ctx);
+  n.playbackRate.value = rand(0.95, 1.05);
+  const f = ctx.createBiquadFilter();
+  f.type = o.hp ? 'highpass' : 'bandpass';
+  f.frequency.value = o.f * rand(0.95, 1.05);
+  f.Q.value = o.q || 1;
+  const g = env(ctx, t0, o.a, o.peak, o.d);
+  n.connect(f); f.connect(g); g.connect(out);
+  n.start(t0); n.stop(t0 + o.d + 0.05);
+}
+
+// тональный слой: осциллятор со сползающей вниз частотой
+function tone(ctx, out, t0, o) {
+  const osc = ctx.createOscillator();
+  osc.type = o.type || 'sine';
+  osc.frequency.setValueAtTime(o.f0 * rand(0.96, 1.04), t0);
+  osc.frequency.exponentialRampToValueAtTime(o.f1, t0 + o.t);
+  const g = env(ctx, t0, o.a, o.peak, o.d);
+  osc.connect(g); g.connect(out);
+  osc.start(t0); osc.stop(t0 + o.d + 0.05);
+}
+
+// хвост: гул раската — шум через lowpass, долго затихающий
+function rumble(ctx, out, t0, o) {
+  const n = noise(ctx);
+  n.playbackRate.value = o.rate || 0.5;
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass';
+  lp.frequency.setValueAtTime(o.f0, t0);
+  lp.frequency.exponentialRampToValueAtTime(o.f1, t0 + o.t);
+  const g = env(ctx, t0, o.a, o.peak, o.d);
+  n.connect(lp); lp.connect(g); g.connect(out);
+  n.start(t0); n.stop(t0 + o.d + 0.05);
+}
+
+/* 1. ГАУБИЦА — резонансный «бу-у-ум»: lowpass с высоким Q, частота среза
+   сползает вниз (резонанс «тянет» тон за собой) + саб + катящийся хвост */
+function v1(ctx, out) {
+  const t0 = ctx.currentTime + 0.02;
+  crack(ctx, out, t0, { f: 2600, q: 1.0, peak: 0.22, a: 0.003, d: 0.05 });
+  const n = noise(ctx);
+  n.playbackRate.value = rand(0.9, 1.05);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.Q.value = 9;               // высокий Q — звонкий резонанс
+  lp.frequency.setValueAtTime(rand(480, 560), t0);
+  lp.frequency.exponentialRampToValueAtTime(85, t0 + 0.38);
+  const g = env(ctx, t0, 0.006, 0.5, 0.6);
+  n.connect(lp); lp.connect(g); g.connect(out);
+  n.start(t0); n.stop(t0 + 0.65);
+  tone(ctx, out, t0, { f0: 105, f1: 30, t: 0.3, peak: 0.35, a: 0.005, d: 0.5 });
+  rumble(ctx, out, t0, { f0: 320, f1: 70, t: 0.85, peak: 0.1, a: 0.03, d: 0.95 });
+}
+
+/* 2. КОРАБЕЛЬНАЯ — мощная и частая: широкий треск + быстрый глубокий удар +
+   второй «шлепок» взрыва через 45 мс (двойной топот дульного залпа) */
+function v2(ctx, out) {
+  const t0 = ctx.currentTime + 0.02;
+  crack(ctx, out, t0, { f: 3200, q: 0.7, peak: 0.35, a: 0.002, d: 0.09 });
+  tone(ctx, out, t0, { f0: 135, f1: 38, t: 0.1, peak: 0.42, a: 0.003, d: 0.28 });
+  const n = noise(ctx);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.Q.value = 6;
+  lp.frequency.setValueAtTime(rand(380, 450), t0 + 0.04);
+  lp.frequency.exponentialRampToValueAtTime(70, t0 + 0.4);
+  const g = env(ctx, t0 + 0.04, 0.008, 0.32, 0.5);
+  n.connect(lp); lp.connect(g); g.connect(out);
+  n.start(t0 + 0.04); n.stop(t0 + 0.55);
+  crack(ctx, out, t0 + 0.045, { f: 900, q: 1.6, peak: 0.18, a: 0.003, d: 0.09 });
+  rumble(ctx, out, t0, { f0: 240, f1: 60, t: 0.5, peak: 0.08, a: 0.02, d: 0.55 });
+}
+
+/* 3. УЩЕЛЬЕ — пушка с катящимся эхом: сухое ядро уходит в DelayNode с
+   обратной связью и темнеющим фильтром — раскат повторяется и глохнет */
+function v3(ctx, out) {
+  const t0 = ctx.currentTime + 0.02;
+  const bus = ctx.createGain();
+  bus.connect(out);
+  // эхо-сеть: delay 115 мс, обратная связь 0.42, в петле lowpass 850 Гц —
+  // каждый повтор тише и темнее предыдущего
+  const dl = ctx.createDelay(1.0);
+  dl.delayTime.value = 0.115;
+  const fb = ctx.createGain();
+  fb.gain.value = 0.42;
+  const fbF = ctx.createBiquadFilter();
+  fbF.type = 'lowpass'; fbF.frequency.value = 850; fbF.Q.value = 0.7;
+  bus.connect(dl);
+  dl.connect(fbF); fbF.connect(fb); fb.connect(dl);
+  const wet = ctx.createGain();
+  wet.gain.value = 0.5;
+  dl.connect(wet); wet.connect(out);
+  // ядро — компактный, но полный хлопок
+  crack(ctx, bus, t0, { f: 2800, q: 0.8, peak: 0.3, a: 0.002, d: 0.07 });
+  tone(ctx, bus, t0, { f0: 120, f1: 32, t: 0.22, peak: 0.4, a: 0.005, d: 0.42 });
+  const n = noise(ctx);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.Q.value = 7;
+  lp.frequency.setValueAtTime(rand(450, 520), t0);
+  lp.frequency.exponentialRampToValueAtTime(75, t0 + 0.32);
+  const g = env(ctx, t0, 0.005, 0.4, 0.5);
+  n.connect(lp); lp.connect(g); g.connect(bus);
+  n.start(t0); n.stop(t0 + 0.55);
+}
+
+/* 4. МИНА — грузинский «вумп» в грудь: глубокий тон с долгим спуском —
+   звезда варианта; треск приглушён (мина не «щелкает», а «toh») */
+function v4(ctx, out) {
+  const t0 = ctx.currentTime + 0.02;
+  tone(ctx, out, t0, { f0: 165, f1: 26, t: 0.28, peak: 0.5, a: 0.008, d: 0.6 });
+  const n = noise(ctx);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.Q.value = 3.5;
+  lp.frequency.setValueAtTime(rand(550, 650), t0);
+  lp.frequency.exponentialRampToValueAtTime(110, t0 + 0.22);
+  const g = env(ctx, t0, 0.006, 0.26, 0.35);
+  n.connect(lp); lp.connect(g); g.connect(out);
+  n.start(t0); n.stop(t0 + 0.4);
+  crack(ctx, out, t0, { f: 1700, q: 0.9, peak: 0.13, a: 0.003, d: 0.045 });
+  rumble(ctx, out, t0, { f0: 420, f1: 90, t: 0.6, peak: 0.07, a: 0.025, d: 0.65 });
+}
+
+/* 5. ФЭНТЕЗИ-ПУШКА — самый сочный: узкополосный резонанс (bandpass Q=12)
+   съезжает вниз и «звенит» боин-у-у-ум + верхний треск + саб + хвост */
+function v5(ctx, out) {
+  const t0 = ctx.currentTime + 0.02;
+  crack(ctx, out, t0, { hp: true, f: 1600, peak: 0.16, a: 0.002, d: 0.05 });
+  const n = noise(ctx);
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass'; bp.Q.value = 12;               // узкий резонанс — «звенящий» съезд
+  bp.frequency.setValueAtTime(rand(850, 1000), t0);
+  bp.frequency.exponentialRampToValueAtTime(110, t0 + 0.42);
+  const g = env(ctx, t0, 0.004, 0.4, 0.55);
+  n.connect(bp); bp.connect(g); g.connect(out);
+  n.start(t0); n.stop(t0 + 0.6);
+  tone(ctx, out, t0, { f0: 95, f1: 28, t: 0.32, peak: 0.4, a: 0.005, d: 0.55 });
+  const n2 = noise(ctx);
+  n2.playbackRate.value = 0.8;
+  const lp2 = ctx.createBiquadFilter();
+  lp2.type = 'lowpass'; lp2.Q.value = 4;
+  lp2.frequency.setValueAtTime(rand(700, 800), t0);
+  lp2.frequency.exponentialRampToValueAtTime(140, t0 + 0.18);
+  const g2 = env(ctx, t0, 0.005, 0.18, 0.25);
+  n2.connect(lp2); lp2.connect(g2); g2.connect(out);
+  n2.start(t0); n2.stop(t0 + 0.3);
+  rumble(ctx, out, t0, { f0: 280, f1: 60, t: 0.8, peak: 0.09, a: 0.03, d: 0.9 });
+}
+
+/* Текущий хлопок из игры (Sfx.bang) — теперь это и есть гаубица (вариант 1):
+   кнопку оставили для честного сравнения «витрина vs игра» */
+function cur(ctx, out) {
+  v1(ctx, out);
+}
+
+const VARIANTS = { v1, v2, v3, v4, v5, cur };
+
+/* ======================= воспроизведение ======================= */
+
+let AC = null, master = null;
+function audio() {
+  if (!AC) {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain();
+    master.gain.value = 0.5; // как мастер-шина игры
+    master.connect(AC.destination);
+  }
+  if (AC.state === 'suspended') AC.resume();
+  return AC;
+}
+
+function play(key) {
+  const ctx = audio();
+  VARIANTS[key](ctx, master);
+}
+
+function flash(key) {
+  const btn = document.querySelector('button[data-v="' + key + '"]');
+  if (!btn) return;
+  btn.classList.add('on');
+  setTimeout(() => btn.classList.remove('on'), 450);
+}
+
+function playAll() {
+  const order = ['v1', 'v2', 'v3', 'v4', 'v5', 'cur'];
+  let i = 0;
+  (function next() {
+    if (i >= order.length) return;
+    play(order[i]); flash(order[i]);
+    i++;
+    setTimeout(next, 1500);
+  })();
+}
+
+document.querySelectorAll('button[data-v]').forEach(btn => {
+  btn.addEventListener('click', () => { play(btn.dataset.v); flash(btn.dataset.v); });
+});
+document.getElementById('all').addEventListener('click', playAll);
+document.addEventListener('keydown', e => {
+  if (e.key >= '1' && e.key <= '5') { const k = 'v' + e.key; play(k); flash(k); }
+  else if (e.key === '0') { play('cur'); flash('cur'); }
+  else if (e.key === 'Enter') playAll();
+});
+
+/* ======================= тихая offline-проверка =======================
+   При загрузке рендерим каждый вариант в OfflineAudioContext (без звука в
+   колонки) и показываем пиковый уровень — заодно ловим ошибки синтеза. */
+(async function verify() {
+  for (const key of Object.keys(VARIANTS)) {
+    const em = document.querySelector('button[data-v="' + key + '"] em');
+    try {
+      const dur = key === 'v3' ? 2.5 : 1.6;
+      const oc = new OfflineAudioContext(1, Math.ceil(44100 * dur), 44100);
+      const m = oc.createGain();
+      m.gain.value = 0.5;
+      m.connect(oc.destination);
+      VARIANTS[key](oc, m);
+      const buf = await oc.startRendering();
+      const d = buf.getChannelData(0);
+      let peak = 0;
+      for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
+      if (em) em.textContent = 'пик ' + peak.toFixed(2);
+      if (peak > 0.65 && em) { em.textContent += ' — громко!'; em.classList.add('err'); }
+    } catch (e) {
+      if (em) { em.textContent = 'ошибка: ' + e; em.classList.add('err'); }
+    }
+  }
+})();
+</script>
+</body>
+</html>
