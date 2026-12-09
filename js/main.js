@@ -1409,7 +1409,13 @@ function updateAimFromPointer(e) {
   if (!c || !c.alive) return;
   const w = toWorld(e);
   const dx = w.x - c.x, dy = w.y - (c.y - 4);
-  if (dx * dx + dy * dy > 36) game.aim.angle = Math.atan2(dy, dx);
+  if (dx * dx + dy * dy > 36) {
+    let ang = Math.atan2(dy, dx);
+    /* миномётный тип (fixedPow — рыбомёт/артобстрел): превью-угол тоже в
+       конусе ВВЕРХ ±45° от вертикали, чтобы стрелка не обещала невозможного */
+    if (WEAPONS[game.selectedWeapon].fixedPow) ang = clampArcAngle(ang);
+    game.aim.angle = ang;
+  }
 }
 
 function clampAimPoint(w) {
@@ -1497,7 +1503,7 @@ canvas.addEventListener('pointerdown', e => {
      — это прокрутка камеры, а не заряд; взвод снимается этим нажатием */
   if (isTouchPtr(e)) {
     const wsel = WEAPONS[game.selectedWeapon];
-    const tapWeapon = !!(wsel.swap || wsel.build || wsel.pointer);
+    const tapWeapon = !!(wsel.swap || wsel.build || wsel.pointer || wsel.fixedPow);
     if (!tapWeapon && performance.now() >= tapArmedUntil) {
       touchGest = { x: e.clientX, y: e.clientY, t: performance.now(), mode: 'pan' };
       return;
@@ -1559,6 +1565,22 @@ canvas.addEventListener('pointerdown', e => {
         s: 'i', k: 'fire',
         a: +(game.aim.angle * 180 / Math.PI).toFixed(1), pw: 50,
         w: game.selectedWeapon, tg: [Math.round(wpt.x), Math.round(wpt.y)],
+      });
+    }
+    return;
+  }
+  /* РЫБОМЁТ: выстрел по нажатию — сила не регулируется (всегда максимум:
+     minV = maxV в таблице), набор силы не нужен, как у указки. Гость без
+     жетона шлёт угол хосту (pw:100 — на стороне хоста скорость от силы всё
+     равно не зависит) */
+  if (WEAPONS[game.selectedWeapon].fixedPow) {
+    if (game.isSim()) {
+      game.tryFire(game.turnTeam, game.aim.angle, 100, game.selectedWeapon);
+    } else if (game.mode === 'guest' && Net.connected) {
+      Net.send({
+        s: 'i', k: 'fire',
+        a: +(game.aim.angle * 180 / Math.PI).toFixed(1), pw: 100,
+        w: game.selectedWeapon,
       });
     }
     return;

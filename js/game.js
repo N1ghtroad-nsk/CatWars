@@ -126,17 +126,36 @@ let WEAPONS = normalizeWeapons(typeof WEAPONS_DATA !== 'undefined' ? WEAPONS_DAT
    сдвинуться; обновляются при подмене таблицы хоста */
 let BEAM_WI = WEAPONS.findIndex(w => w.build);
 let MILK_WI = WEAPONS.findIndex(w => w.heal);
-/* индекс секретного оружия (флаг secret в таблице; -1 — если в таблице его
-   нет: золотые ящики не падают, выдать секрет некому). Обновляется при
+/* индекс КОТАКЛИЗМА — секретного оружия с флагом meteor (-1 — если в таблице
+   его нет: золотые ящики не падают, выдать секрет некому). Именно его
+   проверяет пасхалка «Золотой след»; золотой ящик же выдаёт СЛУЧАЙНЫЙ секрет
+   из таблицы (всё оружие с флагом secret — _pickSecretWeapon), поэтому при
+   нескольких секретах индекс указывает ровно на котаклизм. Обновляется при
    подмене таблицы хоста вместе с BEAM_WI/MILK_WI */
-let SECRET_WI = WEAPONS.findIndex(w => w.secret);
+let SECRET_WI = WEAPONS.findIndex(w => w.secret && w.meteor);
 
 /* гость: подменяет таблицу хостовой на время партии (локальный файл не трогаем) */
 function setWeaponsTable(data) {
   WEAPONS = normalizeWeapons(data);
   BEAM_WI = WEAPONS.findIndex(w => w.build);
   MILK_WI = WEAPONS.findIndex(w => w.heal);
-  SECRET_WI = WEAPONS.findIndex(w => w.secret);
+  SECRET_WI = WEAPONS.findIndex(w => w.secret && w.meteor);
+}
+
+/* Кламп угла для миномётного типа оружия (fixedPow — рыбомёт/артобстрел):
+   выстрел идёт ВВЕРХ в конусе ±45° от вертикали (π/4). Отклонение меряется
+   от вертикали (−π/2, у канваса y вниз) с заворотом в (−π, π], поэтому
+   «влево-вниз» сворачивается в «влево-вверх», а не в «вправо-вверх»
+   (наивный clamp(angle) перевернул бы сторону). Зовётся из двух мест:
+   updateAimFromPointer (main.js — превью стрелки и траектории) и tryFire
+   (авторитет: угол гостя может прийти по сети несогласованным) */
+function clampArcAngle(ang) {
+  const L = Math.PI / 4; // 45° от вертикали
+  let dev = ang + Math.PI / 2;
+  while (dev > Math.PI) dev -= Math.PI * 2;
+  while (dev <= -Math.PI) dev += Math.PI * 2;
+  if (dev > L) dev = L; else if (dev < -L) dev = -L;
+  return dev - Math.PI / 2;
 }
 
 /* взвешенный случайный выбор (пул оружия ИИ: конечное тяжелее бесконечного) */
@@ -591,17 +610,26 @@ class Game {
     return pool.length ? pool[(Math.random() * pool.length) | 0] : 0;
   }
 
+  /* Золотой ящик: СЛУЧАЙНЫЙ секрет из таблицы (всё оружие с флагом secret —
+     сейчас котаклизм и артобстрел). В обычном пуле (_rollCrateWeapon)
+     секреты исключены — золотой ящик их единственный источник */
+  _pickSecretWeapon() {
+    const pool = [];
+    for (let i = 0; i < WEAPONS.length; i++) if (WEAPONS[i].secret) pool.push(i);
+    return pool.length ? pool[(Math.random() * pool.length) | 0] : this._rollCrateWeapon();
+  }
+
   /* Содержимое ящика ГАРАНТИРОВАНО: индекс кидается при сбросе, но снапшот
      (поле sc) индекс НЕ везёт (содержимое скрыто от гостя) — после пересборки
      ящика на другой стороне жетона cr.w потерян. Без этого подобранный после
      передачи жетона ящик говорил «пусто», а подбитый молча исчезал бы (в
      crateBoom ветки не срабатывали). Здесь кидается заново (золотому —
-     секретное); результат уезжает сопернику дельтой боезапаса/событиями
+     один из секретов); результат уезжает сопернику дельтой боезапаса/событиями
      симулятора, поэтому рассинхрона нет. Протокол не тронут */
   _crateWeapon(cr) {
     const wi = cr.w;
     if (wi !== undefined && WEAPONS[wi] && WEAPONS[wi].ammo !== Infinity) return wi;
-    const r = cr.golden && SECRET_WI >= 0 ? SECRET_WI : this._rollCrateWeapon();
+    const r = cr.golden ? this._pickSecretWeapon() : this._rollCrateWeapon();
     cr.w = r; // пишем обратно: тот же объект может понадобиться до удаления из массива
     return r;
   }
@@ -940,6 +968,10 @@ class Game {
     if (!c || !c.alive || c.lockT > 0) return false;
     weaponIdx = clamp(weaponIdx | 0, 0, WEAPONS.length - 1);
     const w = WEAPONS[weaponIdx];
+    /* миномётный тип (fixedPow — рыбомёт/артобстрел): угол в конус ВВЕРХ
+       ±45° от вертикали; авторитетно именно здесь — угол гостя мог прийти
+       по сети несогласованным (своё превью гость клампит у себя) */
+    if (w.fixedPow) angle = clampArcAngle(angle);
     const pw = clamp(power, MIN_POWER, 100);
 
     /* квантовый котик: пара проверяется ДО списания заряда — промах мимо
@@ -1119,12 +1151,21 @@ class Game {
     const v = lerp(w.minV, w.maxV, pw / 100);
     const mx = c.x + Math.cos(angle) * 24, my = c.y - 4 + Math.sin(angle) * 24;
     const heavy = (w.dmg || 0) >= HEAVY_DMG; // базука/клубок/мина/тяжёлый корм
-    this.projectiles.push({
-      kind: w.key, w: weaponIdx,
-      x: mx, y: my,
-      vx: Math.cos(angle) * v, vy: Math.sin(angle) * v,
-      fuse: w.bug ? w.fly.fuse : (w.snow ? w.snow.life : ((w.runner || w.mine || w.cuke) ? 0 : w.fuse)), owner: team, ownerIdx: c.idx, t: 0, st: 0,
-    });
+    /* залп (артобстрел — salvo): ОДНИМ выстрелом веер из w.salvo снарядов с
+       разбросом ±w.salvoSpread° (центральный — по прицелу, остальные
+       равномерно по бокам); каждый — отдельный снаряд рыбомётного типа
+       (ракета + кластер). Заряд тратится ОДИН на весь залп */
+    const nSalvo = w.salvo || 1;
+    const spread = (w.salvoSpread || 0) * Math.PI / 180;
+    for (let s = 0; s < nSalvo; s++) {
+      const sa = nSalvo > 1 ? angle + (s - (nSalvo - 1) / 2) * (2 * spread / (nSalvo - 1)) : angle;
+      this.projectiles.push({
+        kind: w.key, w: weaponIdx,
+        x: mx, y: my,
+        vx: Math.cos(sa) * v, vy: Math.sin(sa) * v,
+        fuse: w.bug ? w.fly.fuse : (w.snow ? w.snow.life : ((w.runner || w.mine || w.cuke) ? 0 : w.fuse)), owner: team, ownerIdx: c.idx, t: 0, st: 0,
+      });
+    }
     c.face = Math.cos(angle) >= 0 ? 1 : -1;
     this.phase = 'flight';
     this.waitT = 0;
@@ -2906,10 +2947,11 @@ class Game {
         if (pl.kind === 'supply') { // развозка: сбрасываем ящик, не бомбу
           if (this.crates.length >= 2) this.crates.shift(); // на карте не больше двух
           /* золотой ящик — редкий дроп (GOLDEN_CHANCE): единственный способ
-             получить секретное оружие. Мимиком не бывает: золотое сверкание
-             уже подсказывает «это стоит брать» */
-          const golden = SECRET_WI >= 0 && Math.random() < GOLDEN_CHANCE;
-          this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20, w: golden ? SECRET_WI : this._rollCrateWeapon(), mimic: !golden && Math.random() < MIMIC_CHANCE, golden });
+             получить секреты из развозки (содержимое — случайный секрет из
+             таблицы: котаклизм или артобстрел). Мимиком не бывает: золотое
+             сверкание уже подсказывает «это стоит брать» */
+          const golden = WEAPONS.some(w => w.secret) && Math.random() < GOLDEN_CHANCE;
+          this.crates.push({ x: pl.x, y: pl.y + 20, vy: 30, t: 0, landed: false, tx: pl.x, ty: pl.y + 20, w: golden ? this._pickSecretWeapon() : this._rollCrateWeapon(), mimic: !golden && Math.random() < MIMIC_CHANCE, golden });
           Sfx.whistle(0.5);
         } else if (WEAPONS[pl.w] && WEAPONS[pl.w].lava) { // кучка пикселей лавы
           this.lavaBlobs.push({ x: pl.x, y: pl.y + 16, vy: 40, seed: (Math.random() * 1e9) | 0 });
@@ -3608,7 +3650,9 @@ class Game {
       const cur = this.worldFromScreen(this.aim.screen);
       if (cur && c && c.alive) {
         const M = 30; // запас от стрелки до края кадра
-        const reach = wSel.burst ? 160 : 34 + (this.aim.charging ? this.aim.power : 50) * 0.9 + 14;
+        // Рыбомёт (fixedPow): стрелка всегда на максимуме — окно считаем
+        // от полной длины, иначе камера резала бы её край
+        const reach = wSel.burst ? 160 : 34 + (wSel.fixedPow ? 100 : (this.aim.charging ? this.aim.power : 50)) * 0.9 + 14;
         const a = this.aim.angle;
         const ex = c.x + Math.cos(a) * reach, ey = c.y - 4 + Math.sin(a) * reach;
         const loX = clamp(Math.max(c.x, ex) + M - VIEW_W, 0, WORLD_W - VIEW_W);

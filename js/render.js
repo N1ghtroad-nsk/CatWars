@@ -1036,9 +1036,11 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
-    if (w.bazooka) {
+    if (w.bazooka && !p.small) {
       // базука: векторная ракета, нос смотрит по вектору скорости (эмодзи 🚀
-      // не ориентировался по движению); при полёте влево переворот по вертикали
+      // не ориентировался по движению); при полёте влево переворот по вертикали.
+      // !p.small — осколки кластера (рыбомёт) ракетой НЕ являются: падают
+      // ниже эмодзи-веткой
       const ang = Math.atan2(p.vy || 0, p.vx || 1);
       ctx.rotate(ang);
       if (Math.cos(ang) < 0) ctx.scale(1, -1);
@@ -1072,7 +1074,8 @@ Game.prototype.drawProjectiles = function (ctx) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     if (p.kind === 'mouse' && p.face === -1) ctx.scale(-1, 1);
-    ctx.fillText(w.icon, 0, 1);
+    // осколки кластера ВСЕГДА рыбка (у носителя рыбомёта иконка — 🎣)
+    ctx.fillText(p.small ? '🐠' : w.icon, 0, 1);
     ctx.restore();
   }
   /* самолёты авиаудара */
@@ -1855,7 +1858,9 @@ Game.prototype.drawAimUI = function (ctx) {
   const c = this.activeCat();
   if (!c || !c.alive) return;
   const w = WEAPONS[this.selectedWeapon];
-  const power = this.aim.charging ? this.aim.power : 50;
+  /* Рыбомёт (fixedPow): сила не регулируется — стрелка и подсказка траектории
+     ВСЕГДА на максимуме (скорость у него и так не зависит от набора) */
+  const power = w.fixedPow ? 100 : (this.aim.charging ? this.aim.power : 50);
   const a = this.aim.angle;
 
   /* авиаудар, лава, молния, телепорт и котаклизм: прицел в точке клика по
