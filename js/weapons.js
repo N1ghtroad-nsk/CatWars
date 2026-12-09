@@ -166,6 +166,15 @@ const WEAPONS_DATA = [
   // только с длинного склона; 3 заряда
   { key: 'snow',     name: 'Снежный ком',     icon: '❄️', hint: 'катится и растёт: чем больше — тем больнее', minV: 280, maxV: 760, grav: 1.0, wind: 0.5, radius: 0, dmg: 0, fuse: 0, bounce: 0,
     snow: { life: 7, r0: 9, r1: 24, acc: 520, fric: 120, max: 620, dmg0: 16, dmg1: 50, knock0: 260, knock1: 560, splatR: 66 }, ammo: 3 },
+  // ДИНАМИТ: кот СТАВИТ шашку прямо перед собой (снаряд не летит — рождается
+  // сразу «лежать» с зажжённым фитилём): dynFuse секунд шипение и горение
+  // (отсчёт в десятых над шашкой — поле fuseT, едет снапшотом), затем ОГРОМНЫЙ
+  // взрыв — урон 75 в центре и плавный спад к краю (falloff 1: линейно к нулю).
+  // Чужой взрыв рядом детонирует шашку досрочно (цепная, как пружина); волной
+  // её НЕ откидывает (воткнута в землю). Ход держит (живой снаряд). ИИ не
+  // использует (нет флага ai — это установка, а не баллистика)
+  { key: 'dynamite', name: 'Динамит',         icon: '🧨', hint: 'ставит перед собой; через 3 с — огромный взрыв', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 120, dmg: 75, falloff: 1, fuse: 0, bounce: 0,
+    dynamite: 1, dynFuse: 3, ammo: 3 },
 ];
 
 /* ============================ Стартовые арсеналы ============================
@@ -186,13 +195,13 @@ const ARSENALS = {
     yarn: 0, milk: 1, rock: 0, pot: 0, mouse: 0, mint: 0, mine: 0, mg: 1,
     air: 0, cluster: 0, valerian: 0, balloon: 0, beam: 0, pointer: 0,
     cuke: 0, lava: 0, bug: 0, zap: 0, blackhole: 0, teleport: 0,
-    nest: 0, spring: 0, soap: 0, boomerang: 0, swap: 0, snow: 0,
+    nest: 0, spring: 0, soap: 0, boomerang: 0, swap: 0, snow: 0, dynamite: 0,
   },
   std: {
     yarn: 3, milk: 1, rock: 2, pot: 0, mouse: 1, mint: 0, mine: 1, mg: 1,
     air: 1, cluster: 2, valerian: 0, balloon: 0, beam: 3, pointer: 0,
     cuke: 0, lava: 0, bug: 2, zap: 1, blackhole: 0, teleport: 1,
-    nest: 0, spring: 0, soap: 1, boomerang: 0, swap: 1, snow: 0,
+    nest: 0, spring: 0, soap: 1, boomerang: 0, swap: 1, snow: 0, dynamite: 1,
   },
   rich: {},
 };

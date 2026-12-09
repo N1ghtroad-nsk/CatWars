@@ -982,6 +982,12 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
+    if (w.dynamite) {
+      // динамит: шашка в грунте с горящим фитилём и отсчётом в десятых
+      this.drawDynamite(ctx, p, false);
+      ctx.restore();
+      continue;
+    }
     if (w.mine && p.st === 2) {
       ctx.font = '20px serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillText('💣', 0, 0);
@@ -1381,6 +1387,81 @@ Game.prototype._soapBar = function (ctx, x, y, rot) {
   ctx.beginPath(); ctx.arc(1.5, -1.4, 0.9, 0, TAU); ctx.fill();
   ctx.beginPath(); ctx.arc(4.4, -0.8, 0.9, 0, TAU); ctx.fill();
   ctx.restore();
+};
+
+/* Динамит: ВЕКТОРНО (прецедент пружины/жука) — красная шашка, воткнутая в
+   грунт под лёгким наклоном, с горящим фитилём: длина фитиля пропорциональна
+   остатку отсчёта (fuseT едет снапшотом — у обеих сторон одинакова), искра
+   на конце мерцает и сыплет искрами/дымком (фаза детерминирована от
+   this.time — как у пузырей мыла; на паузе замирает вместе с картинкой).
+   Над шашкой — отсчёт в десятых (те же цифры, что у мины). preview=true —
+   превью прицела: фитиль полный, без цифр */
+Game.prototype.drawDynamite = function (ctx, p, preview) {
+  const w = WEAPONS[p.w];
+  const full = (w && w.dynFuse) || 3;
+  const k = preview ? 1 : clamp((p.fuseT === undefined ? full : p.fuseT) / full, 0, 1);
+  // шашка: скруглённый брусок с обёрткой (две тёмные полосы) и бликом
+  ctx.save();
+  ctx.rotate(-0.14);
+  ctx.fillStyle = '#c8403a';
+  ctx.strokeStyle = '#7e2622';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(-4.5, -10, 9, 20, 3);
+  else ctx.rect(-4.5, -10, 9, 20);
+  ctx.fill(); ctx.stroke();
+  ctx.fillStyle = 'rgba(126,38,34,0.85)';
+  ctx.fillRect(-4.5, -6.5, 9, 2.2);
+  ctx.fillRect(-4.5, 4.3, 9, 2.2);
+  ctx.fillStyle = 'rgba(255,255,255,0.30)';
+  ctx.fillRect(-3.2, -9, 1.8, 18);
+  ctx.restore();
+  // фитиль: сгорает к шашке по мере отсчёта (низ — у макушки, конь — искра)
+  const len = 3.5 + 9.5 * k;
+  const tipX = 2 + 2.5 * Math.sin(this.time * 2.2 + p.x * 0.13);
+  const tipY = -10 - len;
+  ctx.strokeStyle = '#8a6a4a';
+  ctx.lineWidth = 1.8; ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0.5, -9.5);
+  ctx.quadraticCurveTo(3 + len * 0.3, -10 - len * 0.55, tipX, tipY);
+  ctx.stroke();
+  // искра на конце: мерцающее ядро с тёплым ореолом
+  const fl = 0.8 + 0.2 * Math.sin(this.time * 27 + p.x * 0.13);
+  const g = ctx.createRadialGradient(tipX, tipY, 0.5, tipX, tipY, 7 * fl);
+  g.addColorStop(0, 'rgba(255,246,216,0.95)');
+  g.addColorStop(0.5, 'rgba(255,157,60,0.55)');
+  g.addColorStop(1, 'rgba(255,107,53,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(tipX, tipY, 7 * fl, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fff6d8';
+  ctx.beginPath(); ctx.arc(tipX, tipY, 1.8, 0, TAU); ctx.fill();
+  // искры в стороны (детерминированные фазы — одинаковы у обеих сторон)
+  for (let i = 0; i < 3; i++) {
+    const ph = (this.time * 2.8 + i * 0.37) % 1;
+    const ang = -1.2 - i * 0.9 + Math.sin(this.time * 1.3 + i * 2.1) * 0.35;
+    const d = 2 + ph * 8;
+    ctx.fillStyle = 'rgba(255,210,92,' + (0.9 * (1 - ph)).toFixed(2) + ')';
+    ctx.beginPath();
+    ctx.arc(tipX + Math.cos(ang) * d, tipY + Math.sin(ang) * d, 1.2 * (1 - ph * 0.5), 0, TAU);
+    ctx.fill();
+  }
+  // дымок над искрой
+  const sm = (this.time * 0.8 + 0.3) % 1;
+  ctx.fillStyle = 'rgba(150,150,150,' + (0.22 * (1 - sm)).toFixed(2) + ')';
+  ctx.beginPath();
+  ctx.arc(tipX + Math.sin(this.time * 1.7) * 3, tipY - 4 - sm * 12, 2 + sm * 3, 0, TAU);
+  ctx.fill();
+  // отсчёт в десятых над шашкой (как у мины: контур + тёплая цифра)
+  if (!preview && p.fuseT > 0) {
+    ctx.font = 'bold 16px monospace';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(25,12,10,0.85)';
+    ctx.strokeText(p.fuseT.toFixed(1), 0, -38);
+    ctx.fillStyle = '#ffb054';
+    ctx.fillText(p.fuseT.toFixed(1), 0, -38);
+  }
 };
 
 /* «Рыбный бумеранг»: векторный — две деревянные лапы-V (тёмный контур +
@@ -1859,6 +1940,18 @@ Game.prototype.drawAimUI = function (ctx) {
       ctx.moveTo(gx - 6, gy + 4); ctx.lineTo(gx - 2, gy + 8);
       ctx.stroke();
     }
+    return;
+  }
+  /* динамит: шашка не летит и ставится ВСЕГДА прямо перед котом (в сторону
+     его взгляда — куда смотрит прицел, на место не влияет); превью — только
+     сама шашка в месте установки, БЕЗ кольца области поражения. Тот же
+     drawDynamite (фитиль полный, без цифр) */
+  if (w.dynamite) {
+    const spot = this.dynamiteSpot(c);
+    ctx.save();
+    ctx.translate(spot.x, spot.y);
+    this.drawDynamite(ctx, { x: spot.x, y: spot.y, w: this.selectedWeapon, fuseT: w.dynFuse || 3 }, true);
+    ctx.restore();
     return;
   }
   /* пулемёт: веер пуль */

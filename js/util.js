@@ -365,6 +365,38 @@ const Sfx = {
     o.start(t0); o.stop(t0 + 0.1);
   },
 
+  /* Шипение фитиля динамита: длинное «цссс» на всё время горения — шум
+     через полосовой фильтр (яркий «с»), с лёгким тремоло громкости (фитиль
+     «потрескивает») и мягким затуханием хвоста. dur — длина фитиля в секундах
+     (по умолчанию 3 — dynFuse из таблицы оружия). Разовый: на паузе уходит
+     за muffle-фильтр вместе со всем боем (как прочие звуки) */
+  hiss(dur = 3) {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    src.loop = true; // буфер шума — секунда, фитиль длиннее
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.frequency.value = 4200; f.Q.value = 0.6;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.17, t0 + 0.06);            // «ц-с-с» зажигания
+    g.gain.setValueAtTime(0.17, t0 + Math.max(0.1, dur - 0.4));
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);           // хвост мягко гаснет
+    // тремоло громкости: синус 23 Гц через gain-глубину — складывается
+    // с автоматикой параметра (прецедент LFO «дыхания» приглушения)
+    const lfo = this.ctx.createOscillator();
+    lfo.type = 'sine'; lfo.frequency.value = 23;
+    const lg = this.ctx.createGain(); lg.gain.value = 0.05;
+    lfo.connect(lg); lg.connect(g.gain);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t0); src.stop(t0 + dur + 0.05);
+    lfo.start(t0); lfo.stop(t0 + dur + 0.05);
+    lfo.onended = () => {
+      try { src.disconnect(); f.disconnect(); g.disconnect(); lfo.disconnect(); lg.disconnect(); } catch (e) {}
+    };
+  },
+
   // Приземление кота: глухой удар о землю + сухой шорох грунта.
   // strength 0..1 — сила удара: тихий шорох при сползании с камешка,
   // тяжёлый двойной удар (тело + грунт) при падении с высоты

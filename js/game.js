@@ -72,6 +72,14 @@ const START_MINE_GAP = 240;       // минимальная дистанция �
    на заводе и уезжает гостю готовым значением (9-е поле снаряда снапшота) */
 const MINE_FUSE_MIN = 0.5;
 const MINE_FUSE_MAX = 1.5;
+/* Динамит: кот СТАВИТ шашку прямо перед собой (DYN_PLACE px в сторону прицела,
+   на грунт под этой точкой), фитиль горит dynFuse секунд из таблицы (w.dynFuse):
+   отсчёт в десятых над шашкой (fuseT — 9-е поле снаряда снапшота, едет гостю)
+   + шипение (Sfx.hiss; наблюдатель слышит его из флага dy события 'shot').
+   Чужой взрыв в радиусе + DYN_CHAIN_R детонирует шашку досрочно (цепная в
+   explode); волной её не откидывает — воткнута в землю */
+const DYN_PLACE = 28;             // куда перед котом ставится шашка (px)
+const DYN_CHAIN_R = 40;           // доп. радиус чужого взрыва для досрочной детонации (px)
 const WIND_MAX = 3;               // максимальная сила ветра (nextTurn рандомит в ±WIND_MAX)
 const TRAIL_SPEED = 240;          // минимальная скорость снаряда для «хвоста кометы» (px/с)
 const TRAIL_RATE = 34;            // точек хвоста в секунду на снаряд (вероятностный спавн)
@@ -912,6 +920,18 @@ class Game {
 
   /* ---------- выстрел ---------- */
 
+  /* место установки динамита: ВСЕГДА прямо ПЕРЕД котом — в сторону взгляда
+     кота (c.face; куда смотрит прицел, на место установки не влияет), на
+     грунте под этой точкой (окном вниз от уровня тела — шашка встаёт на
+     поверхность, как мина после armMine); если грунта нет (край обрыва) —
+     на уровне лап кота. Общий для выстрела (tryFire) и превью прицела
+     (render.drawAimUI) */
+  dynamiteSpot(c) {
+    const x = clamp(c.x + c.face * DYN_PLACE, 8, WORLD_W - 8);
+    const gy = this.terrain.groundY(x, c.y - 8, 56);
+    return { x, y: gy !== null ? gy - 7 : c.y - 4 };
+  }
+
   /* выстрел. swapB — второй кот «Квантового котика» (локальный путь передаёт
      его явно; хост, принявший ввод гостя без жетона, кладёт пару в swapPickB) */
   tryFire(team, angle, power, weaponIdx, swapB) {
@@ -1068,6 +1088,31 @@ class Game {
       // у симулятора здесь, у наблюдателя — из флага mt события 'shot'
       this.stats.secrets[team]++;
       this.pushEvent({ k: 'shot', team, mt: 1 });
+      return true;
+    }
+
+    /* Динамит: кот СТАВИТ шашку ВСЕГДА прямо перед собой — в сторону
+       взгляда (куда смотрит прицел, на место установки не влияет; кот при
+       установке НЕ разворачивается): снаряд не летит — шашка рождается сразу
+       «лежать» (st=2) с зажжённым фитилём (fuseT = dynFuse). Отсчёт держит
+       ХОД (шашка — живой снаряд: в исключениях _liveShots её нет), чужой
+       взрыв рядом детонирует её досрочно (цепная в explode); отход
+       открывается как обычно — успей отойти, пока фитиль тикает */
+    if (w.dynamite) {
+      const spot = this.dynamiteSpot(c);
+      this.projectiles.push({
+        kind: w.key, w: weaponIdx,
+        x: spot.x, y: spot.y, vx: 0, vy: 0,
+        fuse: 0, owner: team, ownerIdx: c.idx, t: 0, st: 2,
+        fuseT: w.dynFuse || 3,
+      });
+      this.phase = 'flight'; this.waitT = 0;
+      this.aim.charging = false; this.aim.power = 0;
+      this.openRetreat(c);
+      this.spawnParticles('dirt', spot.x, spot.y + 6, 5);
+      Sfx.bounce(); // шашка воткнулась
+      Sfx.hiss();   // фитиль зашипел (наблюдатель слышит его из флага dy события 'shot')
+      this.pushEvent({ k: 'shot', team, idx: c.idx, dy: 1 });
       return true;
     }
 
@@ -1502,6 +1547,8 @@ class Game {
     const map = {};
     for (const p of this.projectiles) {
       if (!(p.fuseT > 0)) continue;
+      // у динамита свой звук отсчёта — шипение фитиля (Sfx.hiss), а не писк
+      if (WEAPONS[p.w] && WEAPONS[p.w].dynamite) continue;
       const key = (p.x | 0) + ':' + (p.y | 0);
       const tick = Math.ceil(p.fuseT * 10);
       if (prev[key] !== tick) Sfx.mineTick(tick);
@@ -1956,6 +2003,25 @@ class Game {
           dead = true;
         }
         if (dead) this.projectiles.splice(i, 1);
+        continue;
+      }
+
+      /* Динамит горит: отсчёт fuseT (цифры в десятых над шашкой — поле едет
+         снапшотом, наблюдатель видит те же цифры), фитиль шипит и сгорает
+         (визуал — render.drawDynamite); на нуле — ВЗРЫВ. Шашка держит ход
+         (живой снаряд — в исключениях _liveShots её нет), чужой взрыв рядом
+         детонирует её досрочно (цепная в explode). Волной НЕ откидывается
+         (воткнута в землю) и не стареет в passTurn — взрывается всегда своим
+         таймером */
+      if (w.dynamite && p.st === 2) {
+        p.fuseT -= dt;
+        if (p.fuseT <= 0) {
+          /* шашку убираем из массива ДО взрыва (защита от цепей — как у ящиков
+             в explode): иначе цепная петля внутри explode найдёт ту же шашку
+             и детонирует её второй раз */
+          this.projectiles.splice(i, 1);
+          this.explode(p.x, p.y, w, undefined, p.owner, p.ownerIdx);
+        }
         continue;
       }
 
@@ -3072,6 +3138,17 @@ class Game {
       this.triggerSpringAt(p.x, p.y, WEAPONS[p.w]);
       this.projectiles.splice(i, 1);
     }
+    /* горящий динамит от чужого взрыва детонирует ДОСРОЧНО (цепная, как
+       пружина, — но со своим огромным взрывом): шашку убираем из массива ДО
+       взрыва (защита от цепей, как у ящиков) — иначе её собственный отсчёт
+       добил бы её второй раз */
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (!WEAPONS[p.w].dynamite || p.st !== 2) continue;
+      if (dist(x, y, p.x, p.y) > w.radius + DYN_CHAIN_R) continue;
+      this.projectiles.splice(i, 1);
+      this.explode(p.x, p.y, WEAPONS[p.w], undefined, p.owner, p.ownerIdx);
+    }
     /* ящики в радиусе детонируют содержимым (цепная реакция) */
     for (let i = this.crates.length - 1; i >= 0; i--) {
       const cr = this.crates[i];
@@ -3521,10 +3598,12 @@ class Game {
        «кот + стрелка орудия (с наконечником; у пулемёта — веер пуль 160) +
        запас M» — стрелки не уезжают за край кадра. Балка исключена: её превью
        и так живёт у курсора. Квантовый котик исключён: его «прицел» — коты на
-       карте, прокрутка свободная (как у авиаудара). Курсор рядом с котом —
+       карте, прокрутка свободная (как у авиаудара). Динамит исключён: шашка
+       всегда встаёт вплотную к коту (кольца будущего взрыва в превью больше
+       нет) — камера просто держит кота. Курсор рядом с котом —
        середина ≈ кот, камера центрируется на коте */
     const wSel = WEAPONS[this.selectedWeapon];
-    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap) {
+    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap && !wSel.dynamite) {
       const c = this.activeCat();
       const cur = this.worldFromScreen(this.aim.screen);
       if (cur && c && c.alive) {
@@ -4089,6 +4168,7 @@ class Game {
           this.stats.secrets[e.team]++;
         } else Sfx.meow(1.35, 0.16, 0.14);
         if (e.bm) Sfx.boomerang(); // рыбный бумеранг: свист поверх «п-фр!» (старый симулятор флаг не шлёт)
+        if (e.dy) Sfx.hiss(); // динамит: фитиль зашипел (старый симулятор флаг не шлёт)
         if (e.x !== undefined) {
           this.spawnMuzzleFx(e.x, e.y, e.a || 0, !!e.hv);
           if (e.hv) {
