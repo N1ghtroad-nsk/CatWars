@@ -988,6 +988,22 @@ Game.prototype.drawProjectiles = function (ctx) {
       const bl = 0.5 + 0.5 * Math.sin(this.time * 10);
       ctx.fillStyle = 'rgba(255,70,60,' + (0.4 + 0.6 * bl).toFixed(3) + ')';
       ctx.beginPath(); ctx.arc(0, -9, 2.6, 0, TAU); ctx.fill();
+      /* замедлитель заведён: красное пульсирующее кольцо зоны + обратный
+         отсчёт в десятых секунды над миной (fuseT едет снапшотом —
+         наблюдатель видит те же цифры; писк — Sfx.mineTick, тикает по
+         десятых у обеих сторон, game.js _updateMineBeeps) */
+      if (p.fuseT > 0) {
+        const pr = 0.5 + 0.5 * Math.sin(this.time * 14);
+        ctx.strokeStyle = 'rgba(255,80,60,' + (0.22 + 0.33 * pr).toFixed(3) + ')';
+        ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(0, 0, w.triggerR * (0.92 + 0.06 * pr), 0, TAU); ctx.stroke();
+        ctx.font = 'bold 16px monospace';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(25,12,10,0.85)';
+        ctx.strokeText(p.fuseT.toFixed(1), 0, -28);
+        ctx.fillStyle = '#ff6a50';
+        ctx.fillText(p.fuseT.toFixed(1), 0, -28);
+      }
       ctx.restore();
       continue;
     }

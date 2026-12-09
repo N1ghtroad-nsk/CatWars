@@ -55,6 +55,23 @@ const SUPPLY_CAT_GAP = 60;        // точка сброса не ближе э�
 const BOMBER_PLANE_V = 430;       // скорость бомбардировщика (px/с)
 const BOMBER_FLY_T = 2;           // время полёта бомбардировщика от рождения до ЦЕЛИ (сек): камера успевает показать весь полёт (по образцу развозки)
 const WEATHER_RAIN_CHANCE = 0.3;  // шанс дождя на матч (передаётся гостю в start-сообщении)
+/* Стартовые мины: перед боем разбрасываются по карте (по одной на сектор
+   через [0.06W, 0.94W]). Нейтральные (owner -1 — урон взрыва не числится ни
+   за одной командой, как у среды), НЕ стареют (мины не стареют — стареют в
+   passTurn только огурцы/пружины), не исчезают, пока не сработают. Раскладка
+   не подпускает коты (START_MINE_SAFE — чтобы на старте ни один кот не оказался
+   на мине) и не ставит мины вплотную друг к другу (START_MINE_GAP); позиции
+   уезжают гостю в start-сообщении (mn) — гость НЕ генерирует заново */
+const START_MINES = 5;
+const START_MINE_SAFE = 150;      // минимальная дистанция стартовой мины до любого кота (px)
+const START_MINE_GAP = 240;       // минимальная дистанция между стартовыми минами (px)
+/* Замедлитель мины: кот, вошедший в зону triggerR, заводит её — случайный
+   отсчёт от MINE_FUSE_MIN до MINE_FUSE_MAX секунд (пиканье + цифры в
+   десятых над миной), затем взрыв. Ход завершается лишь если взрыв задел
+   активного кота: успел убежать целым — ход продолжается. Случай берётся
+   на заводе и уезжает гостю готовым значением (9-е поле снаряда снапшота) */
+const MINE_FUSE_MIN = 0.5;
+const MINE_FUSE_MAX = 1.5;
 const WIND_MAX = 3;               // максимальная сила ветра (nextTurn рандомит в ±WIND_MAX)
 const TRAIL_SPEED = 240;          // минимальная скорость снаряда для «хвоста кометы» (px/с)
 const TRAIL_RATE = 34;            // точек хвоста в секунду на снаряд (вероятностный спавн)
@@ -306,6 +323,8 @@ class Game {
     // _deathSeen — одна смерть на кота
     this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0], secrets: [0, 0], deaths: [0, 0], causes: {} };
     this._deathSeen = new Set();
+    this.startMines = [];         // позиции стартовых мин [[x,y],...] — уезжают гостю в start (mn)
+    this._mineTickMap = {};       // писк замедлителя: позиция мины -> последняя десятая (обе стороны)
   }
 
   /* ---------- матч ---------- */
@@ -377,6 +396,15 @@ class Game {
     // инвентарь общий на команду: оба кота команды получают ОДИН массив
     this.teamAmmo = [baseAmmo.slice(), baseAmmo.slice()];
     this.spawnCats();
+    /* стартовые мины: раскидка по карте перед боем. Хост/одиночка генерируют
+       здесь (ПОСЛЕ spawnCats — проверка дистанции до котов), гость берёт
+       список из start-сообщения (mn) и НЕ генерирует заново — позиции должны
+       совпасть с хостовыми пиксель-в-пиксель */
+    this.startMines = this.mode === 'guest'
+      ? (Array.isArray(opts.mines) ? opts.mines : [])
+      : this._scatterStartMines();
+    this._spawnStartMines(this.startMines);
+    this._mineTickMap = {};       // писк замедлителя прошлой партии в новую не переезжает
     this.state = 'playing';
     this.phase = 'aim';
     this.turnTeam = 0;
@@ -434,6 +462,68 @@ class Game {
     return null;
   }
 
+  /* ---------- стартовые мины ---------- */
+
+  /* Раскидка START_MINES мин по карте перед боем: по одной на сектор через
+     [0.06W, 0.94W], случайная точка внутри сектора (сектора и дают «в разных
+     местах»). Требования к точке:
+     — сухая земля выше ватерлинии: surfaceY (поверхность острова вместе с
+       настилом моста) + уточнение первым твёрдым в окне вокруг неё (верх
+       коробки/домика тоже считается грунтом);
+     — открытый воздух сверху: мина ВНУТРИ твёрдого предмета (коробка, домик,
+       столбик) невидима, за передником домика — недосягаема;
+     — не ближе START_MINE_SAFE до ВСЕХ котов на старте: ни один кот не
+       оказывается на мине в начале боя;
+     — не ближе START_MINE_GAP до других стартовых мин.
+     Сектор, исчерпавший попытки, пропускается (мин меньше пяти — нормально:
+     пролив/утёс не дадут места). Список уезжает гостю в start-сообщении (mn) —
+     гость не генерирует заново, позиции должны совпасть с хостовыми */
+  _scatterStartMines() {
+    const t = this.terrain;
+    const out = [];
+    if (!t || !t.surfaceY) return out;
+    const x0 = WORLD_W * 0.06, x1 = WORLD_W * 0.94;
+    const secW = (x1 - x0) / START_MINES;
+    for (let s = 0; s < START_MINES; s++) {
+      for (let attempt = 0; attempt < 48; attempt++) {
+        const cx = Math.round(x0 + secW * s + rand(secW * 0.12, secW * 0.88));
+        const gy = t.groundY(cx, t.surfaceY[clamp(cx, 0, t.w - 1)] - 12, 80);
+        if (gy === null || gy > OCEAN_Y - 24) continue;   // нет суши / под водой
+        if (this._inWater(cx, gy - 8)) continue;          // плёнка воды
+        // открытый воздух сверху: не засыпана твёрдым и не внутри домика
+        if (t.isSolid(cx, gy - 4) || t.isSolid(cx, gy - 26) || t.isSolid(cx, gy - 44)) continue;
+        if (t.isBack(cx, gy - 20) || t.isFront(cx, gy - 20)) continue;
+        let ok = true;
+        for (const c of this.cats) {
+          if (c.alive && dist(cx, gy - 4, c.x, c.y) < START_MINE_SAFE) { ok = false; break; }
+        }
+        if (ok) for (const m of out) {
+          if (dist(cx, gy, m[0], m[1]) < START_MINE_GAP) { ok = false; break; }
+        }
+        if (!ok) continue;
+        out.push([cx, gy - 4]);
+        break;
+      }
+    }
+    return out;
+  }
+
+  /* Стартовые мины рождаются УЖЕ лёжащими (st=2), как мина после armMine, но
+     БЕЗ броска: нейтральные (owner -1 — взрыв не числится ни за одной командой,
+     как у среды), не стареют (в passTurn стареют только огурцы/пружины) и без
+     передозащиты grace (коты далеко от них на старте, а grace в снапшоты не
+     едет — у наблюдателя мина активна с первого кадра) */
+  _spawnStartMines(list) {
+    const wi = WEAPONS.findIndex(w => w.mine);
+    if (wi < 0) return;
+    for (const m of list) {
+      this.projectiles.push({
+        kind: 'mine', w: wi, x: m[0], y: m[1], vx: 0, vy: 0,
+        fuse: 0, owner: -1, t: 0, st: 2, grace: 0,
+      });
+    }
+  }
+
   /* открытая вода: маска связности с морем — пещеры под пляжем в маску
      не входят, значит кот в сухой пещере не тонет. */
   _inWater(x, y) {
@@ -474,8 +564,8 @@ class Game {
     // настройки боя тоже наследует гость: размер карты (ms), коты (cats),
     // стартовый арсенал (ar) и длительность хода (tt)
     this.terrain.toPNG().then(
-      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME }),
-      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME })
+      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME, mn: this.startMines }),
+      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME, mn: this.startMines })
     );
   }
 
@@ -1299,6 +1389,8 @@ class Game {
       this._updateWindSound();
       // жужжание супер-жука: пока на поле есть жук в режимном полёте (st=2)
       this._updateBugBuzz();
+      // писк замедлителя мины: тик на каждую десятую отсчёта (обе стороны)
+      this._updateMineBeeps();
     }
     this.updateParticles(dt);
     this.updateChestFx(dt);
@@ -1383,6 +1475,25 @@ class Game {
     if (on === this._bugBuzzOn) return;
     this._bugBuzzOn = on;
     Sfx.bugBuzz(on);
+  }
+
+  /* Писк замедлителя мины: тик на каждую десятую отсчёта, чем ближе к
+     детонации — тем выше тон. Идёт у ОБЕИХ сторон: симулятор тикает по
+     своему fuseT, наблюдатель — по пришедшему снапшотом (20 Гц, округлён до
+     0.1 — переходы десятых ловятся и там). Ключ — позиция мины (в отсчёте
+     она стоит на месте); новый ключ (мина только что завелась) даёт первый
+     пик — момент «начинает пикать». Сбрасывается в startMatch */
+  _updateMineBeeps() {
+    const prev = this._mineTickMap || {};
+    const map = {};
+    for (const p of this.projectiles) {
+      if (!(p.fuseT > 0)) continue;
+      const key = (p.x | 0) + ':' + (p.y | 0);
+      const tick = Math.ceil(p.fuseT * 10);
+      if (prev[key] !== tick) Sfx.mineTick(tick);
+      map[key] = tick;
+    }
+    this._mineTickMap = map;
   }
 
   updateSim(dt) {
@@ -1834,21 +1945,32 @@ class Game {
         continue;
       }
 
-      /* мина лежит и ждёт ЛЮБОГО кота рядом */
+      /* мина лежит и ждёт ЛЮБОГО кота рядом; вошедший в зону заводит
+         замедлитель: случайный отсчёт MINE_FUSE_MIN..MAX секунд (пиканье +
+         обратный отсчёт в десятых над миной), затем взрыв. Ход завершается
+         ТОЛЬКО если взрыв задел активного кота — успел убежать целым, ход жив */
       if (w.mine && p.st === 2) {
         if (p.grace > 0) p.grace -= dt;
-        let boom = false;
-        /* !> вместо <=: grace в снапшоты НЕ едет — у мины, прилетевшей
-           снапшотом, поля нет, и undefined <= 0 — false (мина была бы
-           бездейственна на машине-получателе весь ход). Нет grace — значит,
-           он истёк: передозащита коротка (0.4 с) и спасает бросившего
-           только на его же машине — там grace и так на месте */
-        if (!(p.grace > 0)) {
+        if (p.fuseT > 0) {
+          p.fuseT -= dt;
+          if (p.fuseT <= 0) {
+            const act = this.activeCat();
+            const hp0 = act ? act.hp : -1;
+            this.explode(p.x, p.y, w, undefined, p.owner, p.ownerIdx);
+            dead = true;
+            const act2 = this.activeCat();
+            if (act2 && (act2.hp < hp0 || !act2.alive)) this.endTurnAfterMine();
+          }
+        } else if (!(p.grace > 0)) {
+          /* !> вместо <=: grace в снапшоты НЕ едет — у мины, прилетевшей
+             снапшотом, поля нет, и undefined <= 0 — false (мина была бы
+             бездейственна на машине-получателе весь ход). Нет grace — значит,
+             он истёк: передозащита коротка (0.4 с) и спасает бросившего
+             только на его же машине — там grace и так на месте */
           for (const c of this.cats) {
-            if (c.alive && dist(p.x, p.y, c.x, c.y) < w.triggerR) { boom = true; break; }
+            if (c.alive && dist(p.x, p.y, c.x, c.y) < w.triggerR) { p.fuseT = rand(MINE_FUSE_MIN, MINE_FUSE_MAX); break; }
           }
         }
-        if (boom) { this.explode(p.x, p.y, w, undefined, p.owner, p.ownerIdx); dead = true; this.endTurnAfterMine(); }
         if (dead) this.projectiles.splice(i, 1);
         continue;
       }
@@ -2390,6 +2512,7 @@ class Game {
     if (gy !== null) p.y = gy - 4;
     p.fuse = 0;
     p.t = 0; // счётчик жизни начинается заново: старая мина не исчезнет после откидывания
+    p.fuseT = 0; // откинутая/заново легшая мина теряет заведённый замедлитель: нужен новый триггер
     p.grace = 0.4; // передозащита: не взрывается в ту же миллисекунду, как лёг
     if (w.cuke) p.fuse = 5; // огурец: fuse — счётчик оставшихся ходов (5)
     if (w.spring) p.fuse = 4; // пружина: fuse — счётчик оставшихся ходов (4)
@@ -2920,6 +3043,7 @@ class Game {
       const ang = Math.atan2(p.y - y, p.x - x);
       const f = 1 - clamp(d / reach, 0, 1) * 0.6;
       p.st = 0; p.grace = 0.5; p.t = 0;
+      p.fuseT = 0; // откинутая мина теряет заведённый замедлитель (и писк в полёте)
       p.vx = Math.cos(ang) * 280 * f + rand(-40, 40);
       p.vy = Math.sin(ang) * 200 * f - 260 * f;
     }
@@ -3753,8 +3877,11 @@ class Game {
          guard в applySnapshot оставит локальное значение */
       c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0, Math.round(c.dmg)]),
       /* 8-е поле — owner (команда): гостю нужен для bugRunner()'а
-         (второй клик — взлёт жука) и прочих фильтров по стороне */
-      p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0, p.owner | 0]),
+         (второй клик — взлёт жука) и прочих фильтров по стороне;
+         9-е — fuseT: десятые остатка замедлителя мины (−1 = не заведена;
+         старый клиент лишнее поле проигнорирует, новый со старым хостом
+         поля не получит — у наблюдателя просто не будет отсчёта) */
+      p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0, p.owner | 0, p.fuseT > 0 ? +p.fuseT.toFixed(1) : -1]),
       pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
       /* 5-е поле — golden: золотой ящик (секретное оружие). Старый клиент
          лишнее поле проигнорирует; новый со старым хостом не получит его —
@@ -3827,7 +3954,7 @@ class Game {
     this.projectiles = m.p.map(a => {
       const ww = WEAPONS[a[0]];
       const kind = ww.plane ? 'bomb' : (ww.burst ? 'bullet' : ww.key);
-      return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0, owner: a[7] | 0 };
+      return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0, owner: a[7] | 0, fuseT: a[8] !== undefined && a[8] > 0 ? a[8] : undefined };
     });
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
     // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру

@@ -1739,6 +1739,10 @@ function doJoin() {
           catsPerTeam: m.cats === 5 ? 5 : 3,
           arsenal: (m.ar && ARSENALS[m.ar]) ? m.ar : 'rich',
           turnTime: TURN_TIMES.indexOf(m.tt) >= 0 ? m.tt : TURN_TIME_DEFAULT,
+          // стартовые мины раскладывает хост (поле mn): гость не генерирует
+          // заново — позиции должны совпасть с хостовыми; старый хост без mn
+          // даёт пустой список (мин у гостя просто не будет до первого снапшота)
+          mines: Array.isArray(m.mn) ? m.mn : [],
         });
         hudNewMatch();
         showScreen('hud');

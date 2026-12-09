@@ -352,6 +352,19 @@ const Sfx = {
     o.start(t0); o.stop(t0 + 0.14);
   },
 
+  // Писк замедлителя мины: один тик на десятую отсчёта (tick 15..1);
+  // чем ближе к детонации — тем выше тон
+  mineTick(tick) {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const k = clamp(1 - (tick || 8) / 16, 0, 1);
+    const o = this.ctx.createOscillator();
+    o.type = 'square';
+    o.frequency.setValueAtTime(720 + 640 * k, t0);
+    this._env(o, t0, 0.004, 0.07, 0.06);
+    o.start(t0); o.stop(t0 + 0.1);
+  },
+
   // Приземление кота: глухой удар о землю + сухой шорох грунта.
   // strength 0..1 — сила удара: тихий шорох при сползании с камешка,
   // тяжёлый двойной удар (тело + грунт) при падении с высоты
