@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Звук набора силы выстрела — прослушка пяти вариантов</title>
+<style>
+  body {
+    margin: 0; padding: 28px 20px; min-height: 100vh; box-sizing: border-box;
+    background: radial-gradient(1200px 700px at 50% -10%, #23303a, #141a20 60%);
+    color: #e9eef2; font-family: 'Segoe UI', system-ui, sans-serif;
+  }
+  h1 { margin: 0 0 6px; font-size: 26px; text-align: center; }
+  .sub { margin: 0 auto 18px; max-width: 680px; text-align: center; color: #a9b6c0; font-size: 14px; }
+  .sub code { color: #ffd98a; }
+  /* индикатор силы — как в бою: растёт 85 %/с, на 100 разворачивается */
+  .meter {
+    position: relative; max-width: 680px; margin: 0 auto 20px; height: 26px;
+    background: #1c252d; border: 1px solid #3a4a56; border-radius: 13px; overflow: hidden;
+  }
+  .meter-fill {
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #57c26a, #ffd479 60%, #ff8f5a);
+    transition: width 0.03s linear;
+  }
+  .meter span {
+    position: absolute; right: 10px; top: 0; line-height: 26px;
+    font-size: 13px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; max-width: 980px; margin: 0 auto 16px; }
+  .card {
+    background: linear-gradient(180deg, #2c3a46, #232e38);
+    border: 1px solid #46586a; border-radius: 12px; padding: 12px 14px;
+  }
+  .card.on { border-color: #ffd98a; box-shadow: 0 0 18px rgba(255, 217, 138, 0.22); }
+  .card b { display: block; font-size: 16px; margin-bottom: 3px; }
+  .card .desc { display: block; font-size: 12.5px; color: #a9b6c0; margin-bottom: 10px; min-height: 32px; }
+  .card .row { display: flex; gap: 8px; }
+  .card button {
+    font: inherit; color: inherit; cursor: pointer; flex: 1;
+    background: linear-gradient(180deg, #3d5266, #31424f);
+    border: 1px solid #5a7188; border-radius: 9px; padding: 8px 10px;
+    transition: transform 0.06s, border-color 0.15s;
+    user-select: none; -webkit-user-select: none; touch-action: none;
+  }
+  .card button:hover { border-color: #8fb4d4; }
+  .card button:active { transform: scale(0.97); border-color: #ffd98a; }
+  .card button em { display: block; font-style: normal; font-size: 11px; color: #7f93a5; margin-top: 4px; }
+  #all {
+    display: block; margin: 0 auto 10px; text-align: center; font-size: 15px;
+    font-family: inherit; color: inherit; cursor: pointer;
+    background: linear-gradient(180deg, #6b4f2a, #55401f);
+    border: 1px solid #a3803f; border-radius: 12px; padding: 10px 18px;
+  }
+  #all:hover { border-color: #ffd98a; }
+  .hint { text-align: center; color: #7f93a5; font-size: 12.5px; margin: 8px 0 0; }
+  .err { color: #ff8f8f; }
+</style>
+</head>
+<body>
+<h1>🔋 Звук набора силы — пять вариантов</h1>
+<p class="sub">Зажми кнопку — сила набирается как в игре (<code>85 %/с</code>, «качели» 0→100→0),
+высота звука следует за силой; отпусти — звук смолкает. «Авто» проигрывает один полный цикл.
+Победитель — <b>«тетива» (вариант 5)</b>: в игре как <code>Sfx.chargeStart()/charge()/chargeStop()</code>.</p>
+
+<div class="meter"><div class="meter-fill" id="meterFill"></div><span id="meterVal">0</span></div>
+
+<div class="grid" id="grid"></div>
+
+<button id="all">▶ Сравнить подряд (каждый — полный цикл)</button>
+<p class="hint">Одновременно звучит только один вариант — как один выстрел в бою.</p>
+
+<script>
+'use strict';
+
+/* ======================= синтез =======================
+   Каждый вариант — фабрика голоса: makeVx(ctx, out) -> { set(p), stop() }.
+   set(p) вызывается КАЖДЫЙ КАДР набора силы с текущей силой p (0..100) —
+   высота и напряжение голоса следуют за ней; stop() — быстрый слёт.
+   Громкость намеренно умеренная: звук непрерывный, фон tension-а, а не акцент. */
+
+const CHARGE_SPEED = 85; // % силы в секунду — как CHARGE_SPEED в game.js
+
+const rand = (a, b) => a + Math.random() * (b - a);
+
+let _noiseBuf = null;
+function noise(ctx) {
+  if (!_noiseBuf || _noiseBuf.sampleRate !== ctx.sampleRate) {
+    const len = ctx.sampleRate * 2;
+    _noiseBuf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const d = _noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const s = ctx.createBufferSource();
+  s.buffer = _noiseBuf;
+  s.loop = true; // набор силы может тянуться дольше буфера («качели»)
+  return s;
+}
+
+/* общий каркас голоса: fade-гейн (мягкая атака/слёт) + список источников.
+   set() трогает только параметры — огибающая живёт в fade */
+function makeVoice(ctx, out, sources) {
+  const fade = ctx.createGain();
+  fade.gain.value = 0.0001;
+  fade.connect(out);
+  for (const s of sources) s.start();
+  let started = false, stopped = false;
+  return {
+    fade,
+    set(p) {
+      if (stopped) return;
+      const now = ctx.currentTime;
+      if (!started) {
+        started = true;
+        fade.gain.setValueAtTime(0.0001, now);
+        fade.gain.linearRampToValueAtTime(1, now + 0.04); // мягкий вход
+      }
+      this._set(p, now);
+    },
+    stop() {
+      if (stopped) return;
+      stopped = true;
+      const now = ctx.currentTime;
+      fade.gain.cancelScheduledValues(now);
+      fade.gain.setValueAtTime(fade.gain.value, now);
+      fade.gain.linearRampToValueAtTime(0.0001, now + 0.06); // быстрый слёт
+      for (const s of sources) { try { s.stop(now + 0.1); } catch (e) { /* уже остановлен */ } }
+    },
+    _set(p, now) { /* конкретный вариант */ }
+  };
+}
+
+/* 1. ЗАВОДНАЯ ПРУЖИНА — ровный взвизг, растущий ровно на октаву (180→720 Гц);
+   вибрато «напрягается» с силой — чем больше, тем звонче */
+function makeV1(ctx, out) {
+  const o = ctx.createOscillator();
+  o.type = 'triangle';
+  const o2 = ctx.createOscillator(); // октава вверх — яркость
+  o2.type = 'sine';
+  const g2 = ctx.createGain();
+  g2.gain.value = 0.35;
+  const g = ctx.createGain();
+  const lfo = ctx.createOscillator();
+  lfo.type = 'sine';
+  const lfoG = ctx.createGain();
+  lfoG.gain.value = 3;
+  lfo.connect(lfoG); lfoG.connect(o.frequency);
+  o.connect(g); o2.connect(g2); g2.connect(g);
+  const v = makeVoice(ctx, out, [o, o2, lfo]);
+  g.connect(v.fade);
+  v._set = (p) => {
+    const k = p / 100;
+    const f = 180 + 540 * k; // ровно октава
+    o.frequency.value = f;
+    o2.frequency.value = f * 2;
+    lfo.frequency.value = 4 + 4 * k;
+    lfoG.gain.value = 3 + 9 * k;
+    g.gain.value = 0.05 + 0.11 * k;
+  };
+  return v;
+}
+
+/* 2. КОШАЧИЙ ВДОХ — кошачье «мрррр», ползущее вверх, с сильным вибрато,
+   и дыхательный «с-с-с» сверху (шум через растущий полосовой фильтр) */
+function makeV2(ctx, out) {
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  const g = ctx.createGain();
+  const lfo = ctx.createOscillator();
+  lfo.type = 'sine';
+  const lfoG = ctx.createGain();
+  lfoG.gain.value = 8;
+  lfo.connect(lfoG); lfoG.connect(o.frequency);
+  o.connect(g);
+  const n = noise(ctx);
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass'; bp.Q.value = 1.8;
+  const ng = ctx.createGain();
+  n.connect(bp); bp.connect(ng);
+  const v = makeVoice(ctx, out, [o, lfo, n]);
+  g.connect(v.fade); ng.connect(v.fade);
+  v._set = (p) => {
+    const k = p / 100;
+    o.frequency.value = 105 + 215 * k;      // «мррр» 105→320 Гц
+    lfo.frequency.value = 5 + 4 * k;        // вибрато чаще
+    lfoG.gain.value = 8 + 16 * k;           // и глубже — «напряжение»
+    bp.frequency.value = 500 + 1900 * k;    // вдох светлеет
+    ng.gain.value = 0.02 + 0.07 * k;
+    g.gain.value = 0.06 + 0.10 * k;
+  };
+  return v;
+}
+
+/* 3. ТЕСЛА-КАТУШКА — электрический визг: пила через сужающийся резонанс
+   (Q растёт — визг становится звонче) + коронный шип сверху */
+function makeV3(ctx, out) {
+  const o = ctx.createOscillator();
+  o.type = 'sawtooth';
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  const g = ctx.createGain();
+  o.connect(bp); bp.connect(g);
+  const n = noise(ctx);
+  const hp = ctx.createBiquadFilter();
+  hp.type = 'highpass'; hp.frequency.value = 3200;
+  const ng = ctx.createGain();
+  n.connect(hp); hp.connect(ng);
+  const v = makeVoice(ctx, out, [o, n]);
+  g.connect(v.fade); ng.connect(v.fade);
+  v._set = (p) => {
+    const k = p / 100;
+    o.frequency.value = 85 + 385 * k;       // 85→470 Гц
+    bp.frequency.value = 500 + 2100 * k;    // резонанс ползёт вверх
+    bp.Q.value = 4 + 8 * k;                 // и сужается — «звенит»
+    ng.gain.value = 0.008 + 0.07 * k;       // корона нарастает
+    g.gain.value = 0.07 + 0.14 * k;
+  };
+  return v;
+}
+
+/* 4. ТРЕЩОТКА — напряжение ступенями: высота прыгает 14 шагами, и каждый
+   шаг щёлкает, как храповик (короткий шумовой тик на смене ступени) */
+function makeV4(ctx, out) {
+  const STEPS = 14;
+  const o = ctx.createOscillator();
+  o.type = 'square';
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.frequency.value = 1800;
+  const g = ctx.createGain();
+  o.connect(lp); lp.connect(g);
+  const v = makeVoice(ctx, out, [o]);
+  g.connect(v.fade);
+  let step = -1;
+  v._set = (p, now) => {
+    const s = Math.min(STEPS - 1, Math.floor(p / 100 * STEPS));
+    const k = s / (STEPS - 1);
+    o.frequency.value = 140 + 420 * k; // 140→560 Гц ступенями
+    g.gain.value = 0.05 + 0.11 * k;
+    if (s !== step) {
+      step = s;
+      // щелчок храповика: короткий шумовой тик, выше — на старших ступенях
+      const n = noise(ctx);
+      const f = ctx.createBiquadFilter();
+      f.type = 'bandpass'; f.frequency.value = 1100 + s * 90; f.Q.value = 2;
+      const ng = ctx.createGain();
+      ng.gain.setValueAtTime(0.0001, now);
+      ng.gain.exponentialRampToValueAtTime(0.1, now + 0.003);
+      ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.03);
+      n.connect(f); f.connect(ng); ng.connect(v.fade);
+      n.start(now); n.stop(now + 0.05);
+    }
+  };
+  return v;
+}
+
+/* 5. ТЕТИВА — низкий стенание-скрип натягиваемого лука: гул 60→170 Гц
+   с медленным качанием + скрипучий шум через узкий резонанс, растущий вверх */
+function makeV5(ctx, out) {
+  const o = ctx.createOscillator();
+  o.type = 'sine';
+  const g = ctx.createGain();
+  const lfo = ctx.createOscillator();
+  lfo.type = 'sine';
+  const lfoG = ctx.createGain();
+  lfoG.gain.value = 3;
+  lfo.connect(lfoG); lfoG.connect(o.frequency);
+  o.connect(g);
+  const n = noise(ctx);
+  const lp = ctx.createBiquadFilter();
+  lp.type = 'lowpass'; lp.Q.value = 6; // узкий резонанс — «скрип»
+  const ng = ctx.createGain();
+  const wob = ctx.createOscillator(); // дрожание скрипа учащается с силой
+  wob.type = 'sine';
+  const wobG = ctx.createGain();
+  wobG.gain.value = 0.3;
+  wob.connect(wobG); wobG.connect(ng.gain);
+  n.connect(lp); lp.connect(ng);
+  const v = makeVoice(ctx, out, [o, lfo, n, wob]);
+  g.connect(v.fade); ng.connect(v.fade);
+  v._set = (p) => {
+    const k = p / 100;
+    o.frequency.value = 60 + 110 * k;      // стенание 60→170 Гц
+    lfo.frequency.value = 3 + 2 * k;
+    lfoG.gain.value = 3 + 4 * k;
+    lp.frequency.value = 250 + 850 * k;    // скрип ползёт вверх
+    wob.frequency.value = 7 + 5 * k;       // дрожание чаще
+    wobG.gain.value = (0.02 + 0.05 * k);
+    ng.gain.value = 0.04 + 0.08 * k;
+    g.gain.value = 0.06 + 0.10 * k;
+  };
+  return v;
+}
+
+const MAKERS = { v1: makeV1, v2: makeV2, v3: makeV3, v4: makeV4, v5: makeV5 };
+
+const CARDS = [
+  { key: 'v1', name: '1. Заводная пружина', desc: 'ровный взвизг, растущий ровно на октаву; вибрато напрягается с силой' },
+  { key: 'v2', name: '2. Кошачий вдох', desc: 'ползущее вверх «мрррр» с вибрато + дыхательный «с-с-с» — кот скачет' },
+  { key: 'v3', name: '3. Тесла-катушка', desc: 'электрический визг через сужающийся резонанс + коронный шип' },
+  { key: 'v4', name: '4. Трещотка', desc: 'напряжение ступенями: высота прыгает 14 шагами, каждый — щелчок храповика' },
+  { key: 'v5', name: '5. Тетива', desc: 'низкое стенание + скрип натягиваемого лука — «физическое» напряжение' }
+];
+
+/* ======================= витрина ======================= */
+
+let AC = null, master = null;
+function audio() {
+  if (!AC) {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain();
+    master.gain.value = 0.5; // как мастер-шина игры
+    master.connect(AC.destination);
+  }
+  if (AC.state === 'suspended') AC.resume();
+  return AC;
+}
+
+/* один активный голос — как один выстрел в бою */
+let voice = null, activeKey = null, mode = null;
+let power = 0, dir = 1, rafId = 0, lastT = 0;
+
+const meterFill = document.getElementById('meterFill');
+const meterVal = document.getElementById('meterVal');
+function updateMeter() {
+  meterFill.style.width = power + '%';
+  meterVal.textContent = Math.round(power);
+}
+
+function startVoice(key, m) {
+  stopVoice();
+  activeKey = key; mode = m;
+  power = 0; dir = 1;
+  voice = MAKERS[key](audio(), master);
+  voice.set(0);
+  document.querySelectorAll('.card').forEach(c => c.classList.toggle('on', c.dataset.key === key));
+  lastT = performance.now();
+  rafId = requestAnimationFrame(loop);
+}
+
+function loop() {
+  rafId = requestAnimationFrame(loop);
+  const now = performance.now();
+  const dt = Math.min(0.05, (now - lastT) / 1000);
+  lastT = now;
+  power += dir * CHARGE_SPEED * dt; // «качели» как в game.updateAim
+  if (power >= 100) { power = 100; dir = -1; }
+  if (power <= 0) {
+    power = 0; dir = 1;
+    if (mode === 'auto') { stopVoice(); return; } // авто — один полный цикл
+  }
+  if (voice) voice.set(power);
+  updateMeter();
+}
+
+function stopVoice() {
+  if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+  if (voice) { voice.stop(); voice = null; }
+  activeKey = null;
+  power = 0; dir = 1;
+  document.querySelectorAll('.card').forEach(c => c.classList.remove('on'));
+  updateMeter();
+}
+
+/* карточки */
+const grid = document.getElementById('grid');
+for (const c of CARDS) {
+  const card = document.createElement('div');
+  card.className = 'card';
+  card.dataset.key = c.key;
+  card.innerHTML = '<b>' + c.name + '</b><span class="desc">' + c.desc + '</span>' +
+    '<div class="row">' +
+    '<button class="hold">Зажми — набор силы<em>отпусти — тишина</em></button>' +
+    '<button class="auto">Авто<em>полный цикл 0→100→0</em></button>' +
+    '</div>';
+  grid.appendChild(card);
+  const hold = card.querySelector('.hold');
+  hold.addEventListener('pointerdown', e => {
+    e.preventDefault();
+    try { hold.setPointerCapture(e.pointerId); } catch (err) { /* не критично */ }
+    startVoice(c.key, 'hold');
+  });
+  const release = () => { if (activeKey === c.key && mode === 'hold') stopVoice(); };
+  hold.addEventListener('pointerup', release);
+  hold.addEventListener('pointercancel', release);
+  hold.addEventListener('lostpointercapture', release);
+  hold.addEventListener('contextmenu', e => e.preventDefault());
+  card.querySelector('.auto').addEventListener('click', () => startVoice(c.key, 'auto'));
+}
+
+/* сравнить подряд: каждый вариант — полный цикл с паузами */
+document.getElementById('all').addEventListener('click', () => {
+  stopVoice();
+  let i = 0;
+  (function next() {
+    if (i >= CARDS.length) return;
+    startVoice(CARDS[i].key, 'auto');
+    i++;
+    setTimeout(() => { stopVoice(); setTimeout(next, 400); }, 2900);
+  })();
+});
+
+/* ======================= тихая offline-проверка =======================
+   При загрузке строим каждый голос в OfflineAudioContext, прогоняем set(50)
+   и рендерим 0.3 с — ловим ошибки синтеза и показываем пиковый уровень. */
+(async function verify() {
+  for (const c of CARDS) {
+    try {
+      const oc = new OfflineAudioContext(1, Math.ceil(44100 * 0.35), 44100);
+      const m = oc.createGain();
+      m.gain.value = 0.5;
+      m.connect(oc.destination);
+      const v = MAKERS[c.key](oc, m);
+      v.set(50);
+      const buf = await oc.startRendering();
+      const d = buf.getChannelData(0);
+      let peak = 0;
+      for (let i = 0; i < d.length; i++) { const a = Math.abs(d[i]); if (a > peak) peak = a; }
+      const em = document.createElement('em');
+      em.textContent = 'пик ' + peak.toFixed(2);
+      em.style.cssText = 'display:block;font-style:normal;font-size:11px;color:#7f93a5;margin-top:6px';
+      if (peak < 0.01 || peak > 0.5) { em.textContent += ' — подозрительно!'; em.classList.add('err'); }
+      grid.querySelector('[data-key="' + c.key + '"]').appendChild(em);
+    } catch (e) {
+      const em = document.createElement('em');
+      em.textContent = 'ошибка: ' + e;
+      em.style.cssText = 'display:block;font-style:normal;font-size:11px;color:#ff8f8f;margin-top:6px';
+      grid.querySelector('[data-key="' + c.key + '"]').appendChild(em);
+    }
+  }
+})();
+</script>
+</body>
+</html>

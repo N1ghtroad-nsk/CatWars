@@ -1283,4 +1283,90 @@ const Sfx = {
     note(784, t0 + 0.27, 0.5, 0.22, 1); // ДУ! (G5, с вибрато)
     note(1046, t0 + 0.27, 0.5, 0.07, 1); // квинта сверху — размах
   },
+
+  /* Голос набора силы выстрела — «тетива» (победитель прослушки
+     dev/charge-preview.html): низкое стенание (60→170 Гц с силой) с медленным
+     качанием + скрип — шум через узкий резонанс (lowpass Q=6), ползущий вверх,
+     дрожание скрипа учащается с силой. Непрерывный фоновый голос, не акцент:
+     chargeStart() заводит, charge(p) ведёт за силой (0..100), chargeStop()
+     отпускает быстро (60 мс). ВСЕ ТРИ ИДЕМПОТЕНТНЫ — сторож в frame() зовёт
+     их каждый кадр, поэтому заводить chargeStop в ~15 мест сброса заряда не
+     нужно. Голос идёт через мастер-шину (на паузе глушится muffle'ом, под
+     мьютом молчит — toggleMute гасит master). Набор силы локален у каждой
+     стороны (хост и гость с жетоном заряжаются на своей машине, у наблюдателя
+     заряда нет вовсе — canLocalControl), протокол не тронут. Шумовой слой —
+     луп: «голосовой бюджет» разовых звуков не проходит, как ветер/дождь/гулы */
+  _charge: null,
+
+  chargeStart() {
+    if (this._charge || this.muted || !this.ensure()) return;
+    const ctx = this.ctx, t0 = ctx.currentTime;
+    const fade = ctx.createGain();
+    fade.gain.value = 0.0001;
+    fade.connect(this.master);
+    // стенание: синус, высота которого ведёт charge() за силой
+    const o = ctx.createOscillator();
+    o.type = 'sine';
+    o.frequency.value = 60;
+    const og = ctx.createGain();
+    og.gain.value = 0.06;
+    o.connect(og); og.connect(fade);
+    // медленное качание стенания (с силой — чаще и глубже)
+    const lfo = ctx.createOscillator();
+    lfo.type = 'sine';
+    lfo.frequency.value = 3;
+    const lfoG = ctx.createGain();
+    lfoG.gain.value = 3;
+    lfo.connect(lfoG); lfoG.connect(o.frequency);
+    // скрип: шум через узкий резонанс, частота ползёт вверх с силой
+    const n = ctx.createBufferSource();
+    n.buffer = this._noise();
+    n.loop = true; // набор силы может тянуться дольше буфера («качели» 0→100→0)
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass'; lp.Q.value = 6;
+    lp.frequency.value = 250;
+    const ng = ctx.createGain();
+    ng.gain.value = 0.04;
+    n.connect(lp); lp.connect(ng); ng.connect(fade);
+    // дрожание скрипа (тремоло в ng.gain), учащается с силой
+    const wob = ctx.createOscillator();
+    wob.type = 'sine';
+    wob.frequency.value = 7;
+    const wobG = ctx.createGain();
+    wobG.gain.value = 0.02;
+    wob.connect(wobG); wobG.connect(ng.gain);
+    o.start(t0); lfo.start(t0); n.start(t0); wob.start(t0);
+    fade.gain.setValueAtTime(0.0001, t0);
+    fade.gain.linearRampToValueAtTime(1, t0 + 0.04); // мягкий вход
+    this._charge = { fade, o, og, lfo, lfoG, n, lp, ng, wob, wobG };
+  },
+
+  /* сила 0..100 → высота и напряжение голоса (каждый кадр из сторожа frame()) */
+  charge(p) {
+    const v = this._charge;
+    if (!v) return;
+    const k = Math.max(0, Math.min(100, p || 0)) / 100;
+    v.o.frequency.value = 60 + 110 * k;     // стенание 60→170 Гц
+    v.lfo.frequency.value = 3 + 2 * k;      // качание чуть чаще
+    v.lfoG.gain.value = 3 + 4 * k;          // и глубже — «напряжение»
+    v.lp.frequency.value = 250 + 850 * k;   // скрип ползёт вверх
+    v.wob.frequency.value = 7 + 5 * k;      // дрожание учащается
+    v.wobG.gain.value = 0.02 + 0.05 * k;
+    v.ng.gain.value = 0.04 + 0.08 * k;
+    v.og.gain.value = 0.06 + 0.10 * k;      // стенание громче
+  },
+
+  chargeStop() {
+    const v = this._charge;
+    if (!v) return;
+    this._charge = null;
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    v.fade.gain.cancelScheduledValues(now);
+    v.fade.gain.setValueAtTime(v.fade.gain.value, now);
+    v.fade.gain.linearRampToValueAtTime(0.0001, now + 0.06); // быстрый слёт
+    for (const s of [v.o, v.lfo, v.n, v.wob]) {
+      try { s.stop(now + 0.1); } catch (e) { /* уже остановлен — не страшно */ }
+    }
+  },
 };

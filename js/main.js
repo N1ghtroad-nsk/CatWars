@@ -1803,6 +1803,21 @@ function frame(now) {
   if (dt > 0.05) dt = 0.05;
   game.update(dt);
   game.render();
+  /* Сторож голоса набора силы («тетива»): заряд снимается откуда угодно
+     (выстрел, сбросы конца хода, пауза, меню, конец матча) — вместо обвязки
+     chargeStop в ~15 местах сброса одна проверка здесь покрывает все случаи:
+     chargeStart/charge/chargeStop идемпотентны. Голос звучит ТОЛЬКО у
+     оружия, реально использующего силу (пулемёт, авиа-группа plane/lava/zap/
+     teleport/meteor, fixedPow, swap/build/pointer — их сила на выстрел не
+     влияет, и тянущееся «натяжение» им бы врали); высоту ведёт aim.power,
+     который наполняют updateCharge (симулятор) и updateGuest (гость с жетоном) */
+  if (game.aim.charging) {
+    const wS = WEAPONS[game.selectedWeapon];
+    const powWeapon = !(wS.burst || wS.plane || wS.lava || wS.zap || wS.teleport ||
+      wS.meteor || wS.fixedPow || wS.swap || wS.build || wS.pointer);
+    if (powWeapon) { Sfx.chargeStart(); Sfx.charge(game.aim.power); }
+    else Sfx.chargeStop();
+  } else Sfx.chargeStop();
   if (game.state !== 'menu') updateHUD();
   requestAnimationFrame(frame);
 }
