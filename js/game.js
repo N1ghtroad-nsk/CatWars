@@ -428,6 +428,7 @@ class Game {
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жук прошлой партии не жужжит в новой
     Sfx.mouseRustle(false); this._mouseRustleOn = false; // мышь прошлой партии не шуршит в новой
     this._waspSeen = 0; // счётчик ос для гудения наблюдателя — с чистого листа
+    this._lavaSeen = 0; // счётчик падающих сгустков для свиста наблюдателя — с чистого листа
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
     this.wind = 0; this._windLvl = -1; this._windPan = 0; this._windBoost = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false; this.camFollowT = 0;
@@ -2013,6 +2014,10 @@ class Game {
       p.y += (p.vy || 0) * dt;
     }
     for (const pl of this.planes) pl.x += (pl.vx || 0) * dt;
+    for (const b of this.lavaBlobs) { // падающая лава: свободное падение между снапшотами (та же гравитация, что у симулятора)
+      b.vy += GRAV * dt;
+      b.y += b.vy * dt;
+    }
     for (const cr of this.crates) { // ящики: к целям из снапшота
       cr.x += (cr.tx - cr.x) * k;
       cr.y += (cr.ty - cr.y) * k;
@@ -2264,6 +2269,11 @@ class Game {
          a[4] undefined → обычный ящик */
       sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0, cr.mimic ? 1 : 0, cr.golden ? 1 : 0]),
       lb: this.lavas.map(l => [Math.round(l.x), Math.round(l.y), l.turns, l.seed]),
+      /* падающие сгустки лавы: [x, y, vy, seed] — без них наблюдатель видел
+         только самолёт, а кучки лавы появлялись сразу упавшими (лаг-удар).
+         Старый клиент поле проигнорирует; новый со старым хостом его не
+         получит — m.vb undefined → пустой список, как раньше */
+      vb: this.lavaBlobs.map(b => [Math.round(b.x), Math.round(b.y), Math.round(b.vy), b.seed]),
       /* скользкие слои мыла: [x, y, seed] — наблюдатель перерисовывает
          плёнки из списка (слой живой: форма из seed, поверхность колонки —
          из местного ландшафта). Старый клиент поле проигнорирует */
@@ -2338,7 +2348,24 @@ class Game {
     // _crateWeapon при подборе/подрыве (кидает заново; золотому — секретное)
     const prevCrates = this.crates;
     this.crates = (m.sc || []).map(a => ({ x: a[0], y: a[1], tx: a[0], ty: a[1], vy: 0, t: 0, landed: !!a[2], mimic: !!a[3], golden: !!a[4] }));
+    /* горящие пятна: список полный. Новый seed = сгусток только что коснулся
+       земли — удар наблюдателю доигрывается (симулятор сыграл его в
+       lavaTouch; у воды удара нет — вместо пятна op 'deposit' с водой,
+       а плеск играет ветка ops ниже). Старый хост шлёт тот же lb —
+       сравнение seed'ов работает и с ним */
+    const prevLavaSeeds = new Set(this.lavas.map(l => l.seed));
     this.lavas = (m.lb || []).map(a => ({ x: a[0], y: a[1], turns: a[2], seed: a[3], t: 0 }));
+    for (const lv of this.lavas) {
+      if (!prevLavaSeeds.has(lv.seed)) {
+        this.spawnParticles('fire', lv.x, lv.y - 4, 6);
+        this.shake = Math.min(20, this.shake + 4);
+        Sfx.boom(0.6);
+      }
+    }
+    /* падающие сгустки лавы: наблюдатель пересобирает список из снапшота
+       (старый хост поля vb не шлёт — список пуст, падение не видно, как
+       раньше); между снапшотами updateGuest докручивает падение гравитацией */
+    this.lavaBlobs = (m.vb || []).map(a => ({ x: a[0], y: a[1], vy: a[2], seed: a[3] }));
     // скользкие слои мыла: наблюдатель перерисовывает плёнки из списка
     // (форма из seed — та же, что у симулятора; старый симулятор поле не
     // шлёт — у наблюдателя просто нет слоёв)
@@ -2370,6 +2397,12 @@ class Game {
     const nWasps = this.projectiles.filter(p => p.st === 4 && WEAPONS[p.w] && WEAPONS[p.w].hive).length;
     if (nWasps > (this._waspSeen || 0)) Sfx.hiveBurst();
     this._waspSeen = nWasps;
+    /* свист падающей лавы: на каждую новую кучку в снапшоте (симулятор играет
+       его в updatePlanes; счётчик-дельта, как у свиста бомб) */
+    const nBlobs = this.lavaBlobs.length;
+    const nNewBlobs = nBlobs - (this._lavaSeen || 0);
+    for (let i = 0; i < nNewBlobs; i++) Sfx.whistle(0.6);
+    this._lavaSeen = nBlobs;
     for (const a of (m.am || [])) { // дельта зарядов оружия: [индекс кота, оружие, осталось]
       const c = this.cats[a[0]];
       if (c) c.ammo[a[1]] = a[2];
@@ -2390,6 +2423,10 @@ class Game {
       if (op[0] === 'deposit') {       // остывшая лава: слой земли (оп[4] — вода)
         this.terrain.deposit(op[1], op[2], op[3], op[4] === 1);
         this.spawnParticles('dirt', op[1], op[2], 4);
+        if (op[4] === 1) { // сгусток упал в воду: плеск у ватерлинии (как у симулятора в lavaTouch)
+          this.spawnParticles('puff', op[1], OCEAN_Y, 6);
+          Sfx.splash();
+        }
         continue;
       }
       const fl = this.terrain.explode(op[0], op[1], op[2]);
