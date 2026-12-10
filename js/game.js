@@ -739,10 +739,24 @@ class Game {
 
   /* локальный игрок МОЖЕТ ХОДИТЬ: в фазе прицела и в «отходе» (окно
      свободной ходьбы, открытое выстрелом: flight + retreatT > 0; стрелять
-     в отходе нельзя — tryFire закрыт фазой aim) */
+     в отходе нельзя — tryFire закрыт фазой aim). Пока идёт очередь
+     мяу-пулемёта — кот прижат (см. _mgFiring), ходить нельзя */
   canMoveLocal() {
     return this.state === 'playing' && this.localTeam() === this.turnTeam &&
+      !this._mgFiringAny() &&
       (this.phase === 'aim' || (this.phase === 'flight' && this.retreatT > 0));
+  }
+
+  /* идёт ли очередь мяу-пулемёта ЭТОГО кота? (sprays с owner — открытые котом;
+     очередь из ящика припасов owner не имеет — она среда и кота не прижимает).
+     Ход судит applyCatControl на симуляторе; здесь — тот же гейт для ввода */
+  _mgFiring(c) {
+    return this.sprays.some(s => s.owner !== undefined && s.owner === c.team && s.ownerIdx === c.idx);
+  }
+
+  /* …а идёт ли очередь ЛЮБОГО кота (для canMoveLocal — без привязки к коту) */
+  _mgFiringAny() {
+    return this.sprays.some(s => s.owner !== undefined);
   }
 
   /* ---------- жетон симуляции ----------
@@ -1615,6 +1629,11 @@ class Game {
       else { dir = this.net.guestDir; jump = this.net.guestJump; } // guestDir — запасной путь (жетон вернулся хосту)
     }
     if (c.lockT > 0) { dir = 0; jump = false; }
+    /* пулемёт: пока идёт очередь этого кота, он ПРИЖАТ к месту — не ходит
+       и не прыгает (отложенный прыжок не копится, инерция гасится трением
+       о землю); ствол при этом медленно доворачивается за мышью
+       (updateSprays). Очередь из ящика (owner undefined) — среда, не жмёт */
+    if (this._mgFiring(c)) { dir = 0; jump = false; c.jumpBufT = 0; }
     /* скользкое мыло: кот почти не слушается — слабая доводка к нажатию,
        а без нажатия скользит по инерции (трение на мыле тоже почти нулевое) */
     if (c.slipT > 0 && c.onGround) {

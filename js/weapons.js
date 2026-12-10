@@ -48,8 +48,9 @@ const WEAPONS_DATA = [
   { key: 'mouse',    name: 'Заводная мышь', icon: '🐭', hint: 'бежит по земле и взрывается', minV: 260, maxV: 700, grav: 1.0, wind: 0.4, radius: 60, dmg: 40, fuse: 10.0, bounce: 0, runner: 1, ai: 1, ammo: 3 },
   { key: 'mint',     name: 'Мятный шарик',  icon: '🍬', hint: 'тянет котов, потом взрыв', minV: 300, maxV: 780, grav: 1.0, wind: 0.6, radius: 90, dmg: 48, fuse: 0, bounce: 0, field: 'pull', fieldR: 240, fieldT: 2.2, ai: 1, ammo: 3 },
   { key: 'mine',     name: 'Мина-«Овсянка»',icon: '💣', hint: 'отскакивает и ждёт кота', minV: 280, maxV: 760, grav: 1.0, wind: 0.5,  radius: 80,  dmg: 58, fuse: 0,   bounce: 0.45, mine: 1, triggerR: 84, ai: 1, ammo: 3 },
-  { key: 'mg',       name: 'Мяу-пулемёт',   icon: '🔫', hint: 'очередь из 20 пуль',     minV: 200, maxV: 400, grav: 0,    wind: 0,    radius: 0,   dmg: 0,  fuse: 0,   bounce: 0,
-    burst: { count: 20, rate: 0.045, spread: 0.09, speed: 1250, dmg: 5, grav: 0.25 }, ammo: 2 },
+  { key: 'mg',       name: 'Мяу-пулемёт',   icon: '🔫', hint: 'очередь из 20 пуль; кот прижат к месту, ствол медленно идёт за мышью', minV: 200, maxV: 400, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
+    /* turn — скорость доворота ствола за мышью (рад/с; прецедент hive.turn) */
+    burst: { count: 20, rate: 0.045, spread: 0.09, speed: 1250, dmg: 5, grav: 0.25, turn: 2.6 }, ammo: 2 },
   { key: 'air',      name: 'Авианалёт',     icon: '🛩️', hint: 'самолёт сбросит бомбы на цель', minV: 100, maxV: 100, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, ai: 1,
     plane: 1, bombs: { count: 4, gap: 150, radius: 55, dmg: 36 }, ammo: 2 },
   { key: 'cluster',  name: 'Кластер-рыбка', icon: '🐠', hint: 'дробицца на 3 рыбки',   minV: 320, maxV: 820, grav: 1.0,  wind: 0.7,  radius: 40,  dmg: 26, fuse: 0,   bounce: 0,    cluster: { n: 3, spread: 260, up: 260 }, ai: 1, ammo: 3 },

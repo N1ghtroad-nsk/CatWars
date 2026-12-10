@@ -1010,6 +1010,35 @@ Object.assign(Game.prototype, {
     for (let i = this.sprays.length - 1; i >= 0; i--) {
       const s = this.sprays[i];
       const w = WEAPONS[s.w];
+      /* очередь, открытая КОТОМ (owner/ownerIdx): ствол МЕДЛЕННО доворачивается
+         за мышью (burst.turn рад/с, по кратчайшей дуге) — кот прижат к месту
+         (applyCatControl), но наводиться можно; точка вылета едет за котом
+         (физика могла его сдвинуть — пули летят оттуда же). Очередь из ящика
+         (owner undefined) — среда: стоит намертво и кота не прижимает */
+      if (s.owner !== undefined && s.owner >= 0) {
+        const c = this.catAt(s.owner, s.ownerIdx);
+        if (c && c.alive) {
+          s.x = c.x; s.y = c.y - 6;
+          /* цель — курсор В МИРОВЫХ координатах (камера во время очереди едет
+             за пулями — ствол всё равно держит курсор); worldFromScreen живёт
+             в render.js, и не все headless-стенды его грузят — фолбэк: текущий
+             угол прицела (его ведёт pointermove в main.js) */
+          let tgt = null;
+          if (this.aim.screen && typeof this.worldFromScreen === 'function') {
+            const p = this.worldFromScreen(this.aim.screen);
+            if (p) {
+              const dx = p.x - s.x, dy = p.y - s.y;
+              if (dx * dx + dy * dy > 36) tgt = Math.atan2(dy, dx); // мёртвая зона 6 px — как у прицела
+            }
+          }
+          if (tgt === null) tgt = this.aim.angle;
+          let d = tgt - s.angle;
+          while (d > Math.PI) d -= TAU;
+          while (d < -Math.PI) d += TAU;
+          const mx = (w.burst.turn || 2.6) * dt;
+          s.angle += clamp(d, -mx, mx);
+        }
+      }
       s.t -= dt;
       while (s.t <= 0 && s.left > 0) {
         s.left--;
