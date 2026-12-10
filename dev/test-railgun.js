@@ -65,7 +65,8 @@ vm.runInContext(`
     const g = new Game();
     g.state = 'playing'; g.phase = 'aim'; g.mode = 'hotseat';
     g.turnTeam = 0; g.turnIdx = 0;
-    g.terrain = { isSolid: () => false, groundY: () => 600, surfaceY: () => 600 };
+    g.terrain = { isSolid: () => false, groundY: () => 600, surfaceY: () => 600,
+      beamHole: () => ({ removed: 0, floods: null }) };
     g.onToast = (m) => __rec.toasts.push(m);
     g.teamAmmo = [WEAPONS.map(w => w.ammo), WEAPONS.map(w => w.ammo)];
     return g;
@@ -475,6 +476,116 @@ t('луч тает: через 0.3 с жив, через 0.7 с — удалён
 const utilSrc = fs.readFileSync(path.join(root, 'js', 'util.js'), 'utf8');
 t('Sfx.railgun определён в util.js', /railgun\(\)\s*\{/.test(utilSrc));
 t('звук рейлгана содержит соскоб, трески и шипение', /railgun\(\)[\s\S]*?1900[\s\S]*?bandpass[\s\S]*?loop = true/.test(utilSrc));
+
+/* =====================================================================
+   8. Тоннель: Terrain.beamHole (геометрия) + op ['rail'] (симулятор <->
+      наблюдатель) + нормализация _floodFx (объект или массив областей)
+   ===================================================================== */
+ev(`
+  globalThis.mkTerrain = function (W, H) {
+    const data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      data[i << 2] = 90; data[(i << 2) + 1] = 60; data[(i << 2) + 2] = 40;
+      data[(i << 2) | 3] = 255;
+    }
+    const calls = [];
+    return {
+      w: W, h: H, data, calls,
+      ctx: { putImageData() {} }, imageData: {},
+      _frontSync() { calls.push('front'); },
+      _patchOceanHole() { calls.push('ocean'); },
+      _floodCheck() { calls.push('flood'); return null; },
+    };
+  };
+  globalThis.hole1 = (function () {
+    const t = mkTerrain(200, 100);
+    const res = Terrain.prototype.beamHole.call(t, 20, 50, 180, 50, 4);
+    const at = (x, y) => t.data[(y * t.w + x) << 2 | 3];
+    return {
+      removed: res.removed, calls: t.calls.slice(),
+      onLine: at(100, 50),      // середина тоннеля — воздух
+      nearLine: at(100, 53),    // в радиусе 4 — воздух
+      edgeOut: at(100, 58),     // за радиусом — грунт
+      far: at(100, 40),         // далеко — грунт
+      behind: at(10, 50),       // за началом отрезка — грунт
+      capStart: at(20, 50),     // скруглённый конец — воздух
+    };
+  })();
+  globalThis.hole2 = (function () {
+    const t = mkTerrain(200, 100);
+    Terrain.prototype.beamHole.call(t, 10, 10, 90, 90, 3);
+    const at = (x, y) => t.data[(y * t.w + x) << 2 | 3];
+    return { onDiag: at(50, 52), offDiag: at(50, 58) };  // перпендикуляр ~1.4 — воздух; ~5.7 — грунт
+  })();
+  globalThis.hole3 = (function () {
+    // пустой грунт (всё воздух) — removed 0, пост-процессинг НЕ зовётся
+    const t = mkTerrain(50, 50);
+    for (let i = 0; i < 50 * 50; i++) t.data[(i << 2) | 3] = 0;
+    const res = Terrain.prototype.beamHole.call(t, 5, 5, 40, 40, 4);
+    return { removed: res.removed, calls: t.calls.length };
+  })();
+`);
+const h1 = ev('hole1'), h2 = ev('hole2'), h3 = ev('hole3');
+t('тоннель: середина и near-радиус — воздух', h1.onLine === 0 && h1.nearLine === 0);
+t('тоннель: за радиусом и далеко — грунт цел', h1.edgeOut === 255 && h1.far === 255 && h1.behind === 255);
+t('тоннель: скруглённый конец прожжен', h1.capStart === 0);
+t('тоннель: removed посчитан, пост-процессинг (канвас/передник/океан/затопление) зван',
+  h1.removed > 0 && h1.calls.includes('front') && h1.calls.includes('ocean') && h1.calls.includes('flood'));
+t('тоннель диагональный: по диагонали воздух, перпендикуляр — грунт', h2.onDiag === 0 && h2.offDiag === 255);
+t('тоннель по воздуху: removed 0, пост-процессинг не зван', h3.removed === 0 && h3.calls === 0);
+
+ev(`
+  globalThis.op1 = (function () {
+    const g = mkGame();
+    mkScene(g, [1280]);
+    g.selectedWeapon = RI;
+    g.aim.angle = 0;
+    const before = g.net.pendingOps.length;
+    g.tryFire(0, 0, 100, RI);
+    const ops = g.net.pendingOps.slice(before);
+    return { ops, wire: ops.map(o => JSON.parse(JSON.stringify(o))) };
+  })();
+`);
+const op1 = ev('op1');
+t('tryFire кладёт op тоннеля в pendingOps (один на выстрел)', op1.ops.length === 1 && op1.ops[0][0] === 'rail');
+t('op тоннеля: конец луча и толщина (стрелок 500 → 4340, th = RAIL_HOLE_R)',
+  op1.ops[0][1] === 500 && op1.ops[0][2] === 496 && op1.ops[0][3] === 4340 && op1.ops[0][4] === 496 && op1.ops[0][5] === ev('RAIL_HOLE_R'));
+t('op тоннеля переживает JSON round-trip (гость получит те же числа)',
+  op1.wire[0][0] === 'rail' && op1.wire[0][3] === 4340 && op1.wire[0][5] === ev('RAIL_HOLE_R'));
+
+ev(`
+  globalThis.obsOp = (function () {
+    const g = mkGame();
+    g.mode = 'guest'; g.guestHasToken = false;
+    const calls = [];
+    g.terrain = {
+      isSolid: () => false, groundY: () => 600, surfaceY: () => 600,
+      beamHole: (a, b, c, d, e) => { calls.push([a, b, c, d, e]); return { removed: 0, floods: null }; },
+    };
+    g.cats = [];
+    const m = { w: 0, ph: 'flight', tt: 0, ti: 0, tl: 12, po: -1, hd: 0, cf: 0,
+      c: [], p: [], o: [['rail', 100, 200, 300, 400, 7]], am: [], sc: [], lb: [], sl: [], e: [] };
+    g.applySnapshot(m);
+    return { calls };
+  })();
+`);
+const oop = ev('obsOp');
+t('наблюдатель режет тоннель по op (те же аргументы)', oop.calls.length === 1 && JSON.stringify(oop.calls[0]) === '[100,200,300,400,7]');
+
+ev(`
+  globalThis.ffx1 = (function () {
+    const g = mkGame();
+    let splash = 0;
+    const oldSplash = Sfx.splash; Sfx.splash = () => { splash++; };
+    g._floodFx({ removed: 3, floods: [{ x0: 0, x1: 70, yTop: 100 }] }, 10, 2000);
+    g._floodFx([{ x0: 0, x1: 70, yTop: 100 }], 10, 2000);  // массив напрямую — тоже
+    g._floodFx({ removed: 0, floods: null }, 10, 2000);     // нет затопления — тихо
+    Sfx.splash = oldSplash;
+    return { splash };
+  })();
+`);
+t('_floodFx принимает и объект {floods}, и массив областей; без затопления — no-op',
+  ev('ffx1').splash === 2);
 
 console.log('\n' + pass + ' PASS, ' + fail + ' FAIL');
 process.exit(fail ? 1 : 0);

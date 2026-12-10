@@ -597,6 +597,56 @@ class Terrain {
     return { removed, floods };
   }
 
+  /*----- тоннель рейлгана -----
+     Луч прожигает в грунте тонкую дырку ПО ФОРМЕ ЛУЧА: объединение кружков
+     радиуса th вдоль отрезка (шаг 1 px) = капсула со скруглёнными концами
+     (lineCap round у визуала луча — форма совпадает). Не кратер: без копоти
+     по кромке (луч выжигает чисто) и без спадального пояса. Пост-процессинг
+     тот же, что у explode: канвас на изменённом участке, передник, дырка в
+     океанских слоях и проверка затопления (тоннель ниже ватерлинии мог
+     сообщиться с морем). Геометрия детерминирована (только координаты) —
+     хост и гость режут одинаково; гость получает op ['rail',x0,y0,x1,y1,th] */
+  beamHole(ax, ay, bx, by, th) {
+    const { w, h, data } = this;
+    const x0 = Math.max(0, Math.floor(Math.min(ax, bx) - th - 1));
+    const x1 = Math.min(w - 1, Math.ceil(Math.max(ax, bx) + th + 1));
+    const y0 = Math.max(0, Math.floor(Math.min(ay, by) - th - 1));
+    const y1 = Math.min(h - 1, Math.ceil(Math.max(ay, by) + th + 1));
+    if (x1 < x0 || y1 < y0) return { removed: 0, floods: null };
+    const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+    const changed = new Uint8Array(cw * ch);   // ячейки, съеденные полностью
+    let removed = 0;
+    const th2 = th * th;
+    const dx = bx - ax, dy = by - ay;
+    const steps = Math.max(1, Math.ceil(Math.hypot(dx, dy)));
+    for (let s = 0; s <= steps; s++) {
+      const px = ax + dx * (s / steps), py = ay + dy * (s / steps);
+      const sx0 = Math.max(x0, Math.floor(px - th)), sx1 = Math.min(x1, Math.ceil(px + th));
+      const sy0 = Math.max(y0, Math.floor(py - th)), sy1 = Math.min(y1, Math.ceil(py + th));
+      for (let y = sy0; y <= sy1; y++) {
+        const dyy = y - py;
+        const row = (y - y0) * cw;
+        for (let x = sx0; x <= sx1; x++) {
+          const dxx = x - px;
+          if (dxx * dxx + dyy * dyy > th2) continue;
+          const i = (y * w + x) << 2 | 3;
+          if (data[i] > 0) { removed++; changed[row + (x - x0)] = 1; }
+          data[i] = 0;
+        }
+      }
+    }
+    let floods = null;
+    if (removed > 0) {
+      const rx = Math.max(0, x0 - 1), ry = Math.max(0, y0 - 1);
+      const rw = Math.min(w, x1 + 2) - rx, rh = Math.min(h, y1 + 2) - ry;
+      this.ctx.putImageData(this.imageData, 0, 0, rx, ry, rw, rh);
+      this._frontSync(x0, y0, x1, y1);       // передник в тоннеле тоже съедаем
+      this._patchOceanHole(x0, y0, cw, ch, changed);
+      floods = this._floodCheck(x0, y0, cw, ch, changed);
+    }
+    return { removed, floods };
+  }
+
   /*----- затопление пещер после пролома -----
      Взрыв съел грунт ниже ватерлинии: если пролом соединил полость с
      открытым морем (маской воды) или с уже поднимающейся водой, собранные

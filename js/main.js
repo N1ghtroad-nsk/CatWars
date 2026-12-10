@@ -1510,7 +1510,7 @@ canvas.addEventListener('pointerdown', e => {
      — это прокрутка камеры, а не заряд; взвод снимается этим нажатием */
   if (isTouchPtr(e)) {
     const wsel = WEAPONS[game.selectedWeapon];
-    const tapWeapon = !!(wsel.swap || wsel.build || wsel.pointer || wsel.fixedPow || wsel.railgun);
+    const tapWeapon = !!(wsel.swap || wsel.build || wsel.pointer || wsel.fixedPow);
     if (!tapWeapon && performance.now() >= tapArmedUntil) {
       touchGest = { x: e.clientX, y: e.clientY, t: performance.now(), mode: 'pan' };
       return;
@@ -1576,12 +1576,13 @@ canvas.addEventListener('pointerdown', e => {
     }
     return;
   }
-  /* РЫБОМЁТ/РЕЙЛГАН: выстрел по нажатию — сила не регулируется (у рыбомёта
-     всегда максимум: minV = maxV в таблице; рейлгану сила вообще не нужна —
-     мгновенный луч), набор силы не нужен, как у указки. Гость без
+  /* РЫБОМЁТ: выстрел по нажатию — сила не регулируется (всегда максимум:
+     minV = maxV в таблице), набор силы не нужен, как у указки. Гость без
      жетона шлёт угол хосту (pw:100 — на стороне хоста скорость от силы всё
-     равно не зависит) */
-  if (WEAPONS[game.selectedWeapon].fixedPow || WEAPONS[game.selectedWeapon].railgun) {
+     равно не зависит). Рейлган здесь НЕ участвует: прицел у него общий —
+     заряд удержанием (стрелка как у базуки), выстрел по отпусканию; сила на
+     урон лучу не влияет, но набор силы и подсказка — как у всех баллистов */
+  if (WEAPONS[game.selectedWeapon].fixedPow) {
     if (game.isSim()) {
       game.tryFire(game.turnTeam, game.aim.angle, 100, game.selectedWeapon);
     } else if (game.mode === 'guest' && Net.connected) {
@@ -1838,13 +1839,14 @@ function frame(now) {
      chargeStop в ~15 местах сброса одна проверка здесь покрывает все случаи:
      chargeStart/charge/chargeStop идемпотентны. Голос звучит ТОЛЬКО у
      оружия, реально использующего силу (пулемёт, авиа-группа plane/lava/zap/
-     teleport/meteor, fixedPow/railgun, swap/build/pointer — их сила на выстрел не
-     влияет, и тянущееся «натяжение» им бы врали); высоту ведёт aim.power,
+     teleport/meteor, fixedPow, swap/build/pointer — их сила на выстрел не
+     влияет, и тянущееся «натяжение» им бы врали; рейлган набор силы ведёт
+     как обычное оружие — голос звучит, но выстрел от силы не зависит); высоту ведёт aim.power,
      который наполняют updateCharge (симулятор) и updateGuest (гость с жетоном) */
   if (game.aim.charging) {
     const wS = WEAPONS[game.selectedWeapon];
     const powWeapon = !(wS.burst || wS.plane || wS.lava || wS.zap || wS.teleport ||
-      wS.meteor || wS.fixedPow || wS.railgun || wS.swap || wS.build || wS.pointer);
+      wS.meteor || wS.fixedPow || wS.swap || wS.build || wS.pointer);
     if (powWeapon) { Sfx.chargeStart(); Sfx.charge(game.aim.power); }
     else Sfx.chargeStop();
   } else Sfx.chargeStop();

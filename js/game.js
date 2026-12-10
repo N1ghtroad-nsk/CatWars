@@ -92,6 +92,7 @@ const LAVA_FIRE = ['#ffd25c', '#ff9d3c', '#ff6b35', '#ffe9a0']; // тёплая 
 const RAIL_SPARK = ['#9fd8ff', '#4aa8ff', '#e8f6ff', '#bfe3ff']; // синие искры рейлгана (дуло и точки попаданий — тон луча)
 const RAIL_BEAM_T = 0.6;  // жизнь луча рейлгана (с) — тает, как молния
 const RAIL_CAM_T = 0.55;  // сколько камера держит КАЖДОГО пораженного кота при последовательном показе
+const RAIL_HOLE_R = 7;    // радиус тоннеля рейлгана в грунте (дырка по форме луча: капсула ±7 px)
 
 /* Причины смерти кота (статистика матча, финальный экран):
    'boom' — взрыв/прямое попадание/молния/пули, 'water' — утопление,
@@ -1054,6 +1055,12 @@ class Game {
     if (w.railgun) {
       const sx = c.x, sy = c.y - 4;
       const cast = this.railgunCast(sx, sy, angle, w, team, c.idx, c);
+      /* тоннель: луч выжигает в грунте дырку ПО СВОЕЙ ФОРМЕ (капсула ±RAIL_HOLE_R);
+         гость режет те же пиксели по op ['rail',x0,y0,x1,y1,th]. Затопление
+         (если тоннель пробил дно под морем) детектится из той же операции */
+      const hole = this.terrain.beamHole(sx, sy, cast.ex, cast.ey, RAIL_HOLE_R);
+      this._floodFx(hole, (sx + cast.ex) >> 1, (sy + cast.ey) >> 1);
+      this.net.pendingOps.push(['rail', sx | 0, sy | 0, Math.round(cast.ex), Math.round(cast.ey), RAIL_HOLE_R]);
       this._railFx(sx, sy, angle, w, cast.hits.map(h => h.c));
       if (cast.hits.length) this.railCam = { list: cast.hits.map(h => h.c), i: 0, t: RAIL_CAM_T };
       Sfx.railgun();
@@ -3753,13 +3760,13 @@ class Game {
       this.cam.y += (clamp(fc.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H) - this.cam.y) * k;
       return;
     }
-    /* авиаудар/лава/молния/телепорт/котаклизм/квантовый котик/рейлган: камера следует за прицелом,
+    /* авиаудар/лава/молния/телепорт/котаклизм/квантовый котик: камера следует за прицелом,
        а не за котом — пропорциональная прокрутка карты за мышью: скорость ∝
        отклонению курсора от центра. Котику — обязательно: обмен часто
        с дальним котом, окно «кот + стрелка» его бы не показало. Рейлгану —
-       тем более: луч живёт 3840 px, окно «кот + стрелка» его бы обрезало */
+       НЕТ: прицел у него общий (окно «кот + стрелка», как у базуки) */
     const wAim = WEAPONS[this.selectedWeapon];
-    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport || wAim.meteor || wAim.swap || wAim.railgun) && this.phase === 'aim' && this.canLocalControl()) {
+    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport || wAim.meteor || wAim.swap) && this.phase === 'aim' && this.canLocalControl()) {
       const s = this.cursorNorm();
       if (s) {
         const dz = 0.06;
@@ -3778,12 +3785,11 @@ class Game {
        и так живёт у курсора. Квантовый котик исключён: его «прицел» — коты на
        карте, прокрутка свободная (как у авиаудара). Динамит исключён: шашка
        всегда встаёт вплотную к коту (кольца будущего взрыва в превью больше
-       нет) — камера просто держит кота. Рейлган исключён: его луч тянется на
-       3840 px — окно «кот + стрелка» резало бы его, прицел у него свободный.
-       Курсор рядом с котом —
+       нет) — камера просто держит кота. Рейлган НЕ исключён: прицел у него
+       общий, окно «кот + стрелка» как у базуки. Курсор рядом с котом —
        середина ≈ кот, камера центрируется на коте */
     const wSel = WEAPONS[this.selectedWeapon];
-    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap && !wSel.dynamite && !wSel.railgun) {
+    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap && !wSel.dynamite) {
       const c = this.activeCat();
       const cur = this.worldFromScreen(this.aim.screen);
       if (cur && c && c.alive) {
@@ -4106,10 +4112,14 @@ class Game {
      детектят затопление локально из тех же операций, протокол не тронут);
      кот в затапливаемой пещере тонет по мере прихода воды (маска) */
   _floodFx(fl, x, y) {
-    if (!fl || !fl.length) return;
+    /* вызывающие передают то результат terrain.explode/beamHole ({removed, floods}),
+       то массив областей затопления напрямую — нормализуем (иначе объект
+       проваливался бы по !fl.length и всплеск не играл) */
+    const regs = fl && fl.floods ? fl.floods : fl;
+    if (!regs || !regs.length) return;
     Sfx.splash();
     this.spawnWaterSplashFx(x, Math.max(y, OCEAN_Y + 4), 12);
-    for (const f of fl) {
+    for (const f of regs) {
       const n = clamp(((f.x1 - f.x0) / 70) | 0, 2, 7);
       for (let i = 0; i < n; i++) {
         this.spawnWaterSplashFx(rand(f.x0 + 6, f.x1 - 6), f.yTop + 8, 3);
@@ -4329,6 +4339,11 @@ class Game {
         this.spawnParticles('dirt', op[1], op[2], 5);
         this.spawnBeamFx(op[1], op[2], op[3]); // искры с торцов + толчок кадра
         Sfx.beamSet();                 // тот же звон установки, что у симулятора
+        continue;
+      }
+      if (op[0] === 'rail') {           // тоннель рейлгана: гость режет те же пиксели
+        const fl = this.terrain.beamHole(op[1], op[2], op[3], op[4], op[5]);
+        this._floodFx(fl, (op[1] + op[3]) >> 1, (op[2] + op[4]) >> 1);
         continue;
       }
       if (op[0] === 'deposit') {       // остывшая лава: слой земли (оп[4] — вода)
