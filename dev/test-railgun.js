@@ -39,7 +39,7 @@ const ctx = vm.createContext({
   performance: { now: () => 0 },
 });
 const root = path.join(__dirname, '..');
-for (const f of ['util.js', 'weapons.js', 'terrain.js', 'game.js', 'fx.js']) {
+for (const f of ['util.js', 'weapons.js', 'terrain.js', 'game.js', 'fx.js', 'ai.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, 'js', f), 'utf8'), ctx, { filename: f });
 }
 

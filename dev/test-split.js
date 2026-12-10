@@ -31,8 +31,13 @@ const EXT = {
     'spawnZapFx', '_railFx', '_floodFx', 'addFloater', 'updateParticles', 'updateChestFx',
     'updateBirds', '_drownToastText', '_milkToastText', '_gasToastText', '_burnToastText',
   ],
-  // 'ai.js': [],      // фаза 2
+  'ai.js': ['_aiCrate', 'aiPlanTurn', 'aiThink', 'aiShoot', 'simShotDistance'],
   // 'crates.js': [],  // фаза 3
+};
+
+// top-level функции в файлах-расширениях (не методы класса)
+const TOP = {
+  'ai.js': ['aiWeightedPick'],
 };
 
 // ---- DOM-заглушки (образец dev/test-railgun.js) ----
@@ -91,10 +96,21 @@ for (const [file, names] of Object.entries(EXT)) {
   }
 }
 
+// ---- структура: top-level функции расширений ----
+for (const [file, names] of Object.entries(TOP)) {
+  for (const name of names) {
+    const isFn = vm.runInContext('typeof ' + name, ctx) === 'function';
+    t(name + ' — функция в глобальной области (' + file + ')', isFn);
+    const dup = new RegExp('^function ' + name + '\\(', 'm').test(gameSrc);
+    t(name + ' больше не определён в game.js (без дубля)', !dup);
+  }
+}
+
 // ---- смоук: перенесённые методы на настоящем Game ----
 vm.runInContext(`
   Sfx.ensure = function () { return false; }; // конвенция отладки: звук в vm не играет
   globalThis.__fx = {};
+  (function () { // IIFE: const/let в runInContext оседают в общем лексическом scope контекста
   const g = new Game();
   g.state = 'playing'; g.phase = 'aim'; g.mode = 'hotseat';
   g.turnTeam = 0; g.turnIdx = 0;
@@ -147,6 +163,7 @@ vm.runInContext(`
   // кадр настоящего update(): диспетчер резолвит перенесённые методы через прототип
   g.update(0.016);
   __fx.updateOk = true;
+  })();
 `, ctx);
 
 const fx = vm.runInContext('__fx', ctx);
@@ -164,6 +181,34 @@ t('тост молока (+N)', /\+10/.test(fx.tMilk));
 t('тост валерьянки', /носом/.test(fx.tGas));
 t('тост лавы (горят)', /горят/.test(fx.tBurn));
 t('кадр update() с перенесёнными методами прошёл', fx.updateOk === true);
+
+// ---- смоук ИИ: план хода и движение (перенесённые методы) ----
+vm.runInContext(`
+  globalThis.__ai = {};
+  (function () {
+  const g = new Game();
+  g.state = 'playing'; g.phase = 'aim'; g.mode = 'ai';
+  g.turnTeam = 1; g.turnIdx = 0;
+  g.terrain = { isSolid: () => true, groundY: () => 600, surfaceY: () => 600, floods: [] };
+  g.onToast = () => {};
+  const mkC = (team, idx) => new Cat(team, idx, 300 + team * 200, 500, 'Кот' + team, [Infinity]);
+  // слоты позиционные: catAt(team, idx) = cats[team * CATS_PER_TEAM + idx]
+  g.cats = [mkC(0, 0), mkC(0, 1), mkC(0, 2), mkC(1, 0), mkC(1, 1)];
+  g.cats[3].onGround = false; // в воздухе: aiThink не пойдёт проверять воду/обрыв
+  g.aiPlanTurn();
+  __ai.planT = g.aiT;
+  __ai.goalX = g.aiGoalX;
+  g.aiThink(0.1);
+  __ai.dir = g.aiDir;
+  g.aiThink(0.6); // застревание → прыжок и новая цель — не должно упасть
+  __ai.thinkOk = true;
+  })();
+`, ctx);
+const ai = vm.runInContext('__ai', ctx);
+t('aiPlanTurn поставил таймер раздумья', ai.planT > 0);
+t('aiPlanTurn выбрал конечную цель', typeof ai.goalX === 'number' && isFinite(ai.goalX));
+t('aiThink ведёт направление', typeof ai.dir === 'number');
+t('aiThink с застреванием не падает', ai.thinkOk === true);
 
 console.log('\n' + pass + ' PASS, ' + fail + ' FAIL');
 process.exit(fail ? 1 : 0);
