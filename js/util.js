@@ -7,7 +7,7 @@
  * при несовпадении обеим сторонам «обновите версию» и бой не начинается
  * (проверка — Net.verOk в net.js). ИНКРЕМЕНТИРОВАТЬ ПЕРЕД КАЖДЫМ КОММИТОМ
  * (патч-разряд +1: 1.0.0 → 1.0.1 — см. AGENTS.md) */
-const GAME_VERSION = '1.0.1';
+const GAME_VERSION = '1.0.2';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -954,6 +954,48 @@ const Sfx = {
     o.frequency.exponentialRampToValueAtTime(200, t0 + 0.18);
     this._env(o, t0, 0.005, 0.1, 0.2);
     o.start(t0); o.stop(t0 + 0.25);
+  },
+
+  // Рейлган: громкое «пиу-вщ-щ-щ-щ!» с затихающим шипением. «Пиу» — быстрый
+  // соскоб пилы сверху вниз; «вщ-щ-щ-щ» — серия коротких тресков (шум через
+  // полосовой фильтр, частота полосы прыгает вниз — разряды уходят вглубь);
+  // шипение — долгий шум, тонущий и затихающий (~1.4 с, луп из 1-секундного
+  // буфера). Громче среднего: супероружие должно слышно быть на всём поле
+  railgun() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    // «пиу»: соскоб
+    const o = this.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(1900, t0);
+    o.frequency.exponentialRampToValueAtTime(160, t0 + 0.16);
+    this._env(o, t0, 0.004, 0.5, 0.22);
+    o.start(t0); o.stop(t0 + 0.26);
+    // «вщ-щ-щ-щ»: пять тресков, уходящих вниз по частоте и тишая
+    for (let i = 0; i < 5; i++) {
+      const ts = t0 + 0.05 + i * 0.09;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this._noise();
+      const f = this.ctx.createBiquadFilter();
+      f.type = 'bandpass'; f.Q.value = 2.5;
+      f.frequency.setValueAtTime(3200 - i * 480, ts);
+      f.frequency.exponentialRampToValueAtTime(Math.max(200, 900 - i * 130), ts + 0.07);
+      src.connect(f);
+      this._env(f, ts, 0.004, 0.4 - i * 0.055, 0.09);
+      src.start(ts); src.stop(ts + 0.1);
+    }
+    // шипение: тонущий остаток разряда (луп — буфер шумовит всего секунду)
+    const src2 = this.ctx.createBufferSource();
+    src2.buffer = this._noise();
+    src2.loop = true;
+    src2.playbackRate.value = 0.7;
+    const f2 = this.ctx.createBiquadFilter();
+    f2.type = 'highpass';
+    f2.frequency.setValueAtTime(2600, t0);
+    f2.frequency.exponentialRampToValueAtTime(500, t0 + 1.2);
+    src2.connect(f2);
+    this._env(f2, t0, 0.02, 0.16, 1.4);
+    src2.start(t0); src2.stop(t0 + 1.45);
   },
 
   // Телепорт: восходящий свист с мерцанием

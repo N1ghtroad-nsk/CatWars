@@ -89,6 +89,9 @@ const RECOIL_T = 0.22;            // длительность отдачи тя�
 const HEAVY_DMG = 50;             // «тяжёлое» оружие = урон ≥ 50 (базука/клубок/мина/тяжёлый корм): вспышка крупнее + отдача
 const HURT_T = 0.45;              // длительность «боли» кота (сек): мигание кота + красная виньетка по краям экрана
 const LAVA_FIRE = ['#ffd25c', '#ff9d3c', '#ff6b35', '#ffe9a0']; // тёплая палитра огня при возгорании кота (в тоне лавового пятна)
+const RAIL_SPARK = ['#9fd8ff', '#4aa8ff', '#e8f6ff', '#bfe3ff']; // синие искры рейлгана (дуло и точки попаданий — тон луча)
+const RAIL_BEAM_T = 0.6;  // жизнь луча рейлгана (с) — тает, как молния
+const RAIL_CAM_T = 0.55;  // сколько камера держит КАЖДОГО пораженного кота при последовательном показе
 
 /* Причины смерти кота (статистика матча, финальный экран):
    'boom' — взрыв/прямое попадание/молния/пули, 'water' — утопление,
@@ -158,6 +161,20 @@ function clampArcAngle(ang) {
   while (dev <= -Math.PI) dev += Math.PI * 2;
   if (dev > L) dev = L; else if (dev < -L) dev = -L;
   return dev - Math.PI / 2;
+}
+
+/* Длина луча рейлгана: максимум — дальше полёта (cfg.dist), если же ray
+   упирается в границу мира раньше — короче. Луч мгновенный (хитскан),
+   но визуал и хитбоксы считаются по одному и тому же отрезку — функция
+   общая: railgunCast (урон) и _railFx/drawBeams/drawAimUI (картинка).
+   dx/dy — единичный вектор направления */
+function railgunRayLen(sx, sy, dx, dy, dist) {
+  let len = dist;
+  if (dx > 1e-6) len = Math.min(len, (WORLD_W - sx) / dx);
+  else if (dx < -1e-6) len = Math.min(len, -sx / dx);
+  if (dy > 1e-6) len = Math.min(len, (WORLD_H - sy) / dy);
+  else if (dy < -1e-6) len = Math.min(len, -sy / dy);
+  return clamp(len, 0, dist);
 }
 
 /* взвешенный случайный выбор (пул оружия ИИ: конечное тяжелее бесконечного) */
@@ -360,6 +377,9 @@ class Game {
     this.zaps = [];            // {x, y, t, seed} — молнии (форма из seed, тает за 0.5 с)
     this.zapPending = null;    // зарядка молнии: {x, y, t, team, byIdx, wi} — разряд бьёт через ZAP_DELAY с
                                // (у наблюдателя ставится из события zapWarn — без team/byIdx/wi)
+    this.beams = [];           // {x, y, ang, ex, ey, t} — лучи рейлгана (тают за RAIL_BEAM_T с;
+                               // визуал: симулятор свой рождает в tryFire, наблюдатель — из события 'rail')
+    this.railCam = null;       // {list, i, t} — последовательный показ камеры по пораженным рейлганом котам
     this.birds = [];           // стайки: {x, y, v, n, ph}
     this.birdT = rand(4, 10);
     // статистика матча: урон/фраги/выстрелы/потери по командам + применения
@@ -399,6 +419,7 @@ class Game {
     Sfx.rain(this.weather === 'rain');
     Sfx.holeHum(false);
     this.zaps = []; this.zapPending = null; // зарядка прошлой партии в новую не переезжает
+    this.beams = []; this.railCam = null;   // лучи и показ рейлгана — тоже с чистого листа
     this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0], secrets: [0, 0], deaths: [0, 0], causes: {} };
     this._deathSeen = new Set(); // смерти прошлой партии не считаются в новой
     // гость передаёт уже декодированный PNG-ландшафт хоста; иначе генерим из seed
@@ -659,9 +680,10 @@ class Game {
      и таймер не тикает: applyCatControl/tryFire/таймер закрыты фазой aim. */
   passTurn() {
     this.retreatT = 0; // «отход» живёт до передачи хода (и у гостя с жетоном — до returnToken)
+    this.railCam = null; // показ рейлгана закончен — камера свободна (развозка/новый ход)
     /* гость с жетоном ход НЕ водит локально: turnCount/crateWait/развозка —
        счёта хоста; гость возвращает жетон, хост считает следующий ход сам */
-    if (this.mode === 'guest' && this.guestHasToken) { this.returnToken(false); return; }
+    if (this.mode === 'guest' && this.guestHasToken) { this.railCam = null; this.returnToken(false); return; }
     this.turnCount++;
     // переход хода: камера больше не держит место взрыва — новый ход
     // начинается с камеры на активном коте (или за самолётом развозки)
@@ -850,6 +872,7 @@ class Game {
     this.airTarget = null;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика между ходами не живёт
     this.retreatT = 0; // «отход» — на один выстрел, между ходами не живёт
+    this.railCam = null; // показ рейлгана между ходами не живёт
     this.net.guestJump = false; // без призрачных прыжков от прошлого хода
     if (this.mode === 'ai' && team === 1) this.aiPlanTurn();
     this.pushEvent({ k: 'turn', team, idx });
@@ -1020,6 +1043,28 @@ class Game {
       this.openRetreat(c);
       Sfx.meow(1.2, 0.12, 0.12);
       this.pushEvent({ k: 'shot', team });
+      return true;
+    }
+    /* рейлган: МГНОВЕННЫЙ прошивающий луч — снаряда нет: луч прожигает грунт
+       и котов ПРЯМО СЕЙЧАС (railgunCast применяет урон с авторством),
+       визуально живёт RAIL_BEAM_T с (this.beams). Камера последовательно
+       показывает пораженных котов (railCam — ветка в updateCamera). Фаза
+       flight → затихание: снарядов нет, ход уйдёт сам после отхода; фаза
+       «отход» открывается как обычно (успей отойти, пока луч бликует) */
+    if (w.railgun) {
+      const sx = c.x, sy = c.y - 4;
+      const cast = this.railgunCast(sx, sy, angle, w, team, c.idx, c);
+      this._railFx(sx, sy, angle, w, cast.hits.map(h => h.c));
+      if (cast.hits.length) this.railCam = { list: cast.hits.map(h => h.c), i: 0, t: RAIL_CAM_T };
+      Sfx.railgun();
+      this.openRetreat(c);
+      this.phase = 'flight'; this.waitT = 0;
+      this.aim.charging = false; this.aim.power = 0;
+      /* наблюдателю — событие 'rail': он проигрывает луч, искры и камеру по
+         ГОТОВОМУ списку попаданий (хитскан уже посчитан хостом). Урон НЕ
+         проигрывается: hp приедет снапшотом, смерть — событием 'die'
+         (конвенция всего оружия; свой кот-стрелок в hits не попал — исключён) */
+      this.pushEvent({ k: 'rail', x: sx | 0, y: sy | 0, a: +angle.toFixed(3), hits: cast.hits.map(h => [h.c.team, h.c.idx]) });
       return true;
     }
     /* авиаудар: самолёт с бомбами (или лавовыми сгустками) над целью */
@@ -1489,6 +1534,12 @@ class Game {
     for (let i = this.zaps.length - 1; i >= 0; i--) {
       this.zaps[i].t += dt;
       if (this.zaps[i].t > 0.5) this.zaps.splice(i, 1);
+    }
+    // лучи рейлгана тают (визуал живёт RAIL_BEAM_T с; урон уже применён при
+    // выстреле — здесь только картинка: симулятор и наблюдатель рисуют свою)
+    for (let i = this.beams.length - 1; i >= 0; i--) {
+      this.beams[i].t += dt;
+      if (this.beams[i].t > RAIL_BEAM_T) this.beams.splice(i, 1);
     }
     if (this.state === 'playing') {
       /* зарядка молнии: отсчёт до разряда (общий для обеих сторон — тикает
@@ -3403,6 +3454,7 @@ class Game {
     this.aim.charging = false;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика с матча не переезжает
     this.zapPending = null; // зарядка молнии с матча не переезжает
+    this.beams = []; this.railCam = null; // лучи и показ рейлгана — с матча не переезжают
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
     Sfx.mouseRustle(false); this._mouseRustleOn = false; // шуршание мыши замолкает вместе с матчем
@@ -3645,6 +3697,27 @@ class Game {
       } else if (Math.abs(fc.x - this._cfX) > 40 * dt) this.camFollowT = CAM_FOLLOW_T;
       this._cfX = fc.x;
     }
+    /* Рейлган: после выстрела камера ПОСЛЕДОВАТЕЛЬНО показывает пораженных
+       котов (по RAIL_CAM_T секунд на каждого, лерп к следующему). Ветка
+       СТАРШЕ отхода и guard'а camFree: кот может убегать, а settle у
+       рейлгана начинается с первого кадра (снарядов нет — camFree=true
+       сразу), и камера обязана показать жертвы луча, а не беглеца.
+       Закончится, когда список кончится или сменится ход (railCam сбрасывается
+       в passTurn/nextTurn/endMatch) */
+    if (this.railCam && this.railCam.list.length && this.phase === 'flight') {
+      const rc = this.railCam;
+      if (fc) this._rtX = fc.x; // трекер отхода не копит старую дистанцию
+      rc.t -= dt;
+      if (rc.t <= 0) { rc.i++; rc.t = RAIL_CAM_T; }
+      if (rc.i >= rc.list.length) this.railCam = null;
+      else {
+        const h = rc.list[rc.i];
+        const k = Math.min(1, dt * 6);
+        this.cam.x += (clamp(h.x - VIEW_W / 2, 0, WORLD_W - VIEW_W) - this.cam.x) * k;
+        this.cam.y += (clamp(h.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H) - this.cam.y) * k;
+        return;
+      }
+    }
     /* «отход» (окно открыто выстрелом): пока активный кот БЕЖИТ — камера
        ведёт его; стоит — не мешаем: ниже снаряд/воронка (фолбэк-цепочка и
        camFree). Ветка СТАРШЕ guard'а camFree: в хвосте отхода камера уже
@@ -3680,12 +3753,13 @@ class Game {
       this.cam.y += (clamp(fc.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H) - this.cam.y) * k;
       return;
     }
-    /* авиаудар/лава/молния/телепорт/котаклизм/квантовый котик: камера следует за прицелом,
+    /* авиаудар/лава/молния/телепорт/котаклизм/квантовый котик/рейлган: камера следует за прицелом,
        а не за котом — пропорциональная прокрутка карты за мышью: скорость ∝
        отклонению курсора от центра. Котику — обязательно: обмен часто
-       с дальним котом, окно «кот + стрелка» его бы не показало */
+       с дальним котом, окно «кот + стрелка» его бы не показало. Рейлгану —
+       тем более: луч живёт 3840 px, окно «кот + стрелка» его бы обрезало */
     const wAim = WEAPONS[this.selectedWeapon];
-    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport || wAim.meteor || wAim.swap) && this.phase === 'aim' && this.canLocalControl()) {
+    if ((wAim.plane || wAim.lava || wAim.zap || wAim.teleport || wAim.meteor || wAim.swap || wAim.railgun) && this.phase === 'aim' && this.canLocalControl()) {
       const s = this.cursorNorm();
       if (s) {
         const dz = 0.06;
@@ -3704,10 +3778,12 @@ class Game {
        и так живёт у курсора. Квантовый котик исключён: его «прицел» — коты на
        карте, прокрутка свободная (как у авиаудара). Динамит исключён: шашка
        всегда встаёт вплотную к коту (кольца будущего взрыва в превью больше
-       нет) — камера просто держит кота. Курсор рядом с котом —
+       нет) — камера просто держит кота. Рейлган исключён: его луч тянется на
+       3840 px — окно «кот + стрелка» резало бы его, прицел у него свободный.
+       Курсор рядом с котом —
        середина ≈ кот, камера центрируется на коте */
     const wSel = WEAPONS[this.selectedWeapon];
-    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap && !wSel.dynamite) {
+    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap && !wSel.dynamite && !wSel.railgun) {
       const c = this.activeCat();
       const cur = this.worldFromScreen(this.aim.screen);
       if (cur && c && c.alive) {
@@ -3974,6 +4050,54 @@ class Game {
     }
     // лёгкий толчок кадра: тяжёлую балку забивали в грунт (затухает за ~0.06 с)
     this.shake = Math.min(20, this.shake + 2);
+  }
+
+  /* ---------- рейлган ---------- */
+
+  /* Мгновенный прошивающий луч: грунт и коты прожигаются НАСКВОЗЬ (кратеров
+     нет — луч не взрыв). Урон растёт линейно с дистанцией: cfg.dmg0 вплотную
+     до cfg.dmg1 на cfg.dist px (три стандартных экрана). Попадание точное:
+     проекция кота на луч + перпендикулярная дистанция до тела (c.r + 3 —
+     толщина луча); стрелок (self) исключён — выстрел себе под лапы не
+     разорвать. Попадания сортируются по дистанции (камера показывает в этом
+     порядке). Урон применяется ЗДЕСЬ (damageCat с авторством owner/ownerIdx —
+     команда и личный dmg для MVP); метод зовёт ТОЛЬКО симулятор (tryFire):
+     наблюдатель урон не проигрывает (hp приедет снапшотом — конвенция всего
+     оружия), он воспроизводит лишь визуал из события 'rail'. Возвращает
+     {ang, ex, ey, hits:[{c, t, dmg, x, y}]} — ex/ey конец луча (даль границ
+     мира, не более dist) */
+  railgunCast(sx, sy, ang, w, owner, ownerIdx, self) {
+    const cfg = w.railgun;
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    const len = railgunRayLen(sx, sy, dx, dy, cfg.dist);
+    const hits = [];
+    for (const c of this.cats) {
+      if (!c.alive || c === self) continue;
+      const vx = c.x - sx, vy = c.y - sy;
+      const t = vx * dx + vy * dy;          // проекция на направление луча
+      if (t < 0 || t > len) continue;
+      const rr = c.r + 3;                    // тело кота + толщина луча
+      if (vx * vx + vy * vy - t * t > rr * rr) continue; // перпендикуляр мимо
+      const dmg = Math.round(cfg.dmg0 + (cfg.dmg1 - cfg.dmg0) * (Math.min(t, cfg.dist) / cfg.dist));
+      hits.push({ c, t, dmg, x: sx + dx * t, y: sy + dy * t });
+    }
+    hits.sort((a, b) => a.t - b.t);
+    for (const h of hits) this.damageCat(h.c, h.dmg, owner, 'boom', ownerIdx);
+    return { ang, ex: sx + dx * len, ey: sy + dy * len, hits };
+  }
+
+  /* Визуал выстрела рейлгана: сам луч (this.beams — тает за RAIL_BEAM_T),
+     синие искры у дула и в каждой точке попадания, короткий толчок кадра.
+     Звук отдельный (Sfx.railgun — играет вызывающая сторона: симулятор в
+     tryFire, наблюдатель из события 'rail'). Вызывается симулятором и
+     наблюдателем — картинка одинакова на обеих сторонах, протокол не тронут */
+  _railFx(sx, sy, ang, w, hitCats) {
+    const dx = Math.cos(ang), dy = Math.sin(ang);
+    const len = railgunRayLen(sx, sy, dx, dy, w.railgun.dist);
+    this.beams.push({ x: sx, y: sy, ang, ex: sx + dx * len, ey: sy + dy * len, t: 0 });
+    this.spawnParticles('spark', sx + dx * 22, sy + dy * 22, 6, RAIL_SPARK); // вспышка у дула
+    for (const c of hitCats) this.spawnParticles('spark', c.x, c.y, 4, RAIL_SPARK);
+    this.shake = Math.min(20, this.shake + 4); // короткий толчок кадра (как у балки, громче)
   }
 
   /* Пролом в море: взрыв соединил полость с океаном — брызги у места
@@ -4294,6 +4418,20 @@ class Game {
             const c = this.catAt(e.team, e.idx);
             if (c) { c.recoilT = RECOIL_T; c.recoilA = e.a || 0; }
           }
+        }
+      } else if (e.k === 'rail') {
+        /* Рейлган: наблюдатель проигрывает ВИЗУАЛ — луч, синие искры у дула и
+           в точках попаданий, камеру по ГОТОВОМУ списку жертв (хитскан
+           посчитан симулятором, hits — пары [team, idx]). Урон НЕ
+           проигрывается: hp приедет снапшотом, смерть — событием 'die'
+           (конвенция всего оружия; double-счёта stats нет). Старый симулятор
+           событие не шлёт — у наблюдателя просто не будет луча */
+        const wR = WEAPONS.find(q => q.railgun);
+        if (wR) {
+          const hitCats = (e.hits || []).map(q => this.catAt(q[0], q[1])).filter(Boolean);
+          this._railFx(e.x, e.y, e.a, wR, hitCats);
+          if (hitCats.length) this.railCam = { list: hitCats, i: 0, t: RAIL_CAM_T };
+          Sfx.railgun();
         }
       } else if (e.k === 'mg') {
         Sfx.mgShot();

@@ -1110,6 +1110,7 @@ function backToMenu() {
   game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
   game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
   game.zapPending = null; // зарядка молнии в меню не тащим
+  game.beams = []; game.railCam = null; // лучи и показ рейлгана в меню не тащим
   updateRecordLine(); // серия могла измениться этим матчем
   showScreen('menu');
 }
@@ -1509,7 +1510,7 @@ canvas.addEventListener('pointerdown', e => {
      — это прокрутка камеры, а не заряд; взвод снимается этим нажатием */
   if (isTouchPtr(e)) {
     const wsel = WEAPONS[game.selectedWeapon];
-    const tapWeapon = !!(wsel.swap || wsel.build || wsel.pointer || wsel.fixedPow);
+    const tapWeapon = !!(wsel.swap || wsel.build || wsel.pointer || wsel.fixedPow || wsel.railgun);
     if (!tapWeapon && performance.now() >= tapArmedUntil) {
       touchGest = { x: e.clientX, y: e.clientY, t: performance.now(), mode: 'pan' };
       return;
@@ -1575,11 +1576,12 @@ canvas.addEventListener('pointerdown', e => {
     }
     return;
   }
-  /* РЫБОМЁТ: выстрел по нажатию — сила не регулируется (всегда максимум:
-     minV = maxV в таблице), набор силы не нужен, как у указки. Гость без
+  /* РЫБОМЁТ/РЕЙЛГАН: выстрел по нажатию — сила не регулируется (у рыбомёта
+     всегда максимум: minV = maxV в таблице; рейлгану сила вообще не нужна —
+     мгновенный луч), набор силы не нужен, как у указки. Гость без
      жетона шлёт угол хосту (pw:100 — на стороне хоста скорость от силы всё
      равно не зависит) */
-  if (WEAPONS[game.selectedWeapon].fixedPow) {
+  if (WEAPONS[game.selectedWeapon].fixedPow || WEAPONS[game.selectedWeapon].railgun) {
     if (game.isSim()) {
       game.tryFire(game.turnTeam, game.aim.angle, 100, game.selectedWeapon);
     } else if (game.mode === 'guest' && Net.connected) {
@@ -1836,13 +1838,13 @@ function frame(now) {
      chargeStop в ~15 местах сброса одна проверка здесь покрывает все случаи:
      chargeStart/charge/chargeStop идемпотентны. Голос звучит ТОЛЬКО у
      оружия, реально использующего силу (пулемёт, авиа-группа plane/lava/zap/
-     teleport/meteor, fixedPow, swap/build/pointer — их сила на выстрел не
+     teleport/meteor, fixedPow/railgun, swap/build/pointer — их сила на выстрел не
      влияет, и тянущееся «натяжение» им бы врали); высоту ведёт aim.power,
      который наполняют updateCharge (симулятор) и updateGuest (гость с жетоном) */
   if (game.aim.charging) {
     const wS = WEAPONS[game.selectedWeapon];
     const powWeapon = !(wS.burst || wS.plane || wS.lava || wS.zap || wS.teleport ||
-      wS.meteor || wS.fixedPow || wS.swap || wS.build || wS.pointer);
+      wS.meteor || wS.fixedPow || wS.railgun || wS.swap || wS.build || wS.pointer);
     if (powWeapon) { Sfx.chargeStart(); Sfx.charge(game.aim.power); }
     else Sfx.chargeStop();
   } else Sfx.chargeStop();

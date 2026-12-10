@@ -30,6 +30,7 @@ Game.prototype.render = function () {
     this.drawProjectiles(ctx);
     this.drawTerrainFront(ctx);
     this.drawZaps(ctx);
+    this.drawBeams(ctx);
     this.drawZapTarget(ctx);
     this.drawAimUI(ctx);
     this.drawBeamPreview(ctx);
@@ -199,6 +200,39 @@ Game.prototype.drawZaps = function (ctx) {
    поражения схлопывается к центру по мере зарядки (t: ZAP_DELAY→0),
    перекрестие стоит; фаза от this.time — одинакова у обеих сторон и
    замирает на паузе (прецедент пульсации квантового котика) */
+/* Луч рейлгана: мгновенный яркий синий прожектор с свечением — тает за
+   RAIL_BEAM_T с (b.t). Три слоя (прецедент drawZaps): широкий светящийся
+   синий, середина, белое ядро; у дула — световое пятно. Лёгкое мерцание от
+   this.time — на паузе замирает вместе с картинкой (конвенция визуала) */
+Game.prototype.drawBeams = function (ctx) {
+  for (const b of this.beams) {
+    const k = Math.max(0, 1 - b.t / RAIL_BEAM_T); // затухание
+    const a = k * (0.85 + 0.15 * Math.sin(this.time * 60 + b.x)); // мерцание
+    ctx.save();
+    ctx.lineCap = 'round';
+    // свечение: широкий полупрозрачный синий
+    ctx.strokeStyle = 'rgba(74,168,255,' + (0.25 * a).toFixed(3) + ')';
+    ctx.lineWidth = 14 * k + 4;
+    ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.ex, b.ey); ctx.stroke();
+    // середина луча
+    ctx.strokeStyle = 'rgba(159,216,255,' + (0.6 * a).toFixed(3) + ')';
+    ctx.lineWidth = 6 * k + 2;
+    ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.ex, b.ey); ctx.stroke();
+    // ядро: белое
+    ctx.strokeStyle = 'rgba(255,255,255,' + (0.95 * a).toFixed(3) + ')';
+    ctx.lineWidth = 2 + 1.5 * k;
+    ctx.beginPath(); ctx.moveTo(b.x, b.y); ctx.lineTo(b.ex, b.ey); ctx.stroke();
+    // световое пятно у дула
+    const r = 26 * k + 6;
+    const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, r);
+    g.addColorStop(0, 'rgba(232,246,255,' + (0.8 * a).toFixed(3) + ')');
+    g.addColorStop(1, 'rgba(74,168,255,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath(); ctx.arc(b.x, b.y, r, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+};
+
 Game.prototype.drawZapTarget = function (ctx) {
   const z = this.zapPending;
   if (!z) return;
@@ -1997,6 +2031,28 @@ Game.prototype.drawAimUI = function (ctx) {
       ctx.stroke();
     }
     ctx.setLineDash([]);
+    return;
+  }
+
+  /* рейлган: ни стрелки, ни траектории — выстрел мгновенный и прошивает ВСЁ.
+     Превью — тонкий синий пунктирный луч от кота до конца дальности (обрезан
+     границей мира) + световое пятно у дула: линия огня видна целиком, луч же
+     прожигает грунт и котов, так что «стенка за целью» пугать не должна */
+  if (w.railgun) {
+    const dx = Math.cos(a), dy = Math.sin(a);
+    const len = railgunRayLen(c.x, c.y - 4, dx, dy, w.railgun.dist);
+    const ex = c.x + dx * len, ey = c.y - 4 + dy * len;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(74,168,255,0.45)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([10, 8]);
+    ctx.lineDashOffset = -this.time * 30;
+    ctx.beginPath(); ctx.moveTo(c.x, c.y - 4); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.lineDashOffset = 0;
+    ctx.fillStyle = 'rgba(159,216,255,0.9)';
+    ctx.beginPath(); ctx.arc(c.x + dx * 22, c.y - 4 + dy * 22, 3.5, 0, TAU); ctx.fill();
+    ctx.restore();
     return;
   }
 
