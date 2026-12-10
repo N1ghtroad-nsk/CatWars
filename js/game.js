@@ -610,8 +610,8 @@ class Game {
     // настройки боя тоже наследует гость: размер карты (ms), коты (cats),
     // стартовый арсенал (ar) и длительность хода (tt)
     this.terrain.toPNG().then(
-      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME, mn: this.startMines }),
-      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME, mn: this.startMines })
+      png => Net.send({ s: 'start', seed, names, png, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME, mn: this.startMines, v: GAME_VERSION }),
+      () => Net.send({ s: 'start', seed, names, wp, hats, wx, ms: this.mapScale, cats: CATS_PER_TEAM, ar: this.arsenal, tt: TURN_TIME, mn: this.startMines, v: GAME_VERSION })
     );
   }
 

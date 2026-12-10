@@ -1691,10 +1691,20 @@ $('btn-host').addEventListener('click', () => {
   els.lobbyStatus.textContent = 'Создаём комнату…';
   els.lobbyStatus.classList.remove('err');
 
+  let guestOk = false; // hello получен и версии совпали — бой можно начинать
   Net.onMessage = m => {
     if (m && m.s === 'hello') {
+      // сначала отправляем свою версию гостю (тот сверяет её в ветке 'ver'),
+      // потом проверяем версию гостя: при несовпадении бой не начинаем и показываем сообщение об обновлении
+      Net.send({ s: 'ver', v: GAME_VERSION });
+      if (!Net.verOk(m.v)) {
+        els.lobbyStatus.textContent = 'Обновите версию: у соперника ' + (m.v || 'старая версия') + ', у вас ' + GAME_VERSION + '.';
+        els.lobbyStatus.classList.add('err');
+        return;
+      }
       guestName = String(m.name || 'Соперник').slice(0, 16);
       guestHat = clamp(m.hat | 0, 0, HATS.length - 1);
+      guestOk = true;
     }
     game.handleNetMsg(m);
   };
@@ -1703,7 +1713,7 @@ $('btn-host').addEventListener('click', () => {
   Net.onIncoming = () => {
     els.lobbyStatus.textContent = 'Соперник подключился! Начинаем бой…';
     setTimeout(() => {
-      if (!Net.connected) return; // пользователь вышел из лобби — reset() уже рвёт связь
+      if (!Net.connected || !guestOk) return; // пользователь вышел из лобби — reset() уже рвёт связь; версии не совпали — hello отвергнут
       const names = [myName(), guestName];
       // шляпы обеих сторон уезжают гостю в start-сообщении (sendStart);
       // настройки боя (размер карты, коты, арсенал, время хода) — тоже с хоста
@@ -1750,8 +1760,20 @@ function doJoin() {
   setJoinStatus('Подключаемся…');
   $('btn-do-join').disabled = true;
 
+  /* Версии не совпали (в ver/start хоста нет v или оно отличается от нашего):
+     в бой не идём — вместо этого показываем сообщение об обновлении */
+  const verBad = m => setJoinStatus('Обновите версию: у хоста ' + (m.v || 'старая версия') + ', у вас ' + GAME_VERSION + '.', true);
+
   Net.onMessage = m => {
+    if (m && m.s === 'ver') {
+      // хост ответил на hello своей версией — сверяем до боя
+      if (!Net.verOk(m.v)) { verBad(m); return; }
+    }
     if (m && m.s === 'start') {
+      /* Вторая линия обороны: старый хост не шлёт ver и не кладёт v в start —
+         гость бой тоже не начинает (сторону хоста не починить:
+         старый код о проверке не знает) */
+      if (!Net.verOk(m.v)) { verBad(m); return; }
       const go = terrain => {
         // таблица баланса от хоста: действует только на эту партию
         // (локальный weapons.js не переписываем)
@@ -1787,7 +1809,7 @@ function doJoin() {
     game.handleNetMsg(m);
   };
   Net.onOpen = () => {
-    Net.send({ s: 'hello', name: myName(), hat: myHat });
+    Net.send({ s: 'hello', name: myName(), hat: myHat, v: GAME_VERSION });
     setJoinStatus('Соединение установлено, ждём старта…');
   };
   Net.onClose = netLost;
