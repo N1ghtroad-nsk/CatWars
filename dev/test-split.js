@@ -32,7 +32,9 @@ const EXT = {
     'updateBirds', '_drownToastText', '_milkToastText', '_gasToastText', '_burnToastText',
   ],
   'ai.js': ['_aiCrate', 'aiPlanTurn', 'aiThink', 'aiShoot', 'simShotDistance'],
-  // 'crates.js': [],  // фаза 3
+  'crates.js': ['_rollCrateWait', '_rollCrateWeapon', '_pickSecretWeapon', '_crateWeapon',
+    'spawnSupplyPlane', 'pickSupplyDropX', 'updateCrates', 'takeCrate', 'mimicBite',
+    'mouseTakeCrate', 'crateBoom'],
 };
 
 // top-level функции в файлах-расширениях (не методы класса)
@@ -209,6 +211,114 @@ t('aiPlanTurn поставил таймер раздумья', ai.planT > 0);
 t('aiPlanTurn выбрал конечную цель', typeof ai.goalX === 'number' && isFinite(ai.goalX));
 t('aiThink ведёт направление', typeof ai.dir === 'number');
 t('aiThink с застреванием не падает', ai.thinkOk === true);
+
+// ---- смоук ящиков: развозка и жизнь ящика (перенесённые методы) ----
+vm.runInContext(`
+  globalThis.__cr = {};
+  (function () {
+  const g = new Game();
+  g.state = 'playing'; g.phase = 'supply'; g.mode = 'hotseat';
+  g.turnTeam = 0; g.turnIdx = 0;
+  g.terrain = {
+    isSolid: (x, y) => y >= 600,
+    groundY: () => 600,
+    surfaceY: new Array(WORLD_W).fill(600),
+    floods: [],
+  };
+  __cr.toasts = [];
+  g.onToast = msg => __cr.toasts.push(msg);
+  const mkC = (team, idx) => new Cat(team, idx, 300 + team * 200, 500, 'Кот' + team + idx, new Array(WEAPONS.length).fill(0));
+  g.cats = [mkC(0, 0), mkC(0, 1), mkC(0, 2), mkC(1, 0), mkC(1, 1), mkC(1, 2)];
+
+  // пулы содержимого: ожидание развозки, обычный, секрет; _crateWeapon хранит/кидает заново
+  __cr.wait = g._rollCrateWait();
+  const wi = g._rollCrateWeapon();
+  __cr.wiOk = !!WEAPONS[wi] && WEAPONS[wi].ammo !== Infinity && !WEAPONS[wi].build && !WEAPONS[wi].secret;
+  const sec = g._pickSecretWeapon();
+  __cr.secOk = !!WEAPONS[sec] && !!WEAPONS[sec].secret;
+  __cr.kept = g._crateWeapon({ w: wi }) === wi;
+  const lost = {};
+  const r2 = g._crateWeapon(lost);
+  __cr.rerolled = r2 === lost.w && !!WEAPONS[r2] && WEAPONS[r2].ammo !== Infinity;
+  __cr.goldSecret = !!WEAPONS[g._crateWeapon({ golden: true })].secret;
+
+  // самолёт развозки: рождается со сбросом, тост + событие гостю
+  g.spawnSupplyPlane();
+  __cr.plane = g.planes.length === 1 && g.planes[0].kind === 'supply' && g.planes[0].drops.length === 1;
+  __cr.supplyToast = __cr.toasts.some(m => /Самолёт припасов/.test(m));
+  __cr.supplyEvent = g.net.pendingEvents.some(e => e.k === 'supply');
+
+  // падающий ящик приземляется: грунт, камера держит секунду, событие, тост, supplyEndT
+  g.crates.push({ x: 1000, y: 400, vy: 0, t: 0, landed: false, w: wi });
+  let guard = 0;
+  while (g.crates.length && !g.crates[0].landed && guard++ < 600) g.updateCrates(1 / 60);
+  __cr.landed = g.crates.length === 1 && g.crates[0].landed;
+  __cr.camHold = g.crateCamT > 0;
+  __cr.landEvent = g.net.pendingEvents.some(e => e.k === 'crateLand');
+  __cr.landToast = __cr.toasts.some(m => /приземлился/i.test(m));
+
+  // подбор: кот коснулся ящика → +1 заряд, дельта боезапаса, анимация сундука, конец фазы
+  const cr = g.crates[0];
+  g.cats[0].x = cr.x; g.cats[0].y = cr.y;
+  g.updateCrates(1 / 60);
+  __cr.taken = g.crates.length === 0;
+  __cr.ammoUp = g.cats[0].ammo[wi] === 1;
+  __cr.ammoEvent = g.net.pendingAmmo.some(a => a[0] === 0 && a[1] === wi && a[2] === 1);
+  __cr.openFx = g.chestFx.some(f => f.kind === 'open');
+  __cr.endT = g.supplyEndT > 0;
+
+  // мимик: укус вместо подбора (-25 hp, анимация 'bite', тост)
+  g.cats[1].x = 2000; g.cats[1].y = 590;
+  const hp0 = g.cats[1].hp;
+  g.crates.push({ x: 2000, y: 590, vy: 0, t: 0, landed: true, mimic: true });
+  g.updateCrates(1 / 60);
+  __cr.mimicGone = g.crates.length === 0;
+  __cr.mimicHp = hp0 - g.cats[1].hp;
+  __cr.biteFx = g.chestFx.some(f => f.kind === 'bite');
+  __cr.biteToast = __cr.toasts.some(m => /мимик/i.test(m));
+
+  // crateBoom: ящик-пулемёт → очередь в случайном направлении (лёгкая ветка), ящик убран ДО детонации
+  const burstWi = WEAPONS.findIndex(w => w.burst);
+  g.crates.push({ x: 3000, y: 590, vy: 0, t: 0, landed: true, w: burstWi });
+  const sprays0 = g.sprays.length;
+  g.crateBoom(g.crates.length - 1);
+  __cr.boomGone = g.crates.length === 0;
+  __cr.spray = g.sprays.length === sprays0 + 1 && typeof g.sprays[g.sprays.length - 1].angle === 'number';
+
+  // заводная мышь привозит заряд хозяину (тост от её имени)
+  const mouseWi = WEAPONS.findIndex(w => w.runner && !w.bug);
+  g.mouseTakeCrate({ owner: 0, ownerIdx: 2, w: mouseWi }, { x: 4000, y: 590, w: wi });
+  __cr.mouseAmmo = g.cats[2].ammo[wi] === 1;
+  __cr.mouseToast = __cr.toasts.some(m => /Заводная мышь/.test(m));
+  })();
+`, ctx);
+const crs = vm.runInContext('__cr', ctx);
+t('_rollCrateWait в диапазоне 1–3', crs.wait >= 1 && crs.wait <= 3);
+t('_rollCrateWeapon — конечное, не стройка, не секрет', crs.wiOk);
+t('_pickSecretWeapon — секрет', crs.secOk);
+t('_crateWeapon хранит валидный индекс', crs.kept);
+t('_crateWeapon кидает заново потерянный индекс', crs.rerolled);
+t('_crateWeapon: золотой ящик — секрет', crs.goldSecret);
+t('spawnSupplyPlane родил самолёт развозки со сбросом', crs.plane);
+t('тост «самолёт припасов в пути»', crs.supplyToast);
+t('событие supply для гостя', crs.supplyEvent);
+t('падающий ящик приземлился на грунт', crs.landed);
+t('камера держит ящик секунду', crs.camHold);
+t('событие crateLand', crs.landEvent);
+t('тост «ящик приземлился»', crs.landToast);
+t('кот подобрал ящик', crs.taken);
+t('подбор: +1 заряд', crs.ammoUp);
+t('дельта боезапаса для гостя', crs.ammoEvent);
+t('анимация открытия сундука', crs.openFx);
+t('фаза закончилась после подбора', crs.endT);
+t('мимик: ящик исчез', crs.mimicGone);
+t('мимик: укус на 25', crs.mimicHp === 25);
+t('мимик: анимация укуса', crs.biteFx);
+t('мимик: тост', crs.biteToast);
+t('crateBoom убрал ящик', crs.boomGone);
+t('crateBoom: пулемёт → очередь', crs.spray);
+t('мышь привезла заряд хозяину', crs.mouseAmmo);
+t('тост от имени мыши', crs.mouseToast);
 
 console.log('\n' + pass + ' PASS, ' + fail + ' FAIL');
 process.exit(fail ? 1 : 0);
