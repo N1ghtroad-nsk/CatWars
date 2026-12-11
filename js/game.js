@@ -45,6 +45,20 @@ const SLIP_CONTROL_K = 0.3;    // управление на мыле: доля �
 const SLIP_CD = 1.2;           // кулдаун юза/звука «Скользко!» на кота (сек)
 const SOAP_FOAM = ['#ffffff', '#dce8ff', '#eef4ff']; // пена мыльного слоя (палитра частиц)
 const SNOW_FX = ['#ffffff', '#e8f2ff', '#cfe2f7'];   // снежный ком: снежная пух/брызги (палитра частиц)
+const GLASS_SHARD = ['#eaf7ff', '#c9ecff', '#ffffff']; // осколки бутылки «Коктейля Мурзикова» (палитра частиц)
+
+/* Баллистика капельки «Коктейля Мурзикова»: из (x0,y0) в (tx,ty) за время T
+   под гравитацией GRAV с верхним подбросом (брызга «фонтаном», а не по
+   настильной). Обе стороны считают ОДНУ И ТУ ЖЕ траекторию из тех же точек
+   (наблюдатель берёт цели из поля t события molotovPop), поэтому разлёт
+   выглядит одинаково у хоста и гостя. T растёт с дистанцией — дальние
+   капельки летят дольше, разлёт «размашисто» вспыхивает по прилёту */
+function molotovDropArc(x0, y0, tx, ty) {
+  const d = Math.hypot(tx - x0, ty - y0);
+  const T = 0.28 + d / 350;    // время полёта (0.38–0.53 с при разлёте 36–88 px)
+  const kick = 90 + d * 1.2;   // верхний подброс — капелька идёт дугой вверх
+  return { vx: (tx - x0) / T, vy0: (ty - y0) / T - 0.5 * GRAV * T - kick, T: T };
+}
 const LAND_FX_VY = 260;        // скорость касания земли: тише — пыль и глухой удар не нужны (сполз с камешка беззвучен)
 const CHARGE_SPEED = 85;          // % силы в секунду
 const MIN_POWER = 12;
@@ -301,6 +315,8 @@ class Game {
     this.lavaBlobs = []; // падающие кучки пикселей лавы
     this.lavas = [];     // горящие пятна лавы (оседают слоем земли)
     this.slips = [];     // тонкие скользкие слои мыла (рассыпанные пиксели по поверхности)
+    this.molotovDrops = []; // капельки «Коктейля Мурзикова», летящие к местам воспламенения
+                            // (визуал у обеих сторон; симулятор по прилёту зажигает кучку лавы)
     this.chestFx = [];   // анимации смерти сундуков (open/bite) — крутятся и в меню
     this.turnCount = 0; // ходов с прошлой развозки
     this.crateWait = 2; // ходов до следующей развозки (1-3)
@@ -421,7 +437,7 @@ class Game {
     for (const cl of this.clouds) cl.x = rand(WORLD_W + 400) - 200;
     this.cats = []; this.projectiles = []; this.particles = []; this.floaters = [];
     this.sprays = []; this.planes = [];
-    this.crates = []; this.lavaBlobs = []; this.lavas = []; this.slips = []; this.turnCount = 0; this.crateWait = this._rollCrateWait(); this.crateCamT = 0;
+    this.crates = []; this.lavaBlobs = []; this.lavas = []; this.slips = []; this.molotovDrops = []; this.turnCount = 0; this.crateWait = this._rollCrateWait(); this.crateCamT = 0;
     this.chestFx = []; // анимации смерти сундуков (открыл/кусил) — чисто визуальные
     this.supplyPhaseT = 0; this.supplyEndT = 0;
     Sfx.planeHum(false);
@@ -1367,6 +1383,32 @@ class Game {
       this.beams[i].t += dt;
       if (this.beams[i].t > RAIL_BEAM_T) this.beams.splice(i, 1);
     }
+    /* капельки «Коктейля Мурзикова» летят по баллистическим дугам к местам
+       воспламенения (общий блок — у ОБЕИХ сторон: наблюдатель спавнит свои
+       капельки из события molotovPop, траектория та же — molotovDropArc из
+       тех же точек; позиции аналитические, без дрейфа). По прилёту симулятор
+       зажигает кучку лавы (флаг lava) — она уедет наблюдателю полем lb
+       следующего снапшота (протокол не тронут; эффект появления кучки
+       доигрывает applySnapshot); капельки наблюдателя — чисто визуальные.
+       Окно полёта (≤0.55 с) короче ожидания сеттла хода (0.85 с), поэтому
+       кучки всегда вспыхивают раньше передачи хода */
+    for (let i = this.molotovDrops.length - 1; i >= 0; i--) {
+      const d = this.molotovDrops[i];
+      d.t += dt;
+      if (d.t >= d.T) {
+        this.molotovDrops.splice(i, 1);
+        if (d.lava && this.state === 'playing') {
+          this.lavas.push({ x: d.tx, y: d.ty, seed: (Math.random() * 1e9) | 0, turns: d.turns, t: 0 });
+          this.spawnParticles('fire', d.tx, d.ty - 4, 5);
+          this.shake = Math.min(20, this.shake + 4);
+          Sfx.boom(0.6); // как у lavaTouch: вспыхнувшая кучка слышна обеим сторонам
+        }
+        continue;
+      }
+      d.x = d.x0 + d.vx * d.t;
+      d.y = d.y0 + d.vy0 * d.t + 0.5 * GRAV * d.t * d.t;
+      d.vy = d.vy0 + GRAV * d.t;
+    }
     if (this.state === 'playing') {
       /* зарядка молнии: отсчёт до разряда (общий для обеих сторон — тикает
          и у симулятора, и у наблюдателя; бьёт ТОЛЬКО симулятор, наблюдателю
@@ -1989,7 +2031,7 @@ class Game {
     this.aim.charging = false;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика с матча не переезжает
     this.zapPending = null; // зарядка молнии с матча не переезжает
-    this.beams = []; this.railCam = null; // лучи и показ рейлгана — с матча не переезжают
+    this.beams = []; this.railCam = null; this.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля — с матча не переезжают
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
     Sfx.mouseRustle(false); this._mouseRustleOn = false; // шуршание мыши замолкает вместе с матчем
@@ -2609,6 +2651,26 @@ class Game {
         // видит наблюдатель (сам слой приехал полем sl снапшота)
         this.spawnParticles('puff', e.x, e.y - 2, 10, SOAP_FOAM);
         Sfx.splash();
+      } else if (e.k === 'molotovPop') { // коктейль Мурзикова разбился:
+        // «дзинь» стекла и осколки слышит и видит наблюдатель (сама главная
+        // кучка приехала полем lb снапшота — эффект появления, огонь, тряска
+        // и «бах», проигрывается в цикле lavas выше). Поле t — ЦЕЛИ разлёта:
+        // наблюдатель спавнит чисто визуальные капельки по ТЕМ ЖЕ дугам, что
+        // и симулятор (molotovDropArc из тех же точек) — разлёт видит ОБЕ
+        // стороны MP; сами кучки приедут lb, когда симулятор зажигает их по
+        // прилёту своих капелек (полей капелек в протоколе НЕТ)
+        this.spawnParticles('spark', e.x, e.y - 4, 8, GLASS_SHARD);
+        Sfx.glassBreak();
+        if (Array.isArray(e.t)) {
+          for (const tp of e.t) {
+            const a = molotovDropArc(e.x, e.y - 6, tp[0], tp[1]);
+            this.molotovDrops.push({
+              x0: e.x, y0: e.y - 6, x: e.x, y: e.y - 6,
+              vx: a.vx, vy0: a.vy0, vy: a.vy0, T: a.T, t: 0,
+              tx: tp[0], ty: tp[1],
+            });
+          }
+        }
       } else if (e.k === 'slip') { // скользкое мыло: скрип и «Скользко!» слышит
         // и видит наблюдатель (сам кот скользит по снапшоту — лерп поедет сам)
         Sfx.slip();

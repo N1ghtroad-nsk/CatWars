@@ -7,7 +7,7 @@
  * при несовпадении обеим сторонам «обновите версию» и бой не начинается
  * (проверка — Net.verOk в net.js). ИНКРЕМЕНТИРОВАТЬ ПЕРЕД КАЖДЫМ КОММИТОМ
  * (патч-разряд +1: 1.0.0 → 1.0.1 — см. AGENTS.md) */
-const GAME_VERSION = '1.0.9';
+const GAME_VERSION = '1.0.10';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -922,6 +922,57 @@ const Sfx = {
     g2.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.16);
     o.connect(g2); g2.connect(this.master);
     o.start(t0); o.stop(t0 + 0.18);
+  },
+
+  /* «Коктейль Мурзикова»: разбитие стекла — резкий «дзинь» шума через верхний
+     фильтр + разброс нисходящих «дзинь-дзинь» (осколки) + тихое низкое
+     «фшш» воспламенения смеси (~0.4 с). Играет симулятор при ударе бутылки о
+     грунт/кота/ящик (impactProjectile → molotovBurst), наблюдатель MP — из
+     события 'molotovPop' снапшота */
+  glassBreak() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    // «дзинь»: шум через highpass — острый бой стекла
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'highpass'; f.frequency.value = 2600;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.16, t0 + 0.008);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.17);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t0); src.stop(t0 + 0.2);
+    // осколки: три коротких нисходящих «дзинь» разной высоты
+    for (let k = 0; k < 3; k++) {
+      const tk = t0 + 0.02 + k * 0.05;
+      const o = this.ctx.createOscillator();
+      o.type = 'triangle';
+      const f0 = 2200 - k * 520;
+      o.frequency.setValueAtTime(f0, tk);
+      o.frequency.exponentialRampToValueAtTime(f0 * 0.42, tk + 0.09);
+      const g2 = this.ctx.createGain();
+      g2.gain.setValueAtTime(0.0001, tk);
+      g2.gain.exponentialRampToValueAtTime(0.075 - k * 0.018, tk + 0.006);
+      g2.gain.exponentialRampToValueAtTime(0.0001, tk + 0.1);
+      o.connect(g2); g2.connect(this.master);
+      o.start(tk); o.stop(tk + 0.12);
+    }
+    // «фшш» воспламенения: тихий раскрывающийся низкий шум (смесь горит)
+    const src2 = this.ctx.createBufferSource();
+    src2.buffer = this._noise();
+    src2.playbackRate.value = 0.7;
+    const f2 = this.ctx.createBiquadFilter();
+    f2.type = 'lowpass';
+    f2.frequency.setValueAtTime(280, t0 + 0.02);
+    f2.frequency.exponentialRampToValueAtTime(950, t0 + 0.1);
+    f2.frequency.exponentialRampToValueAtTime(240, t0 + 0.36);
+    const g3 = this.ctx.createGain();
+    g3.gain.setValueAtTime(0.0001, t0 + 0.02);
+    g3.gain.exponentialRampToValueAtTime(0.1, t0 + 0.09);
+    g3.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.4);
+    src2.connect(f2); f2.connect(g3); g3.connect(this.master);
+    src2.start(t0); src2.stop(t0 + 0.42);
   },
 
   // Молния: электрический треск + раскат грома

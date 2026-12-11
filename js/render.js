@@ -986,6 +986,15 @@ Game.prototype.drawProjectiles = function (ctx) {
       ctx.restore();
       continue;
     }
+    if (w.molotov) {
+      /* коктейль Мурзикова: бутылка кувыркается в полёте (прецедент
+         мыла/пружины — вращение от ГЛОБАЛЬНОГО времени со знаком скорости;
+         p.t в снапшотах не едет), горелка на шее мерцает */
+      ctx.rotate((p.t || this.time) * 7 * Math.sign(p.vx || 1));
+      this.drawMolotov(ctx, p);
+      ctx.restore();
+      continue;
+    }
     if (w.boomerang) {
       /* рыбный бумеранг: векторный (эмодзи 🪃 — Unicode 13, на части систем
          пустой квадрат — прецедент жука); накручивается вокруг своей оси
@@ -1146,6 +1155,8 @@ Game.prototype.drawProjectiles = function (ctx) {
   /* падающие кучки лавы и горящие пятна */
   for (const b of this.lavaBlobs) this.drawLavaBlob(ctx, b);
   for (const lv of this.lavas) this.drawLavaPatch(ctx, lv);
+  /* капельки «Коктейля Мурзикова», летящие к местам воспламенения */
+  for (const d of this.molotovDrops) this.drawMolotovDrop(ctx, d);
   /* точка лазерной указки */
   if (this.pointer) this.drawPointer(ctx, this.pointer);
 };
@@ -1450,6 +1461,81 @@ Game.prototype._soapBar = function (ctx, x, y, rot) {
   ctx.beginPath(); ctx.arc(1.5, -1.4, 0.9, 0, TAU); ctx.fill();
   ctx.beginPath(); ctx.arc(4.4, -0.8, 0.9, 0, TAU); ctx.fill();
   ctx.restore();
+};
+
+/* Коктейль Мурзикова: зелёная стеклянная бутылка с зажжённой запонкой в
+   горлышке — ВЕКТОРНО (прецедент жука/пружины/динамита: эмодзи на canvas
+   часть систем превращает в пустой квадрат). Бутылка рисуется «стоя»
+   (туловище внизу, горлышко вверху) — кувыркает её вызывающий (ветка
+   w.molotov в drawProjectiles); пламя мерцает (фаза от this.time и p.x —
+   одинакова у обеих сторон MP, на паузе замирает), тёплый ореол у запонки */
+Game.prototype.drawMolotov = function (ctx, p) {
+  ctx.save();
+  // туловище: скруглённое зелёное стекло с обводкой
+  ctx.fillStyle = 'rgba(98,168,98,0.92)';
+  ctx.strokeStyle = 'rgba(46,98,54,0.9)';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(-5, -4, 10, 15, 3.5);
+  else ctx.rect(-5, -4, 10, 15);
+  ctx.fill(); ctx.stroke();
+  // горлышко
+  ctx.fillRect(-2.2, -10, 4.4, 7);
+  ctx.strokeRect(-2.2, -10, 4.4, 7);
+  // блик стекла
+  ctx.fillStyle = 'rgba(255,255,255,0.4)';
+  ctx.fillRect(-3.4, -2, 1.8, 10);
+  // запонка: светлая тряпка, торчащая из горлышка
+  ctx.strokeStyle = '#e8dcc0';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(1.6, -13.5); ctx.stroke();
+  // пламя: тёплый ореол + две мерцающие капли
+  const fl = 0.75 + 0.25 * Math.sin(this.time * 27 + (p.x || 0) * 0.11);
+  const fg = ctx.createRadialGradient(1.6, -17, 1, 1.6, -17, 9);
+  fg.addColorStop(0, 'rgba(255,190,90,' + (0.5 * fl).toFixed(3) + ')');
+  fg.addColorStop(1, 'rgba(255,120,40,0)');
+  ctx.fillStyle = fg;
+  ctx.beginPath(); ctx.arc(1.6, -17, 9, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#ff8c3a';
+  ctx.beginPath();
+  ctx.moveTo(1.6, -22 - 3 * fl);
+  ctx.quadraticCurveTo(4.6, -17.5, 1.6, -14.5);
+  ctx.quadraticCurveTo(-1.4, -17.5, 1.6, -22 - 3 * fl);
+  ctx.fill();
+  ctx.fillStyle = '#ffe9a0';
+  ctx.beginPath();
+  ctx.moveTo(1.6, -19.5 - 2 * fl);
+  ctx.quadraticCurveTo(3.1, -17, 1.6, -15.2);
+  ctx.quadraticCurveTo(0.1, -17, 1.6, -19.5 - 2 * fl);
+  ctx.fill();
+  ctx.restore();
+};
+
+/* Капелька «Коктейля Мурзикова»: горящая капля брызг, летящая дугой к месту
+   воспламенения — светящееся ядро с тёплым ореолом и короткий хвост по
+   вектору скорости (ВЕКТОРНО, прецедент drawMolotov/drawLavaBlob — эмодзи на
+   canvas ненадёжны). Рисуют обе стороны MP: капельки симулятора по прилёту
+   зажигают кучку лавы, капельки наблюдателя — чисто визуальны (цели приехали
+   событием molotovPop, дуги те же — molotovDropArc) */
+Game.prototype.drawMolotovDrop = function (ctx, d) {
+  const vx = d.vx || 0, vy = d.vy || 0;
+  const sp = Math.hypot(vx, vy) || 1;
+  // хвост: три затухающие точки позади капли (вдоль обратной скорости)
+  for (let k = 3; k >= 1; k--) {
+    ctx.fillStyle = 'rgba(255,150,60,' + (0.28 - k * 0.07).toFixed(2) + ')';
+    ctx.beginPath();
+    ctx.arc(d.x - vx / sp * k * 3.2, d.y - vy / sp * k * 3.2, 1.7 - k * 0.35, 0, TAU);
+    ctx.fill();
+  }
+  // тёплый ореол + светлое ядро
+  const g = ctx.createRadialGradient(d.x, d.y, 0.5, d.x, d.y, 6);
+  g.addColorStop(0, 'rgba(255,200,110,0.85)');
+  g.addColorStop(1, 'rgba(255,110,30,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(d.x, d.y, 6, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#ffd76a';
+  ctx.beginPath(); ctx.arc(d.x, d.y, 1.9, 0, TAU); ctx.fill();
 };
 
 /* Динамит: ВЕКТОРНО (прецедент пружины/жука) — красная шашка, воткнутая в

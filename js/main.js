@@ -1110,7 +1110,7 @@ function backToMenu() {
   game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
   game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
   game.zapPending = null; // зарядка молнии в меню не тащим
-  game.beams = []; game.railCam = null; // лучи и показ рейлгана в меню не тащим
+  game.beams = []; game.railCam = null; game.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля в меню не тащим
   updateRecordLine(); // серия могла измениться этим матчем
   showScreen('menu');
 }
