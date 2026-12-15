@@ -1422,9 +1422,6 @@ function updateAimFromPointer(e) {
   const dx = w.x - c.x, dy = w.y - (c.y - 4);
   if (dx * dx + dy * dy > 36) {
     let ang = Math.atan2(dy, dx);
-    /* миномётный тип (fixedPow — рыбомёт/артобстрел): превью-угол тоже в
-       конусе ВВЕРХ ±45° от вертикали, чтобы стрелка не обещала невозможного */
-    if (WEAPONS[game.selectedWeapon].fixedPow) ang = clampArcAngle(ang);
     game.aim.angle = ang;
   }
 }

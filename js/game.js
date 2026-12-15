@@ -195,22 +195,6 @@ function setWeaponsTable(data) {
   SECRET_WI = WEAPONS.findIndex(w => w.secret && w.meteor);
 }
 
-/* Кламп угла для миномётного типа оружия (fixedPow — рыбомёт/артобстрел):
-   выстрел идёт ВВЕРХ в конусе ±45° от вертикали (π/4). Отклонение меряется
-   от вертикали (−π/2, у канваса y вниз) с заворотом в (−π, π], поэтому
-   «влево-вниз» сворачивается в «влево-вверх», а не в «вправо-вверх»
-   (наивный clamp(angle) перевернул бы сторону). Зовётся из двух мест:
-   updateAimFromPointer (main.js — превью стрелки и траектории) и tryFire
-   (авторитет: угол гостя может прийти по сети несогласованным) */
-function clampArcAngle(ang) {
-  const L = Math.PI / 4; // 45° от вертикали
-  let dev = ang + Math.PI / 2;
-  while (dev > Math.PI) dev -= Math.PI * 2;
-  while (dev <= -Math.PI) dev += Math.PI * 2;
-  if (dev > L) dev = L; else if (dev < -L) dev = -L;
-  return dev - Math.PI / 2;
-}
-
 /* Длина луча рейлгана: максимум — дальше полёта (cfg.dist), если же ray
    упирается в границу мира раньше — короче. Луч мгновенный (хитскан),
    но визуал и хитбоксы считаются по одному и тому же отрезку — функция
@@ -1086,10 +1070,6 @@ class Game {
     if (!c || !c.alive || c.lockT > 0) return false;
     weaponIdx = clamp(weaponIdx | 0, 0, WEAPONS.length - 1);
     const w = WEAPONS[weaponIdx];
-    /* миномётный тип (fixedPow — рыбомёт/артобстрел): угол в конус ВВЕРХ
-       ±45° от вертикали; авторитетно именно здесь — угол гостя мог прийти
-       по сети несогласованным (своё превью гость клампит у себя) */
-    if (w.fixedPow) angle = clampArcAngle(angle);
     const pw = clamp(power, MIN_POWER, 100);
 
     /* квантовый котик: пара проверяется ДО списания заряда — промах мимо
