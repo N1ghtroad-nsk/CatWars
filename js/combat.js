@@ -640,6 +640,12 @@ Object.assign(Game.prototype, {
         if (p.fuse <= 0) { this.explode(p.x, p.y, w, undefined, p.owner, p.ownerIdx); this.projectiles.splice(i, 1); continue; }
       }
 
+      /* передержка осколков кластерной рыбки (CLUSTER_GRACE): тикает только
+         у баллистики (все st-ветки выше делают continue); у снарядов без
+         grace поля нет — undefined > 0 false, поведение не меняется */
+      if (p.grace > 0) p.grace -= dt;
+      const canHitCat = !(p.grace > 0);
+
       const speed = Math.hypot(p.vx, p.vy);
       const steps = clamp(Math.ceil(speed * dt / 7), 1, 26);
       const sdt = dt / steps;
@@ -649,9 +655,10 @@ Object.assign(Game.prototype, {
         p.vy += GRAV * (isBomb ? 1 : w.grav) * sdt;
         const nx = p.x + p.vx * sdt;
         const ny = p.y + p.vy * sdt;
-        // попадание в кота
+        // попадание в кота (осколок кластера в передержке — проходит сквозь
+        // кота: иначе он детонирует об него в первый же кадр после дробления)
         for (const c of this.cats) {
-          if (c.alive && dist(nx, ny, c.x, c.y) < c.r + 8) {
+          if (canHitCat && c.alive && dist(nx, ny, c.x, c.y) < c.r + 8) {
             if (w.field && !p.st) { this.armField(p, w); stop = true; }
             else if (w.cuke) { this.scareCat(c, p, w); dead = true; } // кот снёс огурец в полёте — тот же испуг
             else {
@@ -1343,17 +1350,21 @@ Object.assign(Game.prototype, {
       this.explode(p.x, p.y, Object.assign({}, w, { radius: w.bombs.radius, dmg: w.bombs.dmg }), knockAng, p.owner, p.ownerIdx);
       return;
     }
-    if (w.cluster && !p.small) { // дробится на 3 мелких кластера
+    if (w.cluster && !p.small) { // носитель ВЗРЫВАЕТСЯ (свой radius/dmg) и делится на 3 мелких кластера
       const cn = w.cluster;
       for (let k = 0; k < cn.n; k++) {
         this.projectiles.push({
           kind: 'cluster', w: p.w, small: 1, x: p.x, y: p.y - 6,
           vx: rand(-cn.spread, cn.spread), vy: -rand(cn.up * 0.6, cn.up),
+          grace: CLUSTER_GRACE, // передержка от кота: родитель дробится вплотную (см. canHitCat в updateProjectiles)
           fuse: 0, owner: p.owner, t: 0, st: 0,
         });
       }
-      this.spawnParticles('puff', p.x, p.y, 6);
-      Sfx.bounce();
+      /* взрыв носителя — свой radius/dmg из таблицы (кластер/рыбомёт/артобстрел);
+         FX, тряска, звук boom и событие уже внутри explode (пуф+«бум» не дублируем).
+         Осколки рождены ДО взрыва, но explode их не трогает (st=0, не мина/пружина/
+         динамит) — разлет по хитбоксам котов даёт им передержка grace */
+      this.explode(p.x, p.y, w, knockAng, p.owner, p.ownerIdx);
       return;
     }
     if (w.meteor) { // КОТАКЛИЗМ: огненный залп поверх обычного взрыва (радиус 170)

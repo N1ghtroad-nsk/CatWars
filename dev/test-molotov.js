@@ -1,7 +1,7 @@
 /* Headless-проверка «Коктейля Мурзикова» (molotov): грузит js/util.js +
    weapons.js + terrain.js + game.js + fx.js + ai.js + crates.js + combat.js
    в vm (DOM-заглушки) и проверяет:
-   - таблицу и арсеналы (запись в КОНЦЕ таблицы — индексы не сдвинуты;
+   - таблицу и арсеналы (запись в хвосте таблицы — индексы не сдвинуты;
      заряды: rich 3 из таблицы, std/min — 1; конфиг пережил JSON
      round-trip; не секрет/не билд — пул ящиков открыт);
    - tryFire: заряд, фаза flight, отход, снаряд kind 'molotov', событие
@@ -126,7 +126,10 @@ const MI = ev('MI');
    ===================================================================== */
 const MW = vm.runInContext('WEAPONS[MI]', ctx);
 t('коктейль в таблице (key/name/icon)', MW && MW.key === 'molotov' && MW.name === 'Коктейль Мурзикова' && MW.icon === '🍾');
-t('запись в КОНЦЕ таблицы (индексы существующих не сдвинуты)', ev(`WEAPONS[WEAPONS.length - 1].key === 'molotov'`));
+t('запись в хвосте таблицы (индексы существующих не сдвинуты): рейлган < коктейль < огнемёт', ev(`
+  WEAPONS.findIndex(w => w.key === 'railgun') < WEAPONS.findIndex(w => w.key === 'molotov') &&
+  WEAPONS.findIndex(w => w.key === 'molotov') < WEAPONS.findIndex(w => w.key === 'flamer')
+`));
 t('конфиг molotov {n:3, turns:3} пережил normalizeWeapons', MW.molotov && MW.molotov.n === 3 && MW.molotov.turns === 3 && MW.molotov.spreadMin === 36 && MW.molotov.spreadMax === 88);
 t('без взрыва и кратера (radius/dmg нулевые), ИИ не использует (нет ai)', MW.radius === 0 && MW.dmg === 0 && !MW.ai);
 t('эффективные заряды 1-1-3: min/std — 1 (карты), rich — 3 (из таблицы)', ev(`
