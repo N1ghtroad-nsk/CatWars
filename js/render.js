@@ -709,6 +709,23 @@ Game.prototype.drawCats = function (ctx) {
       ctx.fillStyle = 'rgba(217,194,255,0.95)';
       ctx.fillText('Zzz', c.x + 12, c.y - 30 + bob);
     }
+    /* испуг у взрыва: «!» вспыхивает и тает (текст — ВНЕ зеркального
+       трансформата кота, прецедент Zzz) */
+    if (c.startleT > 0 && !c.sleeping) {
+      const k = clamp(c.startleT / CAT_STARTLE_T, 0, 1);
+      ctx.font = 'bold 17px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = 'rgba(255,232,130,' + (0.95 * Math.min(1, k * 2.5)).toFixed(2) + ')';
+      ctx.fillText('!', c.x + 17, c.y - 32 - (1 - k) * 7);
+    }
+    /* шипит врагу: «ш-ш-ш!» пульсирует у пасти (тише и мельче Zzz) */
+    if ((c.hiss || 0) > 0.45 && !c.sleeping) {
+      ctx.font = '12px sans-serif';
+      ctx.textAlign = 'center';
+      const a = 0.5 + 0.35 * Math.sin(this.time * 13 + c.idx * 2.3);
+      ctx.fillStyle = 'rgba(255,255,255,' + a.toFixed(2) + ')';
+      ctx.fillText('ш-ш-ш!', c.x + c.face * 24, c.y - 30);
+    }
   }
 };
 
@@ -764,21 +781,55 @@ Game.prototype.drawCat = function (ctx, c) {
   const hold = this._holdWeapon();
   const hw = (hold && hold.c === c && s > 0.02) ? hold : null;
 
-  // хвост (сидя — лежит вдоль земли за корпусом, кончик покачивается)
+  /* Настроение (чистый визуал, тикает updateCatMoods в game.js): h —
+     интенсивность выгибания спины/шипения (враг рядом), fl — распушенность
+     хвоста (взрыв рядом; гаснет в последние 0.5 с fluffT), yawnEnv —
+     огибающая зевка (простая анимация) */
+  const h = clamp(c.hiss || 0, 0, 1);
+  const fl = c.fluffT > 0 ? clamp(c.fluffT / 0.5, 0, 1) : 0;
+  let yawnEnv = 0;
+  if (c.idleAnim && c.idleAnim.kind === 'yawn') {
+    yawnEnv = Math.sin(Math.PI * clamp(1 - c.idleAnim.t / c.idleAnim.dur, 0, 1));
+  }
+  /* чес за ухом: scrEnv — огибающая подъёма задней лапы (0..1), scrDip —
+     отдельный штрих: лапа РЕЗКО прижимается вниз (u < 0.3) и медленно
+     возвращается; за всю анимацию — ЧЕТЫРЕ штриха. Голова кивает и глаза
+     жмурятся В ТАКТ scrDip. Считается ДО головы — голова его использует */
+  let scrEnv = 0, scrDip = 0;
+  if (c.idleAnim && c.idleAnim.kind === 'scratch') {
+    const p = clamp(1 - c.idleAnim.t / c.idleAnim.dur, 0, 1);
+    scrEnv = clamp(Math.min(p * 5, (1 - p) * 5), 0, 1);
+    const u = (p * 4) % 1;
+    scrDip = (u < 0.3 ? Math.sin(u / 0.3 * Math.PI * 0.5) : 1 - (u - 0.3) / 0.7) * scrEnv;
+  }
+
+  // хвост (сидя — лежит вдоль земли за корпусом, кончик покачивается;
+  // шипение/испуг — поднимается трубой и пушится)
   const tw = Math.sin(c.tailT * 2.4) * 7;
-  ctx.strokeStyle = furDark; ctx.lineWidth = 5; ctx.lineCap = 'round';
+  const tU = clamp(h * 0.85 + fl * 0.8, 0, 1);
+  ctx.strokeStyle = furDark; ctx.lineWidth = 5 + 3.4 * fl; ctx.lineCap = 'round';
   ctx.beginPath();
   ctx.moveTo(lerp(-11, -9, s), lerp(5, 9, s));
-  ctx.quadraticCurveTo(lerp(-24, -21, s), lerp(tw * 0.5, 13 + tw * 0.35, s), lerp(-19, -14, s), lerp(-15 + tw, 9 + tw * 0.5, s));
+  ctx.quadraticCurveTo(
+    lerp(-24, -21, s) - 7 * tU,
+    lerp(tw * 0.5, 13 + tw * 0.35, s) - 8 * tU,
+    lerp(-19, -14, s) - 7 * tU,
+    lerp(-15 + tw, 9 + tw * 0.5, s) - 19 * tU);
   ctx.stroke();
 
   /* тело: при посадке отклоняется назад; полоски и брюшко — ВНУТРИ трансла
-     тела (следуют за его поворотом) */
+     тела (следуют за его поворотом). Шипение: тело ПОДНЯТО, спина выгнута
+     дугой — над хребтом горб (эллипс того же цвета, сплавляется с корпусом;
+     пик смещён назад, к крупу), кот надувается */
   ctx.save();
-  ctx.translate(lerp(0, -1.5, s), lerp(6, 7.5, s));
-  ctx.rotate(lerp(0, -0.4, s));
+  ctx.translate(lerp(0, -1.5, s), lerp(6, 7.5, s) - 2.5 * h);
+  ctx.rotate(lerp(0, -0.4, s) + 0.2 * h);
   ctx.fillStyle = furCol;
-  ctx.beginPath(); ctx.ellipse(0, 0, lerp(14, 12.5, s), lerp(11, 11.5, s), 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0, 0, lerp(14, 12.5, s) * (1 + 0.05 * fl), lerp(11, 11.5, s) * (1 + 0.09 * h + 0.06 * fl), 0, 0, TAU); ctx.fill();
+  if (h > 0.02) { // выгнутая спина: горб над хребтом (пик смещён НАЗАД —
+    // иначе повёрнутый к голове корпус прячет его за опущенной головой)
+    ctx.beginPath(); ctx.ellipse(-5, -6.5, 8, 5 + 8.5 * h, 0, 0, TAU); ctx.fill();
+  }
   ctx.fillStyle = bellyCol;
   ctx.beginPath(); ctx.ellipse(lerp(2, 3, s), lerp(3, 2.5, s), lerp(8, 7.5, s), 6, 0, 0, TAU); ctx.fill();
   /* «Матроскин»: тёмные полоски на спине — координаты ОТНОСИТЕЛЬНО центра
@@ -792,15 +843,22 @@ Game.prototype.drawCat = function (ctx, c) {
   }
   ctx.restore();
 
-  // лапки (сидя: задняя — бедро крупнее и выше, передняя — вытянута вперёд)
+  // лапки (сидя: задняя — бедро крупнее и выше, передняя — вытянута вперёд);
+  // чес за ухом: ПОДНЯТАЯ лапа — и есть задняя, её палец гаснет по мере подъёма
   const walking = Math.abs(c.vx) > 25 && c.onGround;
   const step = walking ? Math.sin(t * 15) * 3 * (1 - s) : 0;
   ctx.fillStyle = furDark;
+  ctx.save();
+  if (scrEnv > 0.02) ctx.globalAlpha *= clamp(1 - scrEnv * 1.4, 0, 1);
   ctx.beginPath(); ctx.ellipse(lerp(-6, -4.5, s), lerp(15, 12.5, s) + step * 0.4, lerp(4.2, 6.2, s), lerp(3.4, 5.2, s), 0, 0, TAU); ctx.fill();
+  ctx.restore();
   ctx.beginPath(); ctx.ellipse(lerp(6, 8, s), lerp(15, 15.5, s) - step * 0.4, lerp(4.2, 4.6, s), 3.4, 0, 0, TAU); ctx.fill();
 
-  // голова (сидя — чуть выше и вперёд: кот выпрямляется)
-  const hx = lerp(6, 7, s), hy = lerp(-8, -10, s);
+  /* голова (сидя — чуть выше и вперёд: кот выпрямляется; шипит — НИЗКО
+     опущена и подана к врагу, спина при этом выгнута горбом; зевает —
+     задирает вверх; чешет за ухом — кивает вниз В ТАКТ каждого штриха) */
+  const hx = lerp(6, 7, s) + 2 * h;
+  const hy = lerp(-8, -10, s) - 2.2 * yawnEnv + 5 * h + 1.8 * scrDip;
   ctx.fillStyle = furCol;
   ctx.beginPath(); ctx.arc(hx, hy, 10, 0, TAU); ctx.fill();
   // уши
@@ -814,6 +872,17 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.moveTo(hx - 7.5, hy - 5); ctx.lineTo(hx - 8, hy - 12); ctx.lineTo(hx - 3, hy - 7.5); ctx.closePath(); ctx.fill();
   ctx.beginPath();
   ctx.moveTo(hx + 3, hy - 7.5); ctx.lineTo(hx + 6, hy - 12); ctx.lineTo(hx + 7, hy - 5.5); ctx.closePath(); ctx.fill();
+  /* Просто: чешет за ухом ЗАДНЕЙ лапой (дальней от головы; c.idleAnim
+     'scratch') — лапка поднимается от бедра вдоль тела к уху и РЕЗКО
+     шаракает ВНИЗ 3–4 раза (scrDip: быстрый прижим — медленный возврат),
+     голова кивает в такт (см. hy). Рисруется до шляпы: лапка под полем */
+  if (scrEnv > 0.02) {
+    const px = lerp(-2, hx - 8.5, scrEnv), py = lerp(9, hy - 4 + 2.2 * scrDip, scrEnv);
+    ctx.strokeStyle = furDark; ctx.lineWidth = 3.4; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-4, 9); ctx.quadraticCurveTo(-9, 1, px, py); ctx.stroke();
+    ctx.fillStyle = furDark;
+    ctx.beginPath(); ctx.arc(px, py, 2.4, 0, TAU); ctx.fill();
+  }
   /* «Матроскин»: три полоски на лбу между ушами (нижние концы не залезают
      на глаза — те рисжаются ниже и всё равно перекроют) */
   if (c.skin === 2) {
@@ -836,29 +905,59 @@ Game.prototype.drawCat = function (ctx, c) {
   // Шляпа (косметика): та же функция, что и в превью меню
   drawHatOn(ctx, c.hat, t, hx, hy, teamCol);
 
-  // глаза (спящий кот спит с закрытыми глазами; в панике/от боли/на мыле — распахнуты)
-  const shock = !!(c.panic || c.hurtT > 0 || c.slipT > 0);
-  if (c.blink > 0 || c.sleeping) {
+  // глаза (спящий кот спит с закрытыми глазами; в панике/от боли/на мыле/
+  // у взрыва/при шипении — распахнуты; при зевке — закрыты; при чесе за
+  // ухом — ЖМУРИТСЯ: глаза сужаются в щёлочки, в такт штрихам — ещё сильнее)
+  const shock = !!(c.panic || c.hurtT > 0 || c.slipT > 0 || c.startleT > 0 || h > 0.35);
+  const squint = scrEnv * (0.45 + 0.55 * scrDip); // 0..1 — насколько жмурятся
+  if (c.blink > 0 || c.sleeping || yawnEnv > 0.2) {
     ctx.strokeStyle = lidCol; ctx.lineWidth = 1.6;
     ctx.beginPath(); ctx.moveTo(hx - 6, hy - 1); ctx.lineTo(hx - 2, hy - 1); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(hx + 3, hy - 1); ctx.lineTo(hx + 7, hy - 1); ctx.stroke();
   } else {
     const er = shock ? 2.9 : 2.1;
+    const ery = (er + 0.7) * (1 - 0.62 * squint); // прищур — глаза в щёлочки
     ctx.fillStyle = eyeCol;
-    ctx.beginPath(); ctx.ellipse(hx - 4, hy - 1.5, er, er + 0.7, 0, 0, TAU); ctx.fill();
-    ctx.beginPath(); ctx.ellipse(hx + 5, hy - 1.5, er, er + 0.7, 0, 0, TAU); ctx.fill();
-    ctx.fillStyle = '#fff';
-    ctx.beginPath(); ctx.arc(hx - 3.4, hy - 2.6, 0.8, 0, TAU); ctx.fill();
-    ctx.beginPath(); ctx.arc(hx + 5.6, hy - 2.6, 0.8, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(hx - 4, hy - 1.5, er, ery, 0, 0, TAU); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(hx + 5, hy - 1.5, er, ery, 0, 0, TAU); ctx.fill();
+    if (squint < 0.5) { // блики гаснут, когда глаз сузился в щёлочку
+      ctx.fillStyle = '#fff';
+      ctx.beginPath(); ctx.arc(hx - 3.4, hy - 2.6, 0.8, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(hx + 5.6, hy - 2.6, 0.8, 0, TAU); ctx.fill();
+    }
   }
   // нос
   ctx.fillStyle = '#e8899a';
   ctx.beginPath();
   ctx.moveTo(hx + 8.5, hy + 1.5); ctx.lineTo(hx + 11, hy + 2.6); ctx.lineTo(hx + 8.5, hy + 3.8); ctx.closePath(); ctx.fill();
-  // открытый рот, когда испуган или подбит
-  if (shock && !c.sleeping) {
+  // открытый рот, когда испуган или подбит (при шипении его заменяет рот
+  // шипения — два стака не рисуются)
+  if (shock && h <= 0.3 && !c.sleeping) {
     ctx.fillStyle = '#5a2a33';
     ctx.beginPath(); ctx.ellipse(hx + 6, hy + 5.6, 2.2, 2.7, 0, 0, TAU); ctx.fill();
+  }
+  /* шипит врагу: рот — ПО X МЕЖДУ ГЛАЗАМИ (середина между hx−4 и hx+5;
+     боком он сползал к подбородку и кот становился похож на мышь), шире,
+     чем при испуге, и два клыка от верхней губы — «ц-с-с» читается без звука */
+  if (h > 0.3 && !c.sleeping) {
+    const mry = 1.6 + 2.0 * h;      // полувысота рта
+    const mtop = hy + 4.2 - mry;    // верхняя губа — от неё растут клыки
+    ctx.fillStyle = '#5a2a33';
+    ctx.beginPath(); ctx.ellipse(hx + 0.5, hy + 4.2, 2.4, mry, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.moveTo(hx - 1.4, mtop + 0.5); ctx.lineTo(hx - 0.6, mtop + 2.5); ctx.lineTo(hx + 0.2, mtop + 0.5); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(hx + 0.8, mtop + 0.5); ctx.lineTo(hx + 1.6, mtop + 2.3); ctx.lineTo(hx + 2.4, mtop + 0.5); ctx.closePath(); ctx.fill();
+  }
+  /* зевает (простая анимация): рот открыт широко по огибающей — ПО X МЕЖДУ
+     ГЛАЗАМИ (как у шипения), клыки от верхней губы */
+  if (yawnEnv > 0.12) {
+    const yry = 1.2 + 2.6 * yawnEnv;  // полувысота рта
+    const ytop = hy + 4.4 - yry;      // верхняя губа
+    ctx.fillStyle = '#5a2a33';
+    ctx.beginPath(); ctx.ellipse(hx + 0.5, hy + 4.4, 2.7, yry, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fff';
+    ctx.beginPath(); ctx.moveTo(hx - 1.6, ytop + 0.5); ctx.lineTo(hx - 0.8, ytop + 2.5); ctx.lineTo(hx, ytop + 0.5); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(hx + 1.0, ytop + 0.5); ctx.lineTo(hx + 1.8, ytop + 2.3); ctx.lineTo(hx + 2.6, ytop + 0.5); ctx.closePath(); ctx.fill();
   }
   // капля пота у покалеченного кота (hp ≤ 35)
   if (c.hp > 0 && c.hp <= 35) {

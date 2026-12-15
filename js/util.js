@@ -7,7 +7,7 @@
  * при несовпадении обеим сторонам «обновите версию» и бой не начинается
  * (проверка — Net.verOk в net.js). ИНКРЕМЕНТИРОВАТЬ ПЕРЕД КАЖДЫМ КОММИТОМ
  * (патч-разряд +1: 1.0.0 → 1.0.1 — см. AGENTS.md) */
-const GAME_VERSION = '1.0.12';
+const GAME_VERSION = '1.0.13';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -372,12 +372,12 @@ const Sfx = {
     o.start(t0); o.stop(t0 + 0.1);
   },
 
-  /* Шипение фитиля динамита: длинное «цссс» на всё время горения — шум
-     через полосовой фильтр (яркий «с»), с лёгким тремоло громкости (фитиль
-     «потрескивает») и мягким затуханием хвоста. dur — длина фитиля в секундах
-     (по умолчанию 3 — dynFuse из таблицы оружия). Разовый: на паузе уходит
-     за muffle-фильтр вместе со всем боем (как прочие звуки) */
-  hiss(dur = 3) {
+  /* Шипение: «цссс» — шум через полосовой фильтр (яркий «с»), с лёгким
+     тремоло громкости и мягким затуханием хвоста. dur — длительность в
+     секундах (по умолчанию 3 — фитиль динамита, dynFuse из таблицы оружия);
+     vol — громкость (кот, шипящий врагу, шипит тише — updateCatMoods).
+     Разовый: на паузе уходит за muffle-фильтр вместе со всем боем */
+  hiss(dur = 3, vol = 0.17) {
     if (!this.ensure(true) || this.muted) return;
     const t0 = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
@@ -387,8 +387,8 @@ const Sfx = {
     f.type = 'bandpass'; f.frequency.value = 4200; f.Q.value = 0.6;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.17, t0 + 0.06);            // «ц-с-с» зажигания
-    g.gain.setValueAtTime(0.17, t0 + Math.max(0.1, dur - 0.4));
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.06);            // «ц-с-с» зажигания
+    g.gain.setValueAtTime(vol, t0 + Math.max(0.1, dur - 0.4));
     g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);           // хвост мягко гаснет
     // тремоло громкости: синус 23 Гц через gain-глубину — складывается
     // с автоматикой параметра (прецедент LFO «дыхания» приглушения)
@@ -402,6 +402,59 @@ const Sfx = {
     lfo.onended = () => {
       try { src.disconnect(); f.disconnect(); g.disconnect(); lfo.disconnect(); lg.disconnect(); } catch (e) {}
     };
+  },
+
+  /* «Шурх» — шорох задней лапы за ухом: сухой шум через полосовой фильтр,
+     сползающий 2400→1300 Гц (движение лапы вдоль тела), короткий (~0.11 с),
+     playbackRate случайна — у каждого штриха свой «голос». По одному на
+     штрих почёсывания (updateCatMoods считает переходы штрихов, 4 за 1.5 с).
+     Разовый: под мьютом / без AudioContext — no-op */
+  scratch() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const dur = 0.11;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    src.playbackRate.value = 0.9 + Math.random() * 0.35;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.Q.value = 0.9;
+    f.frequency.setValueAtTime(2400, t0);
+    f.frequency.exponentialRampToValueAtTime(1300, t0 + dur);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.012); // сухой вход (после
+    // полосового шума остаётся ~0.07 пика — иначе шурх утонет в бою)
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(f); f.connect(g); g.connect(this.master);
+    src.start(t0); src.stop(t0 + dur + 0.02);
+  },
+
+  /* «Мя-а-у» — протяжный мяв зевка: скелет «мяу», но длиннее (~0.95 с),
+     подъём медленнее (рот раскрывается по зевку) и спуск мягче; сверху
+     тихая шумовая примесь — дыхательность. Зовётся из updateCatMoods
+     при НАЧАЛЕ зевка (однократно на анимацию) */
+  yawnMeow() {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const dur = 0.95;
+    const o = this.ctx.createOscillator();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(340, t0);
+    o.frequency.exponentialRampToValueAtTime(680, t0 + dur * 0.38); // тянется вверх
+    o.frequency.exponentialRampToValueAtTime(230, t0 + dur);        // и тонет
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass'; f.frequency.value = 1400; f.Q.value = 1.6;
+    o.connect(f);
+    this._env(f, t0, 0.09, 0.20, dur); // мягкая атака — зевок открывается плавно
+    o.start(t0); o.stop(t0 + dur + 0.05);
+    // дыхательность: тихий шум через полосовой вдоль всего мява
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    const bf = this.ctx.createBiquadFilter();
+    bf.type = 'bandpass'; bf.frequency.value = 1800; bf.Q.value = 0.8;
+    this._env(bf, t0, 0.12, 0.045, dur * 0.9);
+    src.connect(bf);
+    src.start(t0); src.stop(t0 + dur);
   },
 
   // Приземление кота: глухой удар о землю + сухой шорох грунта.

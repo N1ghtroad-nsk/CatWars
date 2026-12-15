@@ -117,6 +117,18 @@ const RAIL_SPARK = ['#9fd8ff', '#4aa8ff', '#e8f6ff', '#bfe3ff']; // синие �
 const RAIL_BEAM_T = 0.6;  // жизнь луча рейлгана (с) — тает, как молния
 const RAIL_CAM_T = 0.55;  // сколько камера держит КАЖДОГО пораженного кота при последовательном показе
 const RAIL_HOLE_R = 7;    // радиус тоннеля рейлгана в грунте (дырка по форме луча: капсула ±7 px)
+/* Настроение котов (чистый визуал; updateCatMoods/catStartle в game.js, рисуется
+   render.drawCat): враг на одной высоте ближе CAT_HISS_R px — кот выгибает спину
+   и шипит (hiss 0..1, «ц-с-с» с кулдауном на кота); взрыв ближе (радиус +
+   CAT_STARTLE_R) — резкий поворот к грохоту, распушенный хвост (CAT_FLUFF_T)
+   и «!» над головой (CAT_STARTLE_T); в покою — чесать за ухом или зевать.
+   По сети НЕ едет (как hurtT/sitT): каждая сторона играет локально из тех же
+   позиций (у наблюдателя они лерпятся) и тех же взрывов (explode/ops) */
+const CAT_HISS_R = 130;      // «рядом»: дистанция шипения от врага (px)
+const CAT_HISS_DY = 70;      // допустимая разница высот «на одной земле» (px)
+const CAT_FLUFF_T = 2.4;     // длительность распушенного хвоста (сек)
+const CAT_STARTLE_T = 0.55;  // длительность «!» после взрыва (сек)
+const CAT_STARTLE_R = 150;   // доп. радиус вокруг взрыва для испуга (px)
 
 /* Причины смерти кота (статистика матча, финальный экран):
    'boom' — взрыв/прямое попадание/молния/пули, 'water' — утопление,
@@ -332,6 +344,21 @@ class Cat {
        площадного огня — общий с лавой (c.lavaCd в updateLavas). По сети НЕ
        едет, как lavaCd/hurtT: урон считает только симулятор */
     this.flameCd = 0;
+    /* настроение (чистый визуал, тикает updateCatMoods у всех ролей; по сети
+       НЕ едет — как hurtT): hiss — сглаженная интенсивность выгибания спины/
+       шипения (0..1; враг рядом), fluffT — таймер распушенного хвоста (взрыв
+       рядом), startleT — таймер «!» над головой, hissCdT — кулдаун звука
+       «ц-с-с», idleT — отсчёт до простой анимации (чешет за ухом/зевает),
+       idleAnim — текущая простая {kind:'scratch'|'yawn', t, dur};
+       _mvX/_mvY — прошлая позиция (неподвижность меряется ИЗМЕНЕНИЕМ ПОЗИЦИИ —
+       работает и у наблюдателя, прецедент _updateHold) */
+    this.hiss = 0;
+    this.fluffT = 0;
+    this.startleT = 0;
+    this.hissCdT = 0;
+    this.idleT = rand(2.5, 7);
+    this.idleAnim = null;
+    this._mvX = x; this._mvY = y;
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -851,6 +878,117 @@ class Game {
       c.windT += (wt - c.windT) * Math.min(1, dt * 12);
       if (c.windT < 0.002) c.windT = 0; // без хвостового остатка (экспонента не доходит до нуля)
       c.throwT = Math.max(0, c.throwT - dt);
+    }
+  }
+
+  /* ---------- настроение котов (чистый визуал) ---------- */
+
+  /* Настроение: тикает у ВСЕХ ролей и состояний из update (как _updateHold) —
+     по сети не едет (как hurtT/sitT): каждая сторона играет локально из тех же
+     позиций (у наблюдателя позиции лерпятся снапшотами) и тех же взрывов.
+     - враг на одной высоте ближе CAT_HISS_R → спина выгибается и кот шипит
+       (hiss 0..1; «ц-с-с» с кулдауном на кота — звук локальный у каждой
+       стороны, у наблюдателя onset опаздывает на кадр-два, это не слышно);
+     - стоит в покою → иногда чешет задней лапой за ухом или зевает
+       (idleAnim); пошёл/враг рядом/получил урон — простая прерывается.
+     Неподвижность меряется скоростью ИЗМЕНЕНИЯ ПОЗИЦИИ (прецедент —
+     _updateHold и детекторы камеры): onGround/vx по сети не едут */
+  /* «Слышим только то, что видим»: звуки простого (шурх чеса / мяв зевка)
+     звучат ТОЛЬКО для котов в кадре — cam локален у каждой стороны, поэтому
+     каждая сторона слышит видимых ЕЙ котов (протокол не тронут; шипение не
+     гейтится — оно и так привязано к врагу РЯДОМ). Запас 40 px: кот у самой кромки
+     не выключается от микро-колебаний lerпа камеры */
+  catOnScreen(c) {
+    const m = 40;
+    return c.x > this.cam.x - m && c.x < this.cam.x + VIEW_W + m &&
+           c.y > this.cam.y - m && c.y < this.cam.y + VIEW_H + m;
+  }
+
+  updateCatMoods(dt) {
+    for (const c of this.cats) {
+      if (!c.alive) continue;
+      const spd = dt > 0 ? Math.hypot(c.x - c._mvX, c.y - c._mvY) / dt : 0;
+      c._mvX = c.x; c._mvY = c.y;
+      c.fluffT = Math.max(0, c.fluffT - dt);
+      c.startleT = Math.max(0, c.startleT - dt);
+      c.hissCdT = Math.max(0, c.hissCdT - dt);
+      /* враг рядом: спящий кот не реагирует (дремлет), паникующий бежит,
+       недавно подбитый — шипение утонуло бы в «мяу» боли */
+      let near = false;
+      if (!c.sleeping && !c.panic && c.hurtT <= 0.05) {
+        for (const e of this.cats) {
+          if (e === c || !e.alive || e.team === c.team) continue;
+          const dy = e.y - c.y;
+          if (Math.abs(dy) > CAT_HISS_DY) continue;
+          const dx = e.x - c.x;
+          if (dx * dx + dy * dy < CAT_HISS_R * CAT_HISS_R) { near = true; break; }
+        }
+      }
+      if (near) {
+        const was = c.hiss;
+        c.hiss = Math.min(1, c.hiss + dt * 5);
+        /* «ц-с-с» на пересечении порога, с кулдауном (иначе шипели бы
+           непрерывно, пока враг рядом). Простая при этом прерывается
+           сама — в idle-блоке ниже (там же и кулдаун повтора) */
+        if (was < 0.55 && c.hiss >= 0.55 && c.hissCdT <= 0) {
+          Sfx.hiss(0.55, 0.08);
+          c.hissCdT = rand(3.5, 6);
+        }
+      } else {
+        c.hiss = Math.max(0, c.hiss - dt * 1.8); // враг ушёл — шипение спадает
+      }
+      /* простая анимация: чесать за ухом или зевать — только стоя смирно
+         и в покою (без врага, без боли, без посадки с оружием) */
+      if (c.idleAnim) {
+        c.idleAnim.t -= dt;
+        /* звук простого: «шурх» на КАЖДЫЙ штрих почёсывания (счётчик
+           переходов штрихов k — 4 за 1.5 с; как «ц-с-с» звук локальный
+           у каждой стороны). Контр. штриха живёт в самом idleAnim —
+           render его не читает, по сети не едет. СЧЁТЧИК k идёт всегда
+           (детерминизм), звуком гейт «в кадре»: за кадром штрихи
+           молча проходят, вернётся в кадр — доедят оставшиеся */
+        if (c.idleAnim.kind === 'scratch') {
+          const k = Math.min(3, Math.floor((1 - c.idleAnim.t / c.idleAnim.dur) * 4));
+          if (k !== c.idleAnim.k) { c.idleAnim.k = k; if (this.catOnScreen(c)) Sfx.scratch(); }
+        }
+        const natural = c.idleAnim.t <= 0;
+        if (natural || near || c.panic || c.sleeping || c.hurtT > 0.05 || spd > 30 || c.sitT > 0.05) {
+          c.idleAnim = null;
+          c.idleT = natural ? rand(4, 9) : rand(2.5, 6); // после прерывания — пораньше
+        }
+      } else {
+        c.idleT -= dt;
+        if (c.idleT <= 0) {
+          if (!near && !c.panic && !c.sleeping && c.hurtT <= 0.05 && spd <= 30 && c.sitT <= 0.05) {
+            const kind = Math.random() < 0.55 ? 'scratch' : 'yawn';
+            const dur = kind === 'scratch' ? 1.5 : 1.8;
+            c.idleAnim = { kind: kind, t: dur, dur: dur };
+            // протяжный мяв — при НАЧАЛЕ зевка (однократно на анимацию),
+            // только если кот в кадре (как шурх — catOnScreen)
+            if (kind === 'yawn' && this.catOnScreen(c)) Sfx.yawnMeow();
+          } else {
+            c.idleT = 0.6; // сейчас нельзя — проверим ещё скоро
+          }
+        }
+      }
+    }
+  }
+
+  /* Взрыв рядом (симулятор зовёт из explode, наблюдатель — из ops в
+     applySnapshot): коты РЕЗКО разворачиваются к грохоту, хвост распушается
+     (fluffT), над головой «!» (startleT), простая прерывается. Спящий не
+     реагирует (дремлет). Чистый визуал: физику и протокол не трогаем.
+     face едет снапшотом (7-е поле) — обе стороны повернуты одинаково */
+  catStartle(x, y, r) {
+    const R = (r || 0) + CAT_STARTLE_R;
+    for (const c of this.cats) {
+      if (!c.alive || c.sleeping) continue;
+      const dx = c.x - x, dy = c.y - y;
+      if (dx * dx + dy * dy > R * R) continue;
+      c.fluffT = Math.max(c.fluffT, CAT_FLUFF_T);
+      c.startleT = CAT_STARTLE_T;
+      c.idleAnim = null;
+      if (Math.abs(dx) > 6) c.face = dx < 0 ? 1 : -1; // повернуться к грохоту
     }
   }
 
@@ -1567,6 +1705,10 @@ class Game {
       // писк замедлителя мины: тик на каждую десятую отсчёта (обе стороны)
       this._updateMineBeeps();
     }
+    /* настроение котов: шипение врагу рядом, распушенный хвост/поворот у
+       взрыва, простой чес/зев — у всех ролей и состояний (как _updateHold):
+       на финальной сцене коты не застывают на середине шипения */
+    this.updateCatMoods(dt);
     /* оружие в лапах: посадка/подъём, замах и бросковый жест — у всех ролей
        и состояний (вне 'playing' hold'а нет — коты встают сами) */
     this._updateHold(dt);
@@ -2638,6 +2780,7 @@ class Game {
       this.spawnExplosionFx(op[0], op[1], op[2]);
       this.shake = Math.min(20, 9 + op[2] * 0.09);
       Sfx.boom(op[2] > 60 ? 1.25 : 1);
+      this.catStartle(op[0], op[1], op[2]); // коты у грохота: резкий поворот + распушенный хвост
     }
     const burns = [];  // коты, укушенные ЛАВОЙ в этом снапшоте (для объединённого тоста)
     const burnsFire = []; // то же, но от ОГНЯ огнемёта (тост называется иначе)

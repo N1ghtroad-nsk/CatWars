@@ -1395,6 +1395,7 @@ Object.assign(Game.prototype, {
     const fl = this.terrain.explode(x, y, w.radius);
     this._floodFx(fl, x, y);   // пролом в море — пещеру затапливает
     this.net.pendingOps.push([x | 0, y | 0, w.radius | 0]);
+    this.catStartle(x, y, w.radius | 0); // коты у грохота: резкий поворот + распушенный хвост
     for (const c of this.cats) {
       if (!c.alive) continue;
       const d = dist(x, y, c.x, c.y);
