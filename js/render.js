@@ -642,6 +642,62 @@ function drawHatOn(ctx, kind, t, hx, hy, col) {
   ctx.restore();
 }
 
+/* ==================== Оружие в лапах (сидящий кот) ====================
+   Неподвижный активный кот СВОЕЙ команды садится на задницу (sitT анимирует
+   game._updateHold) и держит выбранное оружие; пошёл шагом — встаёт. Классы
+   (weaponHoldKind в game.js): 'throw' — метательное «как есть» в лапе (замах
+   при наборе силы, бросковый жест после отпуска); 'tube' — плечная труба
+   базукиного типа с закраинами (свой цвет каждому оружию); 'gun' — нормальная
+   пушка (пулемёт/огнемёт/рейлган); 'radio' — рация с антенной для вызова
+   авиаударов. Стволы идут за прицелом (в зеркальном пространстве кота, с
+   клампом — не смотрят сквозь тело) и «поднимаются» вместе с sitT.
+   Чисто локальный визуал: протокол не тронут — выбор оружия соперника по
+   сети не едет, каждая сторона видит свой (как hurtT/паника) */
+
+const HOLD_ARM_LEN = 10.5;   // длина руки (плечо → лапа), px
+const HOLD_ARM_REST = -0.35; // угол руки в покое (вперёд, чуть вверх)
+const HOLD_ARM_WIND = -2.5;  // полный замах — кисть над головой, сзади
+const HOLD_AIM_MIN = -1.35;  // кламп ствола (рад, локальное пространство):
+const HOLD_AIM_MAX = 0.35;   // не вниз в грунт и не за спину
+
+/* Цвета труб базукиного типа по ключу оружия (fallback — базука):
+   базука — армейская олива, рыбомёт — синий, артобстрел — тёмно-вишнёвый
+   с золотыми закраинами */
+const TUBE_SKINS = {
+  bazooka: { body: '#5f7a3d', dark: '#42552a', ring: '#93b264', sight: '#2e3a1e' },
+  fishgun: { body: '#3f6fa8', dark: '#2b4d78', ring: '#8ab4e2', sight: '#1e3350' },
+  arty:    { body: '#94433c', dark: '#6b2c27', ring: '#d9a441', sight: '#4a1f1b' },
+};
+
+/* Кто держит оружие: активный кот ЛОКАЛЬНОЙ команды (тот же гейт, что у
+   game._updateHold — там sitT уже анимирован). {c, w, kind} или null */
+Game.prototype._holdWeapon = function () {
+  if (this.state !== 'playing') return null;
+  const w = WEAPONS[this.selectedWeapon];
+  const kind = weaponHoldKind(w);
+  if (!kind || this.turnTeam !== this.localTeam()) return null;
+  const c = this.activeCat();
+  return (c && c.alive) ? { c: c, w: w, kind: kind } : null;
+};
+
+/* Угол прицела в зеркальном пространстве кота (+x — куда смотрит кот):
+   при face = -1 всё рисуется под scale(-1, …), поэтому мирный угол
+   разворачивается обратно (π − a) и нормализуется; кламп — ствол не смотрит
+   сквозь тело и в грунт (целился назад — труба встанет вверх-вперёд) */
+Game.prototype._holdAimAngle = function (c) {
+  let la = c.face === 1 ? this.aim.angle : Math.PI - this.aim.angle;
+  la = Math.atan2(Math.sin(la), Math.cos(la));
+  return clamp(la, HOLD_AIM_MIN, HOLD_AIM_MAX);
+};
+
+/* Рука: от (x1,y1) к лапе (x2,y2) + подушечка лапы (цвет — как лапки) */
+Game.prototype._holdArm = function (ctx, furD, x1, y1, x2, y2) {
+  ctx.strokeStyle = furD; ctx.lineWidth = 3.6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+  ctx.fillStyle = furD;
+  ctx.beginPath(); ctx.arc(x2, y2, 2.6, 0, TAU); ctx.fill();
+};
+
 Game.prototype.drawCats = function (ctx) {
   for (const c of this.cats) {
     if (!c.alive) continue;
@@ -699,38 +755,52 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.scale(c.face * sqx, sqy);
   ctx.translate(0, -14);
 
-  // хвост
+  /* Посадка на задницу (оружие в лапах): s — сглаженный sitT (0 — стоит на
+     лапах, 1 — сидит). Поза интерполируется стоя→сидя: корпус садится ниже
+     и отклоняется назад, голова чуть приподнимается, задняя лапка складывается
+     в бедро. Оружие рисуется в конце (_drawHoldWeapon) — поверх остального */
+  const stR = clamp(c.sitT || 0, 0, 1);
+  const s = stR * stR * (3 - 2 * stR);
+  const hold = this._holdWeapon();
+  const hw = (hold && hold.c === c && s > 0.02) ? hold : null;
+
+  // хвост (сидя — лежит вдоль земли за корпусом, кончик покачивается)
   const tw = Math.sin(c.tailT * 2.4) * 7;
   ctx.strokeStyle = furDark; ctx.lineWidth = 5; ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(-11, 5);
-  ctx.quadraticCurveTo(-24, tw * 0.5, -19, -15 + tw);
+  ctx.moveTo(lerp(-11, -9, s), lerp(5, 9, s));
+  ctx.quadraticCurveTo(lerp(-24, -21, s), lerp(tw * 0.5, 13 + tw * 0.35, s), lerp(-19, -14, s), lerp(-15 + tw, 9 + tw * 0.5, s));
   ctx.stroke();
 
-  // тело
+  /* тело: при посадке отклоняется назад; полоски и брюшко — ВНУТРИ трансла
+     тела (следуют за его поворотом) */
+  ctx.save();
+  ctx.translate(lerp(0, -1.5, s), lerp(6, 7.5, s));
+  ctx.rotate(lerp(0, -0.4, s));
   ctx.fillStyle = furCol;
-  ctx.beginPath(); ctx.ellipse(0, 6, 14, 11, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(0, 0, lerp(14, 12.5, s), lerp(11, 11.5, s), 0, 0, TAU); ctx.fill();
   ctx.fillStyle = bellyCol;
-  ctx.beginPath(); ctx.ellipse(2, 9, 8, 6, 0, 0, TAU); ctx.fill();
-  /* «Матроскин»: тёмные полоски на спине — до лап и головы (голова сама
-     накрывает передние концы); точки лежат ВНУТРИ эллипса тела */
+  ctx.beginPath(); ctx.ellipse(lerp(2, 3, s), lerp(3, 2.5, s), lerp(8, 7.5, s), 6, 0, 0, TAU); ctx.fill();
+  /* «Матроскин»: тёмные полоски на спине — координаты ОТНОСИТЕЛЬНО центра
+     тела (раньше тело было на (0,6), поэтому смещения −6 по y) */
   if (c.skin === 2) {
     ctx.strokeStyle = furDark; ctx.lineWidth = 2.4; ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-9.5, 2.5); ctx.quadraticCurveTo(-9, -0.5, -7.5, -2.5);
-    ctx.moveTo(-5, 1.5); ctx.quadraticCurveTo(-4.5, -1.5, -3, -3.5);
+    ctx.moveTo(-9.5, -3.5); ctx.quadraticCurveTo(-9, -6.5, -7.5, -8.5);
+    ctx.moveTo(-5, -4.5); ctx.quadraticCurveTo(-4.5, -7.5, -3, -9.5);
     ctx.stroke();
   }
+  ctx.restore();
 
-  // лапки
+  // лапки (сидя: задняя — бедро крупнее и выше, передняя — вытянута вперёд)
   const walking = Math.abs(c.vx) > 25 && c.onGround;
-  const step = walking ? Math.sin(t * 15) * 3 : 0;
+  const step = walking ? Math.sin(t * 15) * 3 * (1 - s) : 0;
   ctx.fillStyle = furDark;
-  ctx.beginPath(); ctx.ellipse(-6, 15 + step * 0.4, 4.2, 3.4, 0, 0, TAU); ctx.fill();
-  ctx.beginPath(); ctx.ellipse(6, 15 - step * 0.4, 4.2, 3.4, 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(lerp(-6, -4.5, s), lerp(15, 12.5, s) + step * 0.4, lerp(4.2, 6.2, s), lerp(3.4, 5.2, s), 0, 0, TAU); ctx.fill();
+  ctx.beginPath(); ctx.ellipse(lerp(6, 8, s), lerp(15, 15.5, s) - step * 0.4, lerp(4.2, 4.6, s), 3.4, 0, 0, TAU); ctx.fill();
 
-  // голова
-  const hx = 6, hy = -8;
+  // голова (сидя — чуть выше и вперёд: кот выпрямляется)
+  const hx = lerp(6, 7, s), hy = lerp(-8, -10, s);
   ctx.fillStyle = furCol;
   ctx.beginPath(); ctx.arc(hx, hy, 10, 0, TAU); ctx.fill();
   // уши
@@ -804,8 +874,417 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.moveTo(hx + 9, hy + 4); ctx.lineTo(hx + 16, hy + 8);
   ctx.stroke();
 
+  /* Оружие в лапах — поверх всего (руки и оружие перед грудью); только
+     у сидящего кота с выбранным оружием своей команды (hw) */
+  if (hw) this._drawHoldWeapon(ctx, c, hw, s, furDark);
+
   ctx.restore();
   this.drawCatOverhead(ctx, c);
+};
+
+/* Диспетчер: класс оружия → своя отрисовка. Альфа умножается на прогресс
+   посадки — оружие плавно проявляется в анимации усаживания (и тает при
+   вставании) */
+Game.prototype._drawHoldWeapon = function (ctx, c, hw, s, furD) {
+  ctx.save();
+  ctx.globalAlpha *= Math.min(1, s * 1.6);
+  if (hw.kind === 'throw') this._drawHoldThrow(ctx, c, hw.w, s, furD);
+  else if (hw.kind === 'tube') this._drawHoldTube(ctx, c, hw.w, s, furD);
+  else if (hw.kind === 'gun') this._drawHoldGun(ctx, c, hw.w, s, furD);
+  else this._drawHoldRadio(ctx, c, hw.w, s, furD);
+  ctx.restore();
+};
+
+/* МЕТАТЕЛЬНОЕ — «как есть» в передней лапе. Плечо НИЗКО (у груди) и предмет
+   вынесен ВПЕРЁД от головы — иначе лежит на щеке и сливается с шерстью.
+   Замах (windT — сглаженный aim.power, _updateHold): рука с оружием уходит
+   назад-вверх, остриё предмета смотрит вверх; бросковый жест (throwT —
+   ставит tryFire при отпуске): рука домашивает вперёд-вниз с ease-out из
+   положения замаха момента отпуска (throwW). Предмет повёрнут по itemRot —
+   той же дуге, что и рука */
+Game.prototype._drawHoldThrow = function (ctx, c, w, s, furD) {
+  const la = this._holdAimAngle(c);
+  const w0 = clamp(c.windT || 0, 0, 1);
+  const q = c.throwT > 0 ? 1 - c.throwT / THROW_T : 0;
+  let armA, itemRot;
+  if (q > 0) {
+    const e = q * (2 - q); // ease-out: быстро вперёд, в конце мягко
+    armA = lerp(lerp(HOLD_ARM_REST, HOLD_ARM_WIND, clamp(c.throwW || 0, 0, 1)), 0.3, e);
+    itemRot = lerp(-1.5, 0.35, e);
+  } else {
+    armA = lerp(HOLD_ARM_REST + la * 0.1, HOLD_ARM_WIND, w0);
+    itemRot = lerp(-0.15, -1.5, w0);
+  }
+  armA = lerp(0.75, armA, s); // при вставании (s→0) рука опускается к бокам
+  const px = 2 + Math.cos(armA) * HOLD_ARM_LEN;
+  const py = 5 + Math.sin(armA) * HOLD_ARM_LEN;
+  this._holdArm(ctx, furD, 2, 5, px, py);
+  ctx.save();
+  ctx.translate(px + 3, py - 1);
+  ctx.rotate(itemRot);
+  this._drawHoldItem(ctx, w);
+  ctx.restore();
+};
+
+/* ТРУБА БАЗУКИНОГО ТИПА (базука/рыбомёт/артобстрел) — на плече, с
+   характерными закраинами (приподнятыми кольцами); цвет — по оружию
+   (TUBE_SKINS). Ось — плечо; ствол поднимается от почти горизонтального
+   к углу прицела вместе с посадкой (s); при наборе силы — лёгкая дрожь
+   и труба отъезжает назад по оси (натяжение) */
+Game.prototype._drawHoldTube = function (ctx, c, w, s, furD) {
+  const sk = TUBE_SKINS[w.key] || TUBE_SKINS.bazooka;
+  const la = this._holdAimAngle(c);
+  const pw0 = (this.aim.charging && this.phase === 'aim') ? clamp(this.aim.power / 100, 0, 1) : 0;
+  const ang = lerp(-0.12, la, s) + (pw0 > 0 ? Math.sin(this.time * 34) * 0.025 * pw0 : 0);
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const px = 4, py = 1; // ось — плечо (НИЗКО: труба лежит на груди, не закрывает морду)
+  ctx.save();
+  ctx.translate(px - pw0 * 3 * ca, py - pw0 * 3 * sa);
+  ctx.rotate(ang);
+  // задняя воронка (раструб)
+  ctx.fillStyle = sk.dark;
+  ctx.beginPath(); ctx.moveTo(-14, -6.5); ctx.lineTo(-8, -4.5); ctx.lineTo(-8, 4.5); ctx.lineTo(-14, 6.5); ctx.closePath(); ctx.fill();
+  // тело трубы + верхняя подсветка
+  ctx.fillStyle = sk.body; ctx.fillRect(-8, -4.5, 30, 9);
+  ctx.fillStyle = 'rgba(255,255,255,0.16)'; ctx.fillRect(-8, -4.5, 30, 2.4);
+  // закраины (приподнятые кольца)
+  ctx.fillStyle = sk.ring;
+  ctx.fillRect(-1, -6, 3, 12);
+  ctx.fillRect(7, -6, 3, 12);
+  ctx.fillRect(15, -6, 3, 12);
+  // дульное кольцо и прицельная мушка
+  ctx.fillStyle = sk.dark; ctx.fillRect(22, -5.5, 4, 11);
+  ctx.fillStyle = sk.sight; ctx.fillRect(17, -8, 2, 3.5);
+  ctx.restore();
+  // руки: передняя — под серединой трубы, задняя — у рукояти (задняя рисуется первой)
+  const fx = px + 12 * ca - 6 * sa, fy = py + 12 * sa + 6 * ca;
+  const bx = px - 4 * ca - 6 * sa, by = py - 4 * sa + 6 * ca;
+  this._holdArm(ctx, furD, 1, 3, bx, by);
+  this._holdArm(ctx, furD, 3, 2, fx, fy);
+};
+
+/* ПУШКА (мяу-пулемёт/огнемёт/рейлган) — нормальное огнестрельное оружие в
+   передней лапе: ствол, приёмник, деревянная рукоять, скоба спусковой
+   скобы. Ствол поднимается от низкого «у бока» к углу прицела вместе с
+   посадкой. Детали по оружию: пулемёт — перфорированный кожух и магазин;
+   огнемёт — раструб и поджигающее пламя у дула; рейлган — гладкий ствол
+   с синим сердечником и эмиттерами */
+Game.prototype._drawHoldGun = function (ctx, c, w, s, furD) {
+  const la = this._holdAimAngle(c);
+  const ang = lerp(0.3, la, s);
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const px = 6, py = 1; // ось — передние лапы (грудь)
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(ang);
+  const steel = '#3c414d', steelD = '#272b33', steelL = '#6a7280';
+  if (w.railgun) {
+    ctx.fillStyle = steel; ctx.fillRect(-5, -3, 27, 6);
+    ctx.fillStyle = steelD; ctx.fillRect(18, -4.5, 5, 9);
+    const glow = 0.5 + 0.5 * Math.sin(this.time * 6);
+    ctx.strokeStyle = 'rgba(120,190,255,' + (0.55 + 0.35 * glow).toFixed(2) + ')';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(17, 0); ctx.stroke();
+    ctx.strokeStyle = '#7fc4ff'; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.arc(20.5, -3.2, 1.5, 0, TAU); ctx.stroke();
+    ctx.beginPath(); ctx.arc(20.5, 3.2, 1.5, 0, TAU); ctx.stroke();
+  } else {
+    // ствол с приёмником
+    ctx.fillStyle = steel; ctx.fillRect(-4, -2.5, 22, 5);
+    ctx.fillStyle = steelD;
+    ctx.fillRect(15, -1.6, 6, 3.2);   // дуло
+    ctx.fillRect(-2, -4.2, 3, 2);     // целик
+    ctx.fillRect(16, -4.6, 1.6, 2.6); // мушка
+    // рукоять (деревянная, вниз-назад)
+    ctx.save(); ctx.translate(-1, 2); ctx.rotate(0.35);
+    ctx.fillStyle = '#5a3c26'; ctx.fillRect(-2, 0, 4.5, 9);
+    ctx.restore();
+    // скоба спусковой скобы
+    ctx.strokeStyle = steelD; ctx.lineWidth = 1.4;
+    ctx.beginPath(); ctx.arc(4, 4, 3, -0.5, Math.PI * 0.85); ctx.stroke();
+    if (w.burst) {
+      // пулемёт: перфорация кожуха + магазин
+      ctx.fillStyle = steelL;
+      for (let i = 0; i < 4; i++) { ctx.beginPath(); ctx.arc(5.5 + i * 2.6, 0, 0.8, 0, TAU); ctx.fill(); }
+      ctx.save(); ctx.translate(4, 2.5); ctx.rotate(0.12);
+      ctx.fillStyle = steelD; ctx.fillRect(0, 0, 5, 8);
+      ctx.restore();
+    }
+    if (w.flame) {
+      // огнемёт: раструб + мерцающее поджигающее пламя (фаза от this.time —
+      // одинакова у обеих сторон MP, на паузе замирает)
+      ctx.fillStyle = steelD;
+      ctx.beginPath(); ctx.moveTo(19, -3.5); ctx.lineTo(24, -1.8); ctx.lineTo(24, 1.8); ctx.lineTo(19, 3.5); ctx.closePath(); ctx.fill();
+      const fl = 0.7 + 0.3 * Math.sin(this.time * 25);
+      ctx.fillStyle = 'rgba(255,150,60,' + (0.75 * fl).toFixed(2) + ')';
+      ctx.beginPath(); ctx.arc(25.5, 0, 1.4 + fl, 0, TAU); ctx.fill();
+    }
+  }
+  ctx.restore();
+  // руки: задняя — на рукояти, передняя — под стволом
+  const gx = px - 7 * sa, gy = py + 7 * ca;
+  const fx = px + 9 * ca - 4 * sa, fy = py + 9 * sa + 4 * ca;
+  this._holdArm(ctx, furD, 1, 3, gx, gy);
+  this._holdArm(ctx, furD, 3, 2, fx, fy);
+};
+
+/* РАЦИЯ для вызова авиаударов (авианалёт/лавовый удар/котаклизм): короб
+   в передней лапе — динамик, ручка громкости, мигающий индикатор и длинная
+   антенна с шариком. Акцент свой у каждого оружия (авианалёт — зелёный,
+   лавовый — оранжевый); рация чуть покачивается вместе с антенной */
+Game.prototype._drawHoldRadio = function (ctx, c, w, s, furD) {
+  const lava = !!w.lava;
+  const body = lava ? '#6b4038' : '#49525f';
+  const bodyD = lava ? '#482923' : '#313842';
+  const acc = lava ? '#e8843c' : '#7fc47f';
+  const rot = lerp(0.5, -0.12, s) + Math.sin(this.time * 2 + c.idx * 2.1) * 0.04;
+  const px = 9, py = 0;
+  // рука к рации (рисую до короба — сустав плеча прячется под ним)
+  this._holdArm(ctx, furD, 3, 2, px - 2, py + 6);
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(rot);
+  // антенна: из заднего верхнего угла вверх-назад, шарик на конце
+  ctx.strokeStyle = '#2a2e36'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.moveTo(-4.5, -4); ctx.lineTo(-9.5, -17); ctx.stroke();
+  ctx.fillStyle = '#2a2e36';
+  ctx.beginPath(); ctx.arc(-9.5, -17, 1.4, 0, TAU); ctx.fill();
+  // корпус
+  ctx.fillStyle = body;
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(-6.5, -4.5, 13, 10, 2); else ctx.rect(-6.5, -4.5, 13, 10);
+  ctx.fill();
+  ctx.strokeStyle = bodyD; ctx.lineWidth = 1.2; ctx.stroke();
+  // решётка динамика
+  ctx.fillStyle = bodyD;
+  for (let gy = 0; gy < 2; gy++) {
+    for (let gx = 0; gx < 3; gx++) {
+      ctx.beginPath(); ctx.arc(-4.2 + gx * 2.2, -1.6 + gy * 2.7, 0.7, 0, TAU); ctx.fill();
+    }
+  }
+  // ручка громкости (акцент) + мигающий индикатор (фаза от времени и кота —
+  // одинакова у обеих сторон MP, на паузе замирает)
+  ctx.fillStyle = acc;
+  ctx.beginPath(); ctx.arc(3.2, -1.6, 1.6, 0, TAU); ctx.fill();
+  const blink = Math.sin(this.time * 5 + c.idx * 1.7) > 0.2 ? 0.9 : 0.25;
+  ctx.fillStyle = 'rgba(255,90,90,' + blink + ')';
+  ctx.beginPath(); ctx.arc(3.2, 2.6, 1, 0, TAU); ctx.fill();
+  ctx.restore();
+};
+
+/* Метательное «как есть» — компактные векторные дубликаты снарядов в лапе
+   (эмодзи на canvas ненадёжны — тот же принцип, что у drawBug/drawBoomerang;
+   часть оружия переиспользует СОБСТВЕННУЮ отрисовку снаряда — жук/пружина/
+   мыло/бумеранг/коктейль — уменьшенную до размера лапы). Всё рисуется с
+   центром в (0,0), «носом» по +x */
+Game.prototype._drawHoldItem = function (ctx, w) {
+  switch (w.key) {
+    case 'fish': { // рыба: оранжевая, нос по +x; тёмная обводка — на фоне
+        // оранжевой шерсти нужен silhouette-контраст (проверено витриной)
+      ctx.fillStyle = '#e8843c';
+      ctx.strokeStyle = '#8a4514'; ctx.lineWidth = 1.2; ctx.lineJoin = 'round';
+      ctx.beginPath(); ctx.moveTo(-5.5, 0); ctx.lineTo(-10.5, -3.5); ctx.lineTo(-10.5, 3.5); ctx.closePath();
+      ctx.stroke(); ctx.fill();
+      ctx.beginPath(); ctx.ellipse(0, 0, 7, 4, 0, 0, TAU); ctx.stroke(); ctx.fill();
+      ctx.fillStyle = '#c96a28';
+      ctx.beginPath(); ctx.moveTo(-1, -3.5); ctx.lineTo(1.5, -6.5); ctx.lineTo(3, -3); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#2e2418';
+      ctx.beginPath(); ctx.arc(4, -1, 0.9, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'yarn': { // клубок: сфера с нитками и хвостиком
+      ctx.fillStyle = '#d458a8';
+      ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#a83c84'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(0.5, 0, 6.3, 0.7, 2.3); ctx.stroke();
+      ctx.beginPath(); ctx.arc(-0.5, 0.5, 4, 2.9, 5.5); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(5.5, 3.5); ctx.quadraticCurveTo(9, 6.5, 12, 5.5); ctx.stroke();
+      break;
+    }
+    case 'milk': { // стакан молока
+      ctx.fillStyle = 'rgba(235,242,250,0.92)';
+      ctx.beginPath(); ctx.moveTo(-4.5, -6.5); ctx.lineTo(4.5, -6.5); ctx.lineTo(3.2, 6.5); ctx.lineTo(-3.2, 6.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.moveTo(-3.9, -2.5); ctx.lineTo(3.9, -2.5); ctx.lineTo(3.2, 6); ctx.lineTo(-3.2, 6); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = 'rgba(140,165,195,0.9)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(-4.5, -6.5); ctx.lineTo(4.5, -6.5); ctx.lineTo(3.2, 6.5); ctx.lineTo(-3.2, 6.5); ctx.closePath(); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(-2.8, -5); ctx.lineTo(-2.2, 4.5); ctx.stroke();
+      break;
+    }
+    case 'rock': { // тяжёлый корм: глыба с гранями
+      ctx.fillStyle = '#8d8f96';
+      ctx.beginPath(); ctx.moveTo(-6.5, 3.5); ctx.lineTo(-4.5, -4); ctx.lineTo(1.5, -6.5); ctx.lineTo(6.5, -1.5); ctx.lineTo(4.5, 4.5); ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#5f6168'; ctx.lineWidth = 1; ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(-4.5, -4); ctx.lineTo(0, 0.5); ctx.lineTo(6.5, -1.5); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.25)';
+      ctx.beginPath(); ctx.moveTo(-4.5, -4); ctx.lineTo(1.5, -6.5); ctx.lineTo(0, 0.5); ctx.closePath(); ctx.fill();
+      break;
+    }
+    case 'pot': { // горшок земли: терракота с ободком
+      ctx.fillStyle = '#b5623a';
+      ctx.beginPath(); ctx.moveTo(-5.5, -3); ctx.lineTo(5.5, -3); ctx.lineTo(4, 6.5); ctx.lineTo(-4, 6.5); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#c97248'; ctx.fillRect(-7, -6, 14, 3.6);
+      ctx.strokeStyle = 'rgba(90,45,25,0.6)'; ctx.lineWidth = 1; ctx.strokeRect(-7, -6, 14, 3.6);
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(-3.5, -1.5); ctx.lineTo(-2.8, 5); ctx.stroke();
+      break;
+    }
+    case 'mouse': { // заводная мышь: серый силуэт + ключ на спинке
+      ctx.fillStyle = '#9aa0ad';
+      ctx.beginPath(); ctx.ellipse(-0.5, 1.5, 6, 4, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(4.8, 0, 2.8, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(3.4, -3.2, 1.9, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#e8899a';
+      ctx.beginPath(); ctx.arc(3.4, -3.2, 0.9, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#2e2418';
+      ctx.beginPath(); ctx.arc(6, -0.6, 0.8, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#9aa0ad'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(-6, 2.5); ctx.quadraticCurveTo(-9.5, 4.5, -10.5, 1.5); ctx.stroke();
+      ctx.strokeStyle = '#d9a441'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(-1.5, -2.5); ctx.lineTo(-1.5, -6); ctx.stroke();
+      ctx.beginPath(); ctx.arc(-1.5, -7.2, 1.5, 0, TAU); ctx.stroke();
+      break;
+    }
+    case 'mint': { // мятный шарик: конфета с завитком
+      ctx.fillStyle = '#cdeeda';
+      ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#5fae7d'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.arc(0, 0, 4, 0.3, 3.4); ctx.stroke();
+      ctx.beginPath(); ctx.arc(0.5, 0.5, 1.8, 3.5, 6.2); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.8)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(-1.5, -1.5, 4.6, 3.6, 4.8); ctx.stroke();
+      break;
+    }
+    case 'mine': { // мина-«Овсянка»: шар с колпачком и фитилём
+      ctx.fillStyle = '#2e3138';
+      ctx.beginPath(); ctx.arc(0, 1, 6, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#565b66'; ctx.fillRect(-2, -7.5, 4, 3);
+      ctx.strokeStyle = '#8a6a3c'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.moveTo(0, -7.5); ctx.quadraticCurveTo(2.5, -10.5, 5, -9.5); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,255,255,0.22)';
+      ctx.beginPath(); ctx.arc(-2, -1, 1.9, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'cluster': { // кластер-рыбка: мелкая тропическая
+      ctx.fillStyle = '#57c8d8';
+      ctx.beginPath(); ctx.ellipse(0.5, 0, 5.5, 3.2, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-4, 0); ctx.lineTo(-8.5, -3); ctx.lineTo(-8.5, 3); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#3aa8bc';
+      ctx.beginPath(); ctx.moveTo(0, -2.8); ctx.lineTo(2, -5.5); ctx.lineTo(3.5, -2.4); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = '#1e3a52';
+      ctx.beginPath(); ctx.arc(3.2, -0.8, 0.8, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'valerian': { // валерьяновый дым: фиолетовый флакон с клубком пара
+      ctx.fillStyle = 'rgba(150,110,200,0.92)';
+      if (ctx.roundRect) { ctx.beginPath(); ctx.roundRect(-3.5, -2, 7, 9, 2); ctx.fill(); }
+      else ctx.fillRect(-3.5, -2, 7, 9);
+      ctx.fillRect(-1.5, -6, 3, 4.5);
+      ctx.fillStyle = '#6b4a8f'; ctx.fillRect(-2.2, -7.6, 4.4, 2);
+      const ph = (this.time * 1.3) % 1;
+      ctx.strokeStyle = 'rgba(205,205,220,' + (0.55 * (1 - ph)).toFixed(2) + ')';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath(); ctx.moveTo(0, -8.5); ctx.quadraticCurveTo(2.2, -10.5 - ph * 3, 0.3, -12.5 - ph * 4); ctx.stroke();
+      break;
+    }
+    case 'balloon': { // мыльный пузырь: полупрозранная сфера с бликами
+      ctx.fillStyle = 'rgba(190,225,255,0.32)';
+      ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(215,238,255,0.9)'; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(0, 0, 6.5, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,0.95)'; ctx.lineWidth = 1.4;
+      ctx.beginPath(); ctx.arc(-1, -1, 3.6, Math.PI * 0.95, Math.PI * 1.55); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,190,230,0.55)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(0.5, 0.5, 5, Math.PI * 0.15, Math.PI * 0.6); ctx.stroke();
+      break;
+    }
+    case 'cuke': { // огурец: вытянутый, с точками и хвостиком
+      ctx.save();
+      ctx.rotate(-0.45);
+      ctx.fillStyle = '#4e8f3a';
+      ctx.beginPath(); ctx.ellipse(0, 0, 8, 3.2, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#3a6e2b'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(0, 0, 8, 3.2, 0, 0, TAU); ctx.stroke();
+      ctx.fillStyle = '#3a6e2b';
+      ctx.beginPath(); ctx.arc(-3, -1, 0.6, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(0.5, 1, 0.6, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(3.5, -0.8, 0.6, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#6aa84f'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(8, 0); ctx.lineTo(10.5, -1.2); ctx.stroke();
+      ctx.restore();
+      break;
+    }
+    case 'bug': { // супер-жук: собственная отрисовка снаряда (лапки болтаются — st=0)
+      ctx.save();
+      ctx.scale(0.72, 0.72);
+      this.drawBug(ctx, { st: 0, x: 0 });
+      ctx.restore();
+      break;
+    }
+    case 'blackhole': { // black hole: a dark core with an accretion disk
+      ctx.fillStyle = '#171226';
+      ctx.beginPath(); ctx.arc(0, 0, 5.5, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#8a5cf0'; ctx.lineWidth = 1.6;
+      ctx.beginPath(); ctx.ellipse(0, 0.5, 8.5, 2.6, -0.35, 0, TAU); ctx.stroke();
+      ctx.fillStyle = '#b78cff';
+      ctx.beginPath(); ctx.arc(6.5, -3.5, 0.9, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(-6, 3, 0.7, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'nest': { // wasp nest: a paper ball (unlike the in-flight one, it doesn't spin — it's being held)
+      ctx.fillStyle = '#b98d54';
+      ctx.beginPath(); ctx.ellipse(0, 0.5, 6.5, 5.8, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = 'rgba(122,88,48,0.85)'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(0, 0.5, 4.4, 0.4, 2.4); ctx.stroke();
+      ctx.beginPath(); ctx.arc(-0.5, 1, 5.6, 2.8, 5.0); ctx.stroke();
+      ctx.fillStyle = '#3a2a18';
+      ctx.beginPath(); ctx.ellipse(0.5, 3.6, 2.1, 1.3, 0, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'spring': { // пружина: собственная отрисовка снаряда (торчком)
+      ctx.save();
+      ctx.scale(0.68, 0.68);
+      this.drawSpring(ctx, { x: 0 }, false);
+      ctx.restore();
+      break;
+    }
+    case 'soap': { // скользкое мыло: брусок (_soapBar — без пузырящего хвоста)
+      this._soapBar(ctx, 0, 0, -0.15);
+      break;
+    }
+    case 'boomerang': { // рыбный бумеранг: собственная отрисовка снаряда с рыбой
+      ctx.save();
+      ctx.scale(0.72, 0.72);
+      this.drawBoomerang(ctx, { x: 0 });
+      ctx.restore();
+      break;
+    }
+    case 'snow': { // snowball: a white sphere with snowflake specks
+      ctx.fillStyle = '#f2f7ff';
+      ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#d7e6f7';
+      ctx.beginPath(); ctx.ellipse(0.5, 2.5, 4.2, 2.4, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#bcd2ea'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(0, 0, 6, 0, TAU); ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath(); ctx.arc(-2, -2.5, 0.8, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.arc(2.5, -1, 0.7, 0, TAU); ctx.fill();
+      break;
+    }
+    case 'molotov': { // коктейль Мурзикова: собственная отрисовка снаряда с пламенем (уменьшенная)
+      ctx.save();
+      ctx.scale(0.6, 0.6);
+      this.drawMolotov(ctx, { x: 0 });
+      ctx.restore();
+      break;
+    }
+    default: { // unknown key (a custom host table): a generic gray pellet
+      ctx.fillStyle = '#9aa0ad';
+      ctx.beginPath(); ctx.arc(0, 0, 5, 0, TAU); ctx.fill();
+    }
+  }
 };
 
 Game.prototype.drawCatOverhead = function (ctx, c) {
