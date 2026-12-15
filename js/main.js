@@ -231,7 +231,7 @@ try {
 } catch (e) {}
 let myCatsPerTeam = 3;
 try { myCatsPerTeam = parseInt(localStorage.getItem('catz-cats'), 10) === 5 ? 5 : 3; } catch (e) {}
-/* стартовый арсенал: ключ ARSENALS из weapons.js (минимум/стандарт/полный) */
+/* стартовый арсенал: ключ ARSENALS из weapons.js (минимум/стандарт/полный/безлимитный) */
 let myArsenal = 'rich';
 try { const a = localStorage.getItem('catz-arsenal'); if (a && ARSENALS[a]) myArsenal = a; } catch (e) {}
 /* длительность хода в секундах (TURN_TIMES/TURN_TIME_DEFAULT — game.js);
@@ -255,11 +255,12 @@ buildDropPicker($('cats-picker'),
     myCatsPerTeam = v;
     try { localStorage.setItem('catz-cats', String(v)); } catch (e) {}
   });
-/* порядок вариантов — от минимума к полному (наборы — ARSENALS в weapons.js) */
+/* порядок вариантов — от минимума к безлимитному (наборы — ARSENALS в weapons.js) */
 buildDropPicker($('arsenal-picker'),
   [{ value: 'min', label: 'Минимальный', hint: 'базука и рыба бесконечны, молоко и пулемёт по одному — остальное из ящиков' },
    { value: 'std', label: 'Стандартный', hint: 'урезанный старт: часть оружия спрятана — добывается ящиками припасов' },
-   { value: 'rich', label: 'Богатый', hint: 'полный набор: все орудия с зарядками с самого старта' }],
+   { value: 'rich', label: 'Богатый', hint: 'полный набор: все орудия с зарядками с самого старта (секреты — только из золотого сундука)' },
+   { value: 'unlim', label: 'Безлимитный', hint: 'все орудия — с бесконечными зарядами (∞), секреты включительно: ничего не кончится и спрячется' }],
   myArsenal, v => {
     myArsenal = v;
     try { localStorage.setItem('catz-arsenal', v); } catch (e) {}
@@ -703,8 +704,10 @@ function updateHUD() {
      отметка в localStorage для мерцания заголовка в меню («Золотой след»
      выше по коду). «Своя» команда — как у счёта рекорда: гостю принадлежит
      команда 1, во всех остальных режимах — 0 (бот секрет не находит за
-     игрока). Опрос дёшев: один индекс в общем пуле зарядов */
-  if (SECRET_WI >= 0 && !secretTrailMarked && game.cats.length) {
+     игрока). В «Безлимитном» арсенале отметку НЕ ставим: у секрета ∞ с
+     самого старта — это не находка из сундука. Опрос дёшев: один индекс
+     в общем пуле зарядов */
+  if (SECRET_WI >= 0 && !secretTrailMarked && game.cats.length && game.arsenal !== 'unlim') {
     const myTeam = game.mode === 'guest' ? 1 : 0;
     if (game.catAt(myTeam, 0).ammo[SECRET_WI] > 0) markSecretTrail();
   }

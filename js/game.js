@@ -196,6 +196,22 @@ function setWeaponsTable(data) {
   SECRET_WI = WEAPONS.findIndex(w => w.secret && w.meteor);
 }
 
+/* Стартовые заряды арсенала (weapons.js ARSENALS): поверх таблицы WEAPONS
+   кладётся карта переопределений по weapon.key — оружия нет в карте, берут
+   ammo из таблицы. ОСОБЫЙ случай: флаг all в карте ('unlim' —
+   «Безлимитный») заполняет ВЕСЬ пул Infinity (секреты включительно) —
+   новое оружие в WEAPONS_DATA попадает в него автоматически, ключи
+   перечислять не нужно. w.ammo в таблице НЕ мутируется: пул ящиков
+   _rollCrateWeapon катается из таблицы, поэтому 0-зарядное оружие в
+   урезанных арсеналах добывается ящиками. Вызывается из startMatch */
+function arsenalAmmo(key) {
+  const base = WEAPONS.map(w => w.ammo);
+  const ov = ARSENALS[key] || {};
+  if (ov.all) base.fill(Infinity);
+  else WEAPONS.forEach((w, i) => { if (ov[w.key] !== undefined) base[i] = ov[w.key]; });
+  return base;
+}
+
 /* Длина луча рейлгана: максимум — дальше полёта (cfg.dist), если же ray
    упирается в границу мира раньше — короче. Луч мгновенный (хитскан),
    но визуал и хитбоксы считаются по одному и тому же отрезку — функция
@@ -369,7 +385,7 @@ class Game {
     this.state = 'menu';         // 'menu' | 'playing' | 'over'
     this.paused = false;         // пауза (одиночные режимы): симуляция заморожена
     this.phase = 'aim';          // 'aim' | 'flight' | 'supply' | 'pointer' | 'over'
-    this.arsenal = 'rich';       // стартовый арсенал ('min' | 'std' | 'rich'; ARSENALS в weapons.js)
+    this.arsenal = 'rich';       // стартовый арсенал ('min' | 'std' | 'rich' | 'unlim'; ARSENALS в weapons.js)
     this.terrain = null;
     this.cats = [];
     this.projectiles = [];
@@ -528,14 +544,10 @@ class Game {
     this.pointer = null; this.pointerAt = null;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика — с чистого листа
     this.aim.charging = false; this.aim.power = 0;
-    /* стартовые заряды: поверх таблицы WEAPONS_DATA кладётся карта
-       переопределений ARSENALS[this.arsenal] (weapons.js) по weapon.key —
-       у 'rich' карта пуста (заряды как в таблице), 'std'/'min' урезаны.
-       w.ammo в таблице НЕ мутируется: пул ящиков _rollCrateWeapon катается
-       из таблицы, поэтому 0-зарядное оружие добывается ящиками */
-    const baseAmmo = WEAPONS.map(w => w.ammo);
-    const arOv = ARSENALS[this.arsenal] || {};
-    WEAPONS.forEach((w, i) => { if (arOv[w.key] !== undefined) baseAmmo[i] = arOv[w.key]; });
+    /* стартовые заряды: arsenalAmmo(this.arsenal) — копия таблицы WEAPONS
+       + карта переопределений ARSENALS (weapons.js) по weapon.key; флаг
+       all ('unlim' — «Безлимитный») заполняет ВЕСЬ пул Infinity */
+    const baseAmmo = arsenalAmmo(this.arsenal);
     // инвентарь общий на команду: оба кота команды получают ОДИН массив
     this.teamAmmo = [baseAmmo.slice(), baseAmmo.slice()];
     this.spawnCats();
