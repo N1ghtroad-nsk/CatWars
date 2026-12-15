@@ -895,11 +895,14 @@ els.btnRecReset.addEventListener('click', () => {
    с полем `c` события 'die' (game.js), порядок фиксированный — показываем
    только ненулевые причины; «Взрыв» — сборная солянка оружия (взрывы, молния,
    пули). Запись = [код, иконка, название]: иконка едет и в текстовые метки,
-   и в значок причины на мёртвом чипе HUD */
+   и в значок причины на мёртвом чипе HUD. «Лава» и «Огонь» — разные причины:
+   механика горения у них общая, но игрок должен видеть, что именно сожгло
+   кота (лава льётся с неба, огонь — струя огнемёта и залитая им земля) */
 const DEATH_CAUSES = [
   ['boom', '💥', 'Взрыв'],
   ['water', '🌊', 'Утопление'],
-  ['lava', '🔥', 'Лава'],
+  ['lava', '🌋', 'Лава'],
+  ['fire', '🔥', 'Огонь'],
   ['mimic', '🦷', 'Мимик'],
   ['fall', '⬇️', 'Падение'],
   ['poison', '☠️', 'Яд'],
@@ -1106,6 +1109,7 @@ function backToMenu() {
   Sfx.planeHum(false);
   Sfx.bugBuzz(false); game._bugBuzzOn = false; // жук прошлой партии в меню не жужжит
   Sfx.mouseRustle(false); game._mouseRustleOn = false; // мышь прошлой партии в меню не шуршит
+  Sfx.flameRoar(false); game._flameRoarOn = false; // струя огнемёта прошлой партии в меню не ревёт
   Sfx.wind(-1); game._windLvl = -1; // ветер прошлой партии в меню не воет
   game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
   game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
@@ -1838,14 +1842,14 @@ function frame(now) {
      (выстрел, сбросы конца хода, пауза, меню, конец матча) — вместо обвязки
      chargeStop в ~15 местах сброса одна проверка здесь покрывает все случаи:
      chargeStart/charge/chargeStop идемпотентны. Голос звучит ТОЛЬКО у
-     оружия, реально использующего силу (пулемёт, авиа-группа plane/lava/zap/
+     оружия, реально использующего силу (пулемёт, ОГНЕМЁТ, авиа-группа plane/lava/zap/
      teleport/meteor, fixedPow, swap/build/pointer — их сила на выстрел не
      влияет, и тянущееся «натяжение» им бы врали; рейлган набор силы ведёт
      как обычное оружие — голос звучит, но выстрел от силы не зависит); высоту ведёт aim.power,
      который наполняют updateCharge (симулятор) и updateGuest (гость с жетоном) */
   if (game.aim.charging) {
     const wS = WEAPONS[game.selectedWeapon];
-    const powWeapon = !(wS.burst || wS.plane || wS.lava || wS.zap || wS.teleport ||
+    const powWeapon = !(wS.burst || wS.flame || wS.plane || wS.lava || wS.zap || wS.teleport ||
       wS.meteor || wS.fixedPow || wS.swap || wS.build || wS.pointer);
     if (powWeapon) { Sfx.chargeStart(); Sfx.charge(game.aim.power); }
     else Sfx.chargeStop();

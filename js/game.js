@@ -112,7 +112,10 @@ const RAIL_HOLE_R = 7;    // радиус тоннеля рейлгана в г�
    'boom' — взрыв/прямое попадание/молния/пули, 'water' — утопление,
    'lava' — лава, 'mimic' — ящик-мимик, 'fall' — падение (с карты или жёсткое
    приземление), 'poison' — яд ос («Осиное гнездо»: и сам укус, и
-   тики яда). Едут наблюдателю в поле `cause` события `die` (старый клиент
+   тики яда), 'fire' — ОГОНЬ огнемёта (и прямая струя, и залитая струёй
+   земля: горит она ПОДОБНО лаве, но это огонь, а не лава — игрок должен
+   видеть, чем именно кончил кота).
+   Едут наблюдателю в поле `cause` события `die` (старый клиент
    лишнее поле проигнорирует — обратно совместимо); отображение с иконками —
    DEATH_CAUSES в main.js */
 /* Слово причины смерти в прощальной надписи на самом поле
@@ -122,7 +125,7 @@ const RAIL_HOLE_R = 7;    // радиус тоннеля рейлгана в г�
    canvas-текст эмодзи не было ни одного прецедента (на части систем
    превращаются в пустой квадрат — поэтому жук векторный); эмодзи-подсказка
    в тултипе HUD — DOM, там они безопасны */
-const DEATH_CAUSE_WORD = { lava: 'лава', mimic: 'мимик', fall: 'падение', poison: 'яд' };
+const DEATH_CAUSE_WORD = { lava: 'лава', mimic: 'мимик', fall: 'падение', poison: 'яд', fire: 'огонь' };
 
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
@@ -269,7 +272,7 @@ class Cat {
     this.dmg = 0;           // урон, нанесённый ЭТИМ котом за матч («MVP матча»);
                             // та же величина, что идёт в stats.dmg команды, но по коту;
                             // в MP синхронизируется 9-м полем массива кота в снапшоте
-    this.deathCause = null; // причина смерти ('boom'|'water'|'lava'|'mimic'|'fall'|'poison'): прощальная надпись + значок и тултип мёртвого чипа HUD; чисто локально, по сети не едет
+    this.deathCause = null; // причина смерти ('boom'|'water'|'lava'|'mimic'|'fall'|'poison'|'fire'): прощальная надпись + значок и тултип мёртвого чипа HUD; чисто локально, по сети не едет
     /* яд ос («Осиное гнездо»): сколько ещё «горит» ядом (сек), накопилось
        до ближайшего тика, интервал и сила тика, автор (команда и кот-автор —
        для статистики и «MVP матча»). Ставит жалоса при касании; тикает
@@ -286,6 +289,11 @@ class Cat {
        на кота */
     this.slipT = 0;
     this.slipCdT = 0;
+    /* огнемёт: кулдаун ожога ОТ ПРЯМОЙ СТРУИ на кота (пиксели сыплются каждые
+       доли секунды — без кулдауна кот сгорал бы за пол-кадра). Куладаун
+       площадного огня — общий с лавой (c.lavaCd в updateLavas). По сети НЕ
+       едет, как lavaCd/hurtT: урон считает только симулятор */
+    this.flameCd = 0;
     this.blinkT = rand(2, 6); this.blink = 0;
     this.tailT = rand(TAU);
     this.r = 15;
@@ -309,11 +317,11 @@ class Game {
     this.projectiles = [];
     this.particles = [];
     this.floaters = [];
-    this.sprays = [];   // очереди мяу-пулемёта
+    this.sprays = [];   // очереди мяу-пулемёта и СТРУИ огнемёта (общий механизм: кот прижат, ствол за мышью)
     this.planes = [];   // самолёты авиаудара (kind: 'supply' — развозка ящиков)
     this.crates = [];   // сброшенные ящики с патронами
     this.lavaBlobs = []; // падающие кучки пикселей лавы
-    this.lavas = [];     // горящие пятна лавы (оседают слоем земли)
+    this.lavas = [];     // горящие пятна на земле (лава и ОГОНЬ огнемёта — lv.fire; оседают слоем земли)
     this.slips = [];     // тонкие скользкие слои мыла (рассыпанные пиксели по поверхности)
     this.molotovDrops = []; // капельки «Коктейля Мурзикова», летящие к местам воспламенения
                             // (визуал у обеих сторон; симулятор по прилёту зажигает кучку лавы)
@@ -329,6 +337,7 @@ class Game {
     this._windBoost = 0;  // порыв ветра в полёте снарядов (0/1)
     this._bugBuzzOn = false; // жужжание летящего супер-жука (луп Sfx.bugBuzz)
     this._mouseRustleOn = false; // шуршание бегущей заводной мыши (луп Sfx.mouseRustle)
+    this._flameRoarOn = false; // рёв огненной струи огнемёта (луп Sfx.flameRoar)
     this.turnTeam = 0; this.turnIdx = 0;
     this.timer = TURN_TIME;
     this.lastIdx = [-1, -1];
@@ -443,6 +452,7 @@ class Game {
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жук прошлой партии не жужжит в новой
     Sfx.mouseRustle(false); this._mouseRustleOn = false; // мышь прошлой партии не шуршит в новой
+    Sfx.flameRoar(false); this._flameRoarOn = false;     // струя огнемёта прошлой партии не ревёт в новой
     this._waspSeen = 0; // счётчик ос для гудения наблюдателя — с чистого листа
     this._lavaSeen = 0; // счётчик падающих сгустков для свиста наблюдателя — с чистого листа
     this.net.pendingOps = []; this.net.pendingEvents = []; this.net.pendingAmmo = [];
@@ -756,16 +766,20 @@ class Game {
   /* локальный игрок МОЖЕТ ХОДИТЬ: в фазе прицела и в «отходе» (окно
      свободной ходьбы, открытое выстрелом: flight + retreatT > 0; стрелять
      в отходе нельзя — tryFire закрыт фазой aim). Пока идёт очередь
-     мяу-пулемёта — кот прижат (см. _mgFiring), ходить нельзя */
+     мяу-пулемёта ИЛИ СТРУЯ огнемёта — кот ПРИЖАТ к месту (см. _mgFiring:
+     оба живут в sprays с owner), ходить нельзя, но ствол доворачивается за
+     мышью (updateSprays) */
   canMoveLocal() {
     return this.state === 'playing' && this.localTeam() === this.turnTeam &&
       !this._mgFiringAny() &&
       (this.phase === 'aim' || (this.phase === 'flight' && this.retreatT > 0));
   }
 
-  /* идёт ли очередь мяу-пулемёта ЭТОГО кота? (sprays с owner — открытые котом;
-     очередь из ящика припасов owner не имеет — она среда и кота не прижимает).
-     Ход судит applyCatControl на симуляторе; здесь — тот же гейт для ввода */
+  /* идёт ли очередь мяу-пулемёта ИЛИ струя огнемёта ЭТОГО кота? (sprays с
+     owner — открытые котом; очередь из ящика припасов owner не имеет — она
+     среда и кота не прижимает). Ход судит applyCatControl на симуляторе;
+     здесь — тот же гейт для ввода. Имя _mgFiring историческое (пулемёт был
+     первым жильцом sprays): огнемёт прижимает кота тем же механизмом */
   _mgFiring(c) {
     return this.sprays.some(s => s.owner !== undefined && s.owner === c.team && s.ownerIdx === c.idx);
   }
@@ -894,6 +908,29 @@ class Game {
       this.openRetreat(c);
       Sfx.meow(1.2, 0.12, 0.12);
       this.pushEvent({ k: 'shot', team });
+      return true;
+    }
+    /* ОГНЕМЁТ: СТРУЯ огненных пикселей вместо снаряда — живёт в тех же
+       «очередях» (sprays), что мяу-пулемёт, поэтому и поведение общее: кот
+       ПРИЖАТ к месту (canMoveLocal/applyCatControl через _mgFiring — ходить
+       нельзя), но ствол МЕДЛЕННО доворачивается за мышью (flame.turn), а
+       очередь держит ход до последнего пикселя (settle ждёт sprays.length 0).
+       Пиксели — обычные снаряды (w.flame, fuse — остаток жизни пикселя), их
+       видят обе стороны MP обычным снарядным полем снапшота; рёв струи — луп
+       по стражу массива снарядов (_updateFlameRoar), по сети не едет. Земля
+       под струёй вспыхивает (flameIgnite в combat.js). «Отход» открывается
+       выстрелом, но всё время струи кот прижат — бежать можно, когда огонь
+       кончился (окно ещё живо: RETREAT_T 3 с > струи ~1.7 с + жизни пикселя) */
+    if (w.flame) {
+      const fc = w.flame;
+      this.sprays.push({ left: Math.max(1, Math.round(fc.count)), t: 0, w: weaponIdx, x: c.x, y: c.y - 6, angle, owner: team, ownerIdx: c.idx });
+      c.face = Math.cos(angle) >= 0 ? 1 : -1;
+      this.phase = 'flight'; this.waitT = 0;
+      this.aim.charging = false; this.aim.power = 0;
+      this.openRetreat(c);
+      this.spawnParticles('fire', c.x + Math.cos(angle) * 22, c.y - 4 + Math.sin(angle) * 22, 5, LAVA_FIRE);
+      Sfx.whoosh(); // «вжух» запуска струи; дальше рёв ведёт луп Sfx.flameRoar
+      this.pushEvent({ k: 'shot', team, snd: 'f' });
       return true;
     }
     /* рейлган: МГНОВЕННЫЙ прошивающий луч — снаряда нет: луч прожигает грунт
@@ -1456,6 +1493,8 @@ class Game {
       this._updateBugBuzz();
       // шуршание заводной мыши: пока на поле есть мышь-бегун (st=1)
       this._updateMouseRustle();
+      // рёв огнемёта: пока на поле есть пиксель огненной струи
+      this._updateFlameRoar();
       // писк замедлителя мины: тик на каждую десятую отсчёта (обе стороны)
       this._updateMineBeeps();
     }
@@ -1535,6 +1574,19 @@ class Game {
     if (on === this._mouseRustleOn) return;
     this._mouseRustleOn = on;
     Sfx.mouseRustle(on);
+  }
+
+  /* Рёв огнемёта: луп (Sfx.flameRoar) звучит, пока на поле есть пиксель
+     огненной струи (w.flame). Как жужжание жука и шуршание мыши — читает
+     ТОТ ЖЕ массив снарядов, что и физика: у наблюдателя он пересобирается
+     снапшотом, поэтому струя слышна на обеих сторонах MP и во всех режимах;
+     вызывается из update() рядом с _updateMouseRustle — по сети ничего не
+     едет (протокол не тронут). Глохнет сам, когда догорел последний пиксель */
+  _updateFlameRoar() {
+    const on = this.projectiles.some(p => WEAPONS[p.w] && WEAPONS[p.w].flame);
+    if (on === this._flameRoarOn) return;
+    this._flameRoarOn = on;
+    Sfx.flameRoar(on);
   }
 
   /* Писк замедлителя мины: тик на каждую десятую отсчёта, чем ближе к
@@ -1705,6 +1757,7 @@ class Game {
       c.hurtT = Math.max(0, c.hurtT - dt);
       c.slipT = Math.max(0, c.slipT - dt);       // мыло: скользкость тает
       c.slipCdT = Math.max(0, c.slipCdT - dt);   // кулдаун юза «Скользко!»
+      c.flameCd = Math.max(0, c.flameCd - dt);   // кулдаун ожога от прямой струи огнемёта
       if (!c.alive) continue;
       // паника от огурца: бежит прочь от точки, не думая о прыжках и воде
       if (c.panic) {
@@ -2035,6 +2088,7 @@ class Game {
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
     Sfx.mouseRustle(false); this._mouseRustleOn = false; // шуршание мыши замолкает вместе с матчем
+    Sfx.flameRoar(false); this._flameRoarOn = false;     // рёв струи огнемёта замолкает вместе с матчем
     Sfx.holeHum(false);
     Sfx.wind(-1); this._windLvl = -1; this._windPan = 0; this._windBoost = 0; // ветер замолкает вместе с матчем
     Sfx.win();
@@ -2198,8 +2252,11 @@ class Game {
       if (cur && c && c.alive) {
         const M = 30; // запас от стрелки до края кадра
         // Рыбомёт (fixedPow): стрелка всегда на максимуме — окно считаем
-        // от полной длины, иначе камера резала бы её край
-        const reach = wSel.burst ? 160 : 34 + (wSel.fixedPow ? 100 : (this.aim.charging ? this.aim.power : 50)) * 0.9 + 14;
+        // от полной длины, иначе камера резала бы её край. Огнемёт: вместо
+        // стрелки превью — конус струи, окно считаем от её дальности (иначе
+        // край конуса и дальние вспышки огня резались бы краем кадра)
+        const reach = wSel.flame ? ((wSel.flame.reach || 170) + 12)
+          : wSel.burst ? 160 : 34 + (wSel.fixedPow ? 100 : (this.aim.charging ? this.aim.power : 50)) * 0.9 + 14;
         const a = this.aim.angle;
         const ex = c.x + Math.cos(a) * reach, ey = c.y - 4 + Math.sin(a) * reach;
         const loX = clamp(Math.max(c.x, ex) + M - VIEW_W, 0, WORLD_W - VIEW_W);
@@ -2329,7 +2386,12 @@ class Game {
          лишнее поле проигнорирует; новый со старым хостом не получит его —
          a[4] undefined → обычный ящик */
       sc: this.crates.map(cr => [Math.round(cr.x), Math.round(cr.y), cr.landed ? 1 : 0, cr.mimic ? 1 : 0, cr.golden ? 1 : 0]),
-      lb: this.lavas.map(l => [Math.round(l.x), Math.round(l.y), l.turns, l.seed]),
+      /* 5-е поле — fire: пятно ЗАЖЖЕНО ОГНЕМ огнемёта, а не лавой (старый
+         клиент лишнее поле проигнорирует — пятно горит как лава, как раньше;
+         новый со старым хостом поля не получит — fire 0). Нужно, чтобы
+         наблюдатель дал мягкую вспышку вместо «баха» и лавового трясу кадра,
+         а updateLavas посчитал причину смерти «огонь» */
+      lb: this.lavas.map(l => [Math.round(l.x), Math.round(l.y), l.turns, l.seed, l.fire ? 1 : 0]),
       /* падающие сгустки лавы: [x, y, vy, seed] — без них наблюдатель видел
          только самолёт, а кучки лавы появлялись сразу упавшими (лаг-удар).
          Старый клиент поле проигнорирует; новый со старым хостом его не
@@ -2397,10 +2459,10 @@ class Game {
       }
       this.guestHasToken = !!m.tk;
     }
-    // производные снаряды (бомбы самолёта, пули) на госте получают свой kind по оружию
+    // производные снаряды (бомбы самолёта, пули, пиксели струи) на госте получают свой kind по оружию
     this.projectiles = m.p.map(a => {
       const ww = WEAPONS[a[0]];
-      const kind = ww.plane ? 'bomb' : (ww.burst ? 'bullet' : ww.key);
+      const kind = ww.plane ? 'bomb' : (ww.burst ? 'bullet' : (ww.flame ? 'flame' : ww.key));
       return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0, owner: a[7] | 0, fuseT: a[8] !== undefined && a[8] > 0 ? a[8] : undefined };
     });
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
@@ -2415,13 +2477,21 @@ class Game {
        а плеск играет ветка ops ниже). Старый хост шлёт тот же lb —
        сравнение seed'ов работает и с ним */
     const prevLavaSeeds = new Set(this.lavas.map(l => l.seed));
-    this.lavas = (m.lb || []).map(a => ({ x: a[0], y: a[1], turns: a[2], seed: a[3], t: 0 }));
+    this.lavas = (m.lb || []).map(a => ({ x: a[0], y: a[1], turns: a[2], seed: a[3], t: 0, fire: a[4] ? 1 : 0 }));
     for (const lv of this.lavas) {
-      if (!prevLavaSeeds.has(lv.seed)) {
-        this.spawnParticles('fire', lv.x, lv.y - 4, 6);
-        this.shake = Math.min(20, this.shake + 4);
-        Sfx.boom(0.6);
+      if (prevLavaSeeds.has(lv.seed)) continue;
+      /* новый seed = пятно только что зажглось: симулятор уже сыграл его удар
+         (lavaTouch / flameIgnite), здесь доигрывает вторую сторону. ОГОНЬ
+         огнемёта вспыхивает МЯГКО (флаг fire 5-го поля lb): только язычки
+         пламени, без «баха» и тряски — иначе струя, поджигающая землю,
+         грохотала бы как лавовый удар */
+      if (lv.fire) {
+        this.spawnParticles('fire', lv.x, lv.y - 4, 4, LAVA_FIRE);
+        continue;
       }
+      this.spawnParticles('fire', lv.x, lv.y - 4, 6);
+      this.shake = Math.min(20, this.shake + 4);
+      Sfx.boom(0.6);
     }
     /* падающие сгустки лавы: наблюдатель пересобирает список из снапшота
        (старый хост поля vb не шлёт — список пуст, падение не видно, как
@@ -2497,7 +2567,8 @@ class Game {
       this.shake = Math.min(20, 9 + op[2] * 0.09);
       Sfx.boom(op[2] > 60 ? 1.25 : 1);
     }
-    const burns = []; // коты, укусившие лаву в этом снапшоте (для объединённого тоста)
+    const burns = [];  // коты, укушенные ЛАВОЙ в этом снапшоте (для объединённого тоста)
+    const burnsFire = []; // то же, но от ОГНЯ огнемёта (тост называется иначе)
     const drowned = []; // утонувшие в этом снапшоте (для тоста «уходят под воду»)
     for (const e of m.e) {
       if (e.k === 'die') {
@@ -2521,12 +2592,18 @@ class Game {
         this.spawnMilkFx(e.x, e.y);
         Sfx.splash();
         if (e.cs && e.cs.length) this.toast(this._milkToastText(e.nm, e.cs)); // старый симулятор шлёт без cs — только всплеск
-      } else if (e.k === 'burn') { // лава: кот горит — искры в его месте и тост (если кот жив)
+      } else if (e.k === 'burn') { // огонь/лава: кот горит — искры в его месте и тост (если кот жив)
         const c = this.catAt(e.team, e.idx);
         if (c) {
           this.spawnParticles('fire', c.x, c.y - 8, 4, LAVA_FIRE);
-          if (c.alive) burns.push(c);
+          if (c.alive) (e.f ? burnsFire : burns).push(c); // e.f — это ОГОНЬ огнемёта (старый симулятор флаг не шлёт → «Лава», как раньше)
         }
+      } else if (e.k === 'flameHit') { // прямая струя огнемёта обожгла кота: язычки
+        // пламени на коте (урон и hp придут снапшотом). Тоста НЕТ на обеих
+        // сторонах: струя жжёт часто, текст только заглушал бы бой —
+        // «горит» скажет тост площадного огня, когда кот встанет в огонь
+        const c = this.catAt(e.team, e.idx);
+        if (c) this.spawnParticles('fire', c.x, c.y - 8, 3, LAVA_FIRE);
       } else if (e.k === 'splash') {
         this.spawnWaterSplashFx(e.x, OCEAN_Y + 4, 8);
         Sfx.splash();
@@ -2556,12 +2633,13 @@ class Game {
         else if (e.snd === 'c') Sfx.artyShot();
         else if (e.snd === 'm') Sfx.morse();
         else if (e.snd === 'w') Sfx.whoosh();
+        else if (e.snd === 'f') Sfx.whoosh(); // огнемёт: «вжух» запуска струи (дальше рёв ведёт луп по стражу снарядов)
         /* «мяу» — самый старый звук выстрела; больше не играет там, где у
            оружия уже есть свой: бумеранг (флаг bm), динамит (флаг dy — у
            симулятора только шипение фитиля), телепорт (snd='t' — событие 'tp'
-           озвучено отдельно). Старый симулятор этих флагов snd не шлёт —
-           там «мяу» остаётся, как раньше */
-        else if (!e.mt && !e.dy && e.snd !== 'b' && e.snd !== 't') Sfx.meow(1.35, 0.16, 0.14);
+           озвучено отдельно), огнемёт (snd='f' — свой «вжух» выше). Старый
+           симулятор этих флагов snd не шлёт — там «мяу» остаётся, как раньше */
+        else if (!e.mt && !e.dy && e.snd !== 'b' && e.snd !== 't' && e.snd !== 'f') Sfx.meow(1.35, 0.16, 0.14);
         if (e.mt) this.stats.secrets[e.team]++;
         if (e.bm) Sfx.boomerang(); // рыбный бумеранг: свист броска (старый симулятор флаг не шлёт)
         if (e.dy) Sfx.hiss(); // динамит: фитиль зашипел (старый симулятор флаг не шлёт)
@@ -2691,7 +2769,8 @@ class Game {
         Sfx.snowSplat();
       }
     }
-    if (burns.length) this.toast(this._burnToastText(burns));
+    if (burns.length) this.toast(this._burnToastText(burns, 'Лава'));
+    if (burnsFire.length) this.toast(this._burnToastText(burnsFire, 'Огонь'));
     if (drowned.length) this.toast(this._drownToastText(drowned));
   }
 

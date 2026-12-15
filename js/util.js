@@ -7,7 +7,7 @@
  * при несовпадении обеим сторонам «обновите версию» и бой не начинается
  * (проверка — Net.verOk в net.js). ИНКРЕМЕНТИРОВАТЬ ПЕРЕД КАЖДЫМ КОММИТОМ
  * (патч-разряд +1: 1.0.0 → 1.0.1 — см. AGENTS.md) */
-const GAME_VERSION = '1.0.10';
+const GAME_VERSION = '1.0.11';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -723,6 +723,56 @@ const Sfx = {
       m.g.gain.setValueAtTime(Math.max(0.0002, m.g.gain.value), t0);
       m.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.2);
       for (const n of m.nodes) { try { n.stop(t0 + 0.25); } catch (e) {} }
+    }
+  },
+
+  /* Рёв огненной струи огнемёта: низкий гул горящего топлива (шум через
+     lowpass, дышащий медленным LFO) поверх которого — шипение выхлопа
+     (полосовой фильтр с быстрым тремоло). Луп с guard'ом (_flame), как
+     bugBuzz/mouseRustle: заводится, пока на поле есть пиксель струи
+     (w.flame), глохнет, когда догорел последний; сторож (_updateFlameRoar)
+     читает массив снарядов у ОБЕИХ сторон MP (пиксели — обычные снаряды
+     снапшота), по сети ничего не едет. Громче мыши, тише взрыва: это
+     акцент хода, а не фон */
+  flameRoar(on) {
+    if (!this.ensure()) return;
+    if (on && !this._flame) {
+      const t0 = this.ctx.currentTime;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.13, t0 + 0.09);
+      g.connect(this.master);
+      // гул топлива: низкий шум, «дышит» медленным LFO — огонь живой
+      const src = this.ctx.createBufferSource();
+      src.buffer = this._noise();
+      src.loop = true; // струя с очередью длиннее секундного буфера
+      src.playbackRate.value = 0.55 + Math.random() * 0.15; // у каждой струи свой тембр
+      const lp = this.ctx.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = 480; lp.Q.value = 0.8;
+      const body = this.ctx.createGain(); body.gain.value = 1;
+      src.connect(lp); lp.connect(body); body.connect(g);
+      const lfo = this.ctx.createOscillator();
+      lfo.type = 'sine'; lfo.frequency.value = 7.3; // неровное пламя
+      const lfoG = this.ctx.createGain(); lfoG.gain.value = 0.035;
+      lfo.connect(lfoG); lfoG.connect(g.gain);
+      // шипение выхлопа: яркий полосовой слой поверх гула
+      const hiss = this.ctx.createBiquadFilter();
+      hiss.type = 'bandpass'; hiss.frequency.value = 2400; hiss.Q.value = 0.9;
+      const hg = this.ctx.createGain(); hg.gain.value = 0.35;
+      src.connect(hiss); hiss.connect(hg); hg.connect(g);
+      const lfo2 = this.ctx.createOscillator();
+      lfo2.type = 'sine'; lfo2.frequency.value = 13.1; // несоизмеримо с 7.3 — ритм не слипается
+      const lfo2G = this.ctx.createGain(); lfo2G.gain.value = 0.028;
+      lfo2.connect(lfo2G); lfo2G.connect(hg.gain);
+      src.start(t0); lfo.start(t0); lfo2.start(t0);
+      this._flame = { g: g, nodes: [src, lfo, lfo2] };
+    } else if (!on && this._flame) {
+      const t0 = this.ctx.currentTime;
+      const f = this._flame; this._flame = null;
+      f.g.gain.cancelScheduledValues(t0);
+      f.g.gain.setValueAtTime(Math.max(0.0002, f.g.gain.value), t0);
+      f.g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.3); // огонь «оседает», а не щёлкает
+      for (const n of f.nodes) { try { n.stop(t0 + 0.35); } catch (e) {} }
     }
   },
 

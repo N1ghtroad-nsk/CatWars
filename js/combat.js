@@ -554,6 +554,61 @@ Object.assign(Game.prototype, {
         continue; // ещё катится/летит — ждём следующего кадра
       }
 
+      /* ОГНЕМЁТ: пиксель огненной струи (st = 0 всё время — живой снаряд:
+         ход и камеру держит общий код, наблюдатель экстраполирует общим
+         кодом st=0). Летит КОРОТКО: струя тормозится (drag) и тяжелеет
+         (grav) — дальность задаёт именно это, а не «слабая пушка»; по
+         истечении fuse или когда скорость упала ниже minSpeed («догорел») —
+         пиксель гаснет. Касание кота — ожог (flameBurn: урон с авторством,
+         куладун на кота); касание грунта — земля ВСПЫХИВАЕТ (flameIgnite:
+         горит burn ходов подобно лаве); в воде шипит и гаснет без следа.
+         Взрыва и кратера НЕТ (radius/dmg у оружия нулевые) */
+      if (w.flame && p.st === 0) {
+        const fc = w.flame;
+        p.fuse -= dt;
+        const fsteps = clamp(Math.ceil(Math.hypot(p.vx, p.vy) * dt / 7), 1, 26);
+        const fdt = dt / fsteps;
+        let fLand = false, fSplash = false, fCat = null, fOut = false;
+        for (let s = 0; s < fsteps; s++) {
+          p.vx -= p.vx * fc.drag * fdt;
+          p.vy -= p.vy * fc.drag * fdt;
+          p.vy += GRAV * (fc.grav === undefined ? 1 : fc.grav) * fdt;
+          p.x += p.vx * fdt;
+          p.y += p.vy * fdt;
+          for (const c of this.cats) {
+            if (c.alive && dist(p.x, p.y, c.x, c.y) < c.r + 6) { fCat = c; break; }
+          }
+          if (fCat) break;
+          // грунт под пикселем (и на пару px ниже — иначе скользил по кромке)
+          if (this.terrain.isSolid(p.x, p.y) || this.terrain.isSolid(p.x, p.y + 3)) { fLand = true; break; }
+          if (p.y > OCEAN_Y + 6 && this._inWater(p.x, p.y)) { fSplash = true; break; }
+          if (p.x < -60 || p.x > WORLD_W + 60 || p.y < -260 || p.y > WORLD_H + 60) { fOut = true; break; }
+        }
+        if (fCat) { // обжёг кота — пиксель сгорел на нём
+          this.flameBurn(fCat, p, w);
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        if (fLand) { // долетел до земли — поджёг её
+          this.flameIgnite(p.x, p.y, w, p.owner, p.ownerIdx);
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        if (fSplash) { // в воде зашипел и погас (море огонь не берёт)
+          this.spawnParticles('puff', clamp(p.x, 0, WORLD_W), OCEAN_Y, 2);
+          this.projectiles.splice(i, 1);
+          continue;
+        }
+        // догорел в воздухе (fuse кончился или скорость упала) или улетел за мир
+        if (fOut || p.fuse <= 0 || Math.hypot(p.vx, p.vy) < (fc.minSpeed || 60)) {
+          if (!fOut && p.x > -60 && p.x < WORLD_W + 60 && p.y > -260 && p.y < WORLD_H + 60) {
+            this.spawnParticles('fire', clamp(p.x, 0, WORLD_W), clamp(p.y, 0, WORLD_H), 1, LAVA_FIRE);
+          }
+          this.projectiles.splice(i, 1);
+        }
+        continue;
+      }
+
       /* пуля пулемёта */
       if (p.kind === 'bullet') {
         p.vy += GRAV * w.burst.grav * dt;
@@ -790,38 +845,51 @@ Object.assign(Game.prototype, {
     if (k >= 0) this.lavaBlobs.splice(k, 1);
   },
 
-  /* горящее пятно лавы: жжёт котов при касании (урон + прерывание их
-     хода); отведённое число ходов оседает слоем земли */
+  /* горящее пятно (ЛАВА или ОГОНЬ огнемёта): жжёт котов при касании (урон +
+     прерывание их хода); отведённое число ходов оседает слоем земли.
+     Урон/откидка/причина/имя в тосте — ПО ИСТОЧНИКУ пятна: лава берёт их из
+     конфигурации лавового удара, огонь — из конфигурации огнемёта
+     (burnDmg/burnKnock; в MP гость получает таблицу хоста — числа те же).
+     Куладун ожога ОБЩИЙ с лавой (c.lavaCd): кот, стоящий на границе лужи и
+     костра, не получает двойной «тик» */
   updateLavas(dt) {
-    const burned = []; // коты, укусившие лаву в этом кадре (для тоста «кто в огне»)
+    const burned = [];     // коты, укушенные ЛАВОЙ в этом кадре (тост «кто в огне»)
+    const burnedFire = []; // то же от ОГНЯ огнемёта (тост называется иначе)
+    const lw = WEAPONS.find(x => x.lava);
+    const fw = WEAPONS.find(x => x.flame);
     for (const lv of this.lavas) {
       lv.t += dt;
       if (((lv.t * 20) | 0) % 6 === 0) this.spawnParticles('fire', lv.x + rand(-10, 10), lv.y - 4, 1);
       const prof = this.terrain.lavaProfile(lv.seed);
+      const fire = !!lv.fire;
+      const dmg = fire ? (fw ? (fw.flame.burnDmg === undefined ? 11 : fw.flame.burnDmg) : 11) : (lw ? lw.drops.dmg : 26);
+      const knock = fire ? (fw ? (fw.flame.burnKnock === undefined ? 190 : fw.flame.burnKnock) : 190) : (lw && lw.drops.knock ? lw.drops.knock : 420);
       for (const c of this.cats) {
         if (!c.alive) continue;
         c.lavaCd = Math.max(0, (c.lavaCd || 0) - dt);
         if (c.lavaCd > 0) continue;
         if (Math.abs(c.x - lv.x) < prof.hw + c.r && c.y > lv.y - 20 - c.r && c.y < lv.y + 10 + c.r) {
           c.lavaCd = 0.9;
-          const lw = WEAPONS.find(x => x.lava);
-          this.damageCat(c, lw ? lw.drops.dmg : 26, undefined, 'lava'); // причина — лава (статистика)
-          this.pushEvent({ k: 'burn', team: c.team, idx: c.idx }); // наблюдателю тоже «кто в огне»
-          this.spawnParticles('fire', c.x, c.y - 8, 4, LAVA_FIRE); // искры в месте касания лавы
-          if (c.alive) burned.push(c); // сгоревший кот не «горит» — у смерти свой сигнал (событие die)
-          // лава выбрасывает кота из лужи: радиальный удар от центра +
-          // подброс (иначе кот стоит в огне и сгорает зря)
-          const knock = lw && lw.drops.knock ? lw.drops.knock : 420;
+          this.damageCat(c, dmg, undefined, fire ? 'fire' : 'lava'); // причина — огонь или лава (статистика)
+          /* наблюдателю тоже «кто в огне»: e.f — огонь (старый клиент флаг
+             проигнорирует и подпишет «Лава» — деградация мягкая) */
+          this.pushEvent({ k: 'burn', team: c.team, idx: c.idx, f: fire ? 1 : 0 });
+          this.spawnParticles('fire', c.x, c.y - 8, 4, LAVA_FIRE); // искры в месте касания огня
+          if (c.alive) (fire ? burnedFire : burned).push(c); // сгоревший кот не «горит» — у смерти свой сигнал (событие die)
+          /* огонь ВЫБРАСЫВАЕТ кота: радиальный удар от центра + подброс — иначе
+             кот стоит в огне и сгорает зря. Лава отшвыривает сильно, огонь
+             огнемёта — заметно мягче (это ожог, а не взрыв метана) */
           const ang = Math.atan2(c.y - (lv.y - 6), c.x - lv.x);
           c.vx += Math.cos(ang) * knock;
           c.vy += Math.sin(ang) * knock * 0.6 - knock * 0.55;
           c.lockT = Math.max(c.lockT, 0.55);
           c.onGround = false;
-          if (this.activeCat() === c) this.endTurnAfterMine(); // лава прерывает ход
+          if (this.activeCat() === c) this.endTurnAfterMine(); // огонь прерывает ход
         }
       }
     }
-    if (burned.length) this.toast(this._burnToastText(burned));
+    if (burned.length) this.toast(this._burnToastText(burned, 'Лава'));
+    if (burnedFire.length) this.toast(this._burnToastText(burnedFire, 'Огонь'));
   },
 
   /* остывшая лава оседает слоем земли (операция гостю) */
@@ -983,6 +1051,66 @@ Object.assign(Game.prototype, {
     return false;
   },
 
+  /* Пиксель огненной струи коснулся грунта: ЗЕМЛЯ ВСПЫХИВАЕТ — горящее пятно
+     на flame.burn (3) хода. Механика пятна целиком ЛАВОВАЯ (прецедент
+     lavaTouch/molotovBurst): жжёт котов, остывает слоем земли (coolLava →
+     deposit), стареет в passTurn, едет наблюдателю полем lb снапшота —
+     протокол не тронут, кроме 5-го поля lb (флаг «это огонь»). Отличия
+     ровно два: урон/откидка свои (огонь не выбрасывает кота из лужи, как
+     лава) и причина смерти 'fire' — их updateLavas берёт из флага lv.fire.
+     Пятно привязано к МЕСТНОЙ поверхности (groundY — то же окно, что у
+     drawLavaPatch/molotovBurst): гореть должно там, где его видно. В пропасть
+     и в воду огонь не ложится (море не горит). Уже горящее рядом пятно НЕ
+     плодим — «дожигаем» его, поднимая ходы до полных: струя, водимая по
+     одному месту, держит ОДИН большой костёр, а россыпь из десяти пятен
+     грохотала бы вспышками и съедала весь бюджет частиц. Стрелок не поджигает
+     землю себе под лапы (selfGuard): факел у ног — это самоубийство, а не
+     тактика. Вызывается ТОЛЬКО симулятором (updateProjectiles: бросок,
+     содержимое ящика припасов — там owner undefined, «среда») */
+  flameIgnite(x, y, w, owner, ownerIdx) {
+    const fc = w.flame || {};
+    const burn = fc.burn === undefined ? 3 : fc.burn;
+    const gy = this.terrain.groundY(x, y - 90, 180);
+    if (gy === null || gy > OCEAN_Y || this._inWater(x, gy)) {
+      this.spawnParticles('puff', x, y, 2); // пропасть/вода — пиксель погас без следа
+      return false;
+    }
+    const dd = fc.dedupe === undefined ? 26 : fc.dedupe;
+    for (const lv of this.lavas) {
+      if (Math.abs(lv.x - x) > dd || Math.abs(lv.y - gy) > dd) continue;
+      if (lv.turns < burn) lv.turns = burn; // дозаправка: огонь держим, пятно не плодим
+      return false;
+    }
+    const sg = fc.selfGuard === undefined ? 34 : fc.selfGuard;
+    const shooter = owner !== undefined && owner >= 0 ? this.catAt(owner, ownerIdx) : null;
+    if (shooter && shooter.alive && Math.abs(shooter.x - x) < sg && Math.abs(shooter.y + shooter.r - gy) < sg + 8) return false;
+    this.lavas.push({ x: x, y: gy, seed: (Math.random() * 1e9) | 0, turns: burn, t: 0, fire: 1 });
+    this.spawnParticles('fire', x, gy - 4, 4, LAVA_FIRE);
+    return true;
+  },
+
+  /* Пиксель струи коснулся кота: ОЖОГ — урон с авторством (команда + личный
+     dmg автора для «MVP матча»), лёгкий толчок по курсу струи, БЕЗ взрыва,
+     кратера и стана (кот ощутимо вздрагивает, но не превращается в кеглю).
+     Куладун flame.cd НА КОТА: пикселей в струе десятки, без него кот сгорал
+     бы за пол-кадра. Сон снимает сам damageCat (будит). Тоста нет на обеих
+     сторонах (струя жжёт часто — текст заглушил бы бой); наблюдателю —
+     событие flameHit (только язычки пламени, без тоста: симметрично) */
+  flameBurn(c, p, w) {
+    const fc = w.flame;
+    if (c.flameCd > 0) return;
+    c.flameCd = fc.cd === undefined ? 0.45 : fc.cd;
+    const ang = (p.vx || p.vy) ? Math.atan2(p.vy, p.vx) : rand(TAU);
+    const knock = fc.knock === undefined ? 130 : fc.knock;
+    this.damageCat(c, fc.dmg === undefined ? 7 : fc.dmg, p.owner >= 0 ? p.owner : undefined, 'fire', p.ownerIdx);
+    if (c.alive) {
+      c.vx += Math.cos(ang) * knock;
+      c.vy += Math.sin(ang) * knock * 0.35 - 40;
+    }
+    this.spawnParticles('fire', c.x, c.y - 8, 3, LAVA_FIRE);
+    this.pushEvent({ k: 'flameHit', team: c.team, idx: c.idx });
+  },
+
   /* коктейль Мурзикова разбился о грунт/кота/ящик: бутылка лопается — БЕЗ
      взрыва и кратера; зажигательная смесь вспыхивает: кучка лавы СРАЗУ в
      точке удара, а ещё cfg.n кучек разлетаются вокруг КАПЕЛЬКАМИ горючей
@@ -1062,11 +1190,14 @@ Object.assign(Game.prototype, {
     for (let i = this.sprays.length - 1; i >= 0; i--) {
       const s = this.sprays[i];
       const w = WEAPONS[s.w];
-      /* очередь, открытая КОТОМ (owner/ownerIdx): ствол МЕДЛЕННО доворачивается
-         за мышью (burst.turn рад/с, по кратчайшей дуге) — кот прижат к месту
-         (applyCatControl), но наводиться можно; точка вылета едет за котом
-         (физика могла его сдвинуть — пули летят оттуда же). Очередь из ящика
-         (owner undefined) — среда: стоит намертво и кота не прижимает */
+      /* «Очередь» живёт у двух видов оружия: мяу-пулемёт (burst — пули) и
+         ОГНЕМЁТ (flame — пиксели огня). Механика общая: очередь, открытая
+         КОТОМ (owner/ownerIdx), ПРИЖИМАЕТ его к месту (applyCatControl) и
+         МЕДЛЕННО доворачивает ствол за мышью (cfg.turn рад/с, по кратчайшей
+         дуге) — наводиться можно, ходить нельзя; точка вылета едет за котом
+         (физика могла его сдвинуть). Очередь из ящика (owner undefined) —
+         среда: стоит намертво и кота не прижимает */
+      const cfg = w.burst || w.flame;
       if (s.owner !== undefined && s.owner >= 0) {
         const c = this.catAt(s.owner, s.ownerIdx);
         if (c && c.alive) {
@@ -1087,16 +1218,31 @@ Object.assign(Game.prototype, {
           let d = tgt - s.angle;
           while (d > Math.PI) d -= TAU;
           while (d < -Math.PI) d += TAU;
-          const mx = (w.burst.turn || 2.6) * dt;
+          const mx = (cfg.turn || 2.6) * dt;
           s.angle += clamp(d, -mx, mx);
         }
       }
       s.t -= dt;
       while (s.t <= 0 && s.left > 0) {
         s.left--;
-        s.t += w.burst.rate;
-        const a = s.angle + rand(-w.burst.spread, w.burst.spread);
-        const sp = w.burst.speed + rand(-60, 60);
+        s.t += cfg.rate;
+        const a = s.angle + rand(-cfg.spread, cfg.spread);
+        if (w.flame) {
+          /* пиксель огненной струи: fuse — ОСТАТОК его жизни (едет снапшотом,
+             поэтому долёт и «догорание» одинаковы у обеих сторон MP без новых
+             полей протокола). Звука на пиксель НЕТ: рёв струи — луп
+             Sfx.flameRoar, его сторож читает массив снарядов у обеих сторон */
+          const sp = cfg.speed + rand(-50, 50);
+          this.projectiles.push({
+            kind: 'flame', w: s.w,
+            x: s.x + Math.cos(a) * 22, y: s.y + Math.sin(a) * 22,
+            vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+            fuse: cfg.life, owner: s.owner, ownerIdx: s.ownerIdx, t: 0, st: 0,
+          });
+          if (Math.random() < 0.6) this.spawnParticles('fire', s.x + Math.cos(a) * 26, s.y + Math.sin(a) * 26, 1, LAVA_FIRE);
+          continue;
+        }
+        const sp = cfg.speed + rand(-60, 60);
         this.projectiles.push({
           kind: 'bullet', w: s.w,
           x: s.x + Math.cos(a) * 26, y: s.y + Math.sin(a) * 26,
@@ -1131,6 +1277,14 @@ Object.assign(Game.prototype, {
       // скользкий слой пикселей по поверхности (содержимое ящика припасов
       // или прямое попадание в кота)
       this.soapScatter(p.x, p.y);
+      return;
+    }
+    if (w.flame) { // огнемёт (содержимое ящика припасов): ВЖУХ — без взрыва и
+      // кратера; факел охватывает место ящика, земля под ним вспыхивает
+      // (горение общее с лавой — авторства нет, ящик это среда)
+      this.flameIgnite(p.x, p.y, w);
+      this.spawnParticles('fire', p.x, p.y - 4, 12, LAVA_FIRE);
+      Sfx.whoosh();
       return;
     }
     if (w.molotov) { // коктейль Мурзикова: ДЗИНЬ — без взрыва и кратера;

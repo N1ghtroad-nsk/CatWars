@@ -17,7 +17,7 @@
  * файл при этом не переписывается.
  *
  * Необязательные поля (burst/plane/cluster/field/heal/runner/mine/cuke/ai/
- * zap/teleport/stun/fixedPow/railgun) ставятся только нужному оружию; числовые поля при
+ * zap/teleport/stun/fixedPow/railgun/flame) ставятся только нужному оружию; числовые поля при
  * отсутствии получат нули/единицы в normalizeWeapons (game.js). Горячие
  * клавиши 1–9, 0 — это позиции в таблице. Поле field принимает 'pull'
  * (тянет к меня), 'push' (распихивает) и 'suck' (чёрная дыра: тянет К ЦЕНТРУ
@@ -232,6 +232,29 @@ const WEAPONS_DATA = [
      rich 3 (ammo из таблицы), std/min — 1 (ARSENALS) */
   { key: 'molotov', name: 'Коктейль Мурзикова', icon: '🍾', hint: 'разобьётся огнём: лава в точке попадания + три вокруг', minV: 300, maxV: 780, grav: 1.0, wind: 0.5, radius: 0, dmg: 0, fuse: 0, bounce: 0,
     molotov: { n: 3, spreadMin: 36, spreadMax: 88, turns: 3 }, ammo: 3 },
+  /* ОГНЕМЁТ: пушка выплёвывает СТРУЮ огненных пикселей на небольшое
+     расстояние — дальность задаёт НЕ сила броска, а торможение струи (drag)
+     и время жизни пикселя (life): долетел-погас, ~flame.reach px.
+     Стреляет ОЧЕРЕДЬЮ по тому же механизму, что мяу-пулемёт (sprays в
+     updateSprays): count пикселей по одному на rate секунд; кот ПРИЖАТ к
+     месту — ходить нельзя, но ствол доворачивается за мышью (turn рад/с,
+     прецедент burst.turn). Пиксель — ОБЫЧНЫЙ снаряд (флаг flame, st=0),
+     поэтому его видят обе стороны MP обычными снарядами снапшота; fuse
+     пикселя — остаток его жизни (едет снапшотом, поэтому долёт и размер
+     одинаковы у сторон без новых полей).
+     Коту в струе — ожог (dmg, куладун cd на кота, лёгкий толчок); земле под
+     струёй — огонь: коснувшись грунта, пиксель его поджигает (flameIgnite) и
+     пятно горит burn (3) хода ПОДОБНО ЛАВЕ — те же ходы, жжёт котов
+     (burnDmg/burnKnock — свои, огонь не выбрасывает кота из лужи как лава),
+     остывает слоем земли, едет наблюдателю полем lb снапшота (флаг «это
+     огонь, не лава» — мягкая вспышка вместо «баха»). Вблизи обожжётся и
+     свой: огонь разбирает всех, как лава. Урона взрыва и кратера НЕТ
+     (radius/dmg нулевые): летальность — ожог, чистый урон и окружение.
+     ИИ не использует (нет флага ai — струя не баллистика, simShotDistance её
+     не считает). Арсеналы: rich 2 (ammo из таблицы), std/min — 1 */
+  { key: 'flamer', name: 'Огнемёт', icon: '🔥', hint: 'струя огня: жжёт котов и поджигает землю (горит 3 хода)', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
+    flame: { count: 34, rate: 0.05, spread: 0.14, speed: 430, grav: 0.35, drag: 2.1, life: 0.8, minSpeed: 90,
+             dmg: 7, cd: 0.45, knock: 130, burn: 3, burnDmg: 11, burnKnock: 190, dedupe: 26, selfGuard: 34, reach: 170, turn: 3.2 }, ammo: 2 },
 ];
 
 /* ============================ Стартовые арсеналы ============================
@@ -244,7 +267,9 @@ const WEAPONS_DATA = [
  * Секреты: котаклизм стартует с 0 везде (в карты не включён — берёт ammo из
  * таблицы); артобстрел и рейлган в 'rich' — 1 заряд (ammo из таблицы, в карты
  * не включены), в 'std'/'min' — 0. Коктейль Мурзикова — по одному заряду в
- * 'std'/'min', в 'rich' — 3 (ammo из таблицы, в карты не включён).
+ * 'std'/'min', в 'rich' — 3 (ammo из таблицы, в карты не включён). Огнемёт —
+ * по одному заряду в 'std'/'min', в 'rich' — 2 (ammo из таблицы, в карты не
+ * включён).
  * Оружие с 0 зарядов прячется из дока (refreshWeaponBtns), но пул ящиков
  * _rollCrateWeapon катается из ТАБЛИЦЫ WEAPONS_DATA, а не из стартовых
  * зарядов, — в урезанных арсеналах ящики припасов единственный путь добыть
@@ -256,14 +281,14 @@ const ARSENALS = {
     air: 0, cluster: 0, valerian: 0, balloon: 0, beam: 0, pointer: 0,
     cuke: 0, lava: 0, bug: 0, zap: 0, blackhole: 0, teleport: 0,
     nest: 0, spring: 0, soap: 0, boomerang: 0, swap: 0, snow: 0, dynamite: 0,
-    fishgun: 0, arty: 0, railgun: 0, molotov: 1,
+    fishgun: 0, arty: 0, railgun: 0, molotov: 1, flamer: 1,
   },
   std: {
     yarn: 3, milk: 1, rock: 2, pot: 0, mouse: 1, mint: 0, mine: 1, mg: 1,
     air: 1, cluster: 2, valerian: 0, balloon: 0, beam: 3, pointer: 0,
     cuke: 0, lava: 0, bug: 2, zap: 1, blackhole: 0, teleport: 1,
     nest: 0, spring: 0, soap: 1, boomerang: 0, swap: 1, snow: 0, dynamite: 1,
-    fishgun: 1, arty: 0, railgun: 0, molotov: 1,
+    fishgun: 1, arty: 0, railgun: 0, molotov: 1, flamer: 1,
   },
   rich: {},
 };

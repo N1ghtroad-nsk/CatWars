@@ -842,8 +842,10 @@ Game.prototype.drawProjectiles = function (ctx) {
        (st=4) fuse — время жизни роя, не «заряд», и бейдж был бы шумом
        на трёх одинаковых кружках — им не рисуем; у снежного кома fuse —
        время жизни кома, но индикатор роста уже есть — сам ком (размер
-       от fuse), бейдж был бы шумом */
-    if (p.fuse !== undefined && p.fuse > 0 && !(w.hive && p.st === 4) && !w.snow) this.drawFuseBadge(ctx, p);
+       от fuse), бейдж был бы шумом; у пикселей огненной струи fuse —
+       остаток жизни пикселя, а их десятки в одной струе: цифры на каждом
+       превратили бы огонь в табло */
+    if (p.fuse !== undefined && p.fuse > 0 && !(w.hive && p.st === 4) && !w.snow && !w.flame) this.drawFuseBadge(ctx, p);
 
     /* кольцо поля мятного шарика / пузыря / воронка чёрной дыры */
     if (w.field && p.st === 3) {
@@ -878,6 +880,16 @@ Game.prototype.drawProjectiles = function (ctx) {
       }
     }
 
+    if (w.flame) {
+      /* пиксель огненной струи огнемёта — ВЕКТОРНО (эмодзи на canvas
+         ненадёжны, прецедент жука): капля огня с языком пламени назад по
+         полёту и тёплым ореолом; язык и ядро тают вместе с fuse (пиксель
+         «догорает»), мерцание — от this.time и позиции, поэтому обе стороны
+         MP видят одинаковый огонь */
+      this.drawFlamePixel(ctx, p, w);
+      ctx.restore();
+      continue;
+    }
     if (p.kind === 'bullet') {
       ctx.strokeStyle = '#ffe9a0'; ctx.lineWidth = 2; ctx.lineCap = 'round';
       ctx.beginPath();
@@ -1883,6 +1895,47 @@ Game.prototype.drawChestFx = function (ctx, fx) {
   ctx.restore();
 };
 
+/* Пиксель огненной струи (огнемёт): рисуется в локальных координатах
+   (drawProjectiles уже перенёс начало счёта в p.x,p.y). Капля огня: светящееся
+   ядро с тёплым ореолом и язык пламени, тянущийся НАЗАД по вектору скорости.
+   Размер и длина языка привязаны к fuse — остатку жизни пикселя (едет
+   снапшотом, поэтому «догорание» одинаково у обеих сторон MP); мерцание — от
+   this.time и позиции пикселя (фаза детерминирована, прецедент пузырей мыла и
+   лавового пятна: на паузе замирает вместе с картинкой) */
+Game.prototype.drawFlamePixel = function (ctx, p, w) {
+  const fc = w.flame || {};
+  const life = fc.life || 0.8;
+  const k = clamp(p.fuse === undefined ? 1 : p.fuse / life, 0, 1); // 1 — свежий, 0 — догорает
+  const sp = Math.hypot(p.vx || 0, p.vy || 0);
+  const fl = 0.75 + 0.25 * Math.sin(this.time * 27 + p.x * 0.21 + p.y * 0.17);
+  const r = (3.0 + 3.2 * k) * (0.85 + 0.3 * fl);
+  if (sp > 1) {
+    ctx.save();
+    ctx.rotate(Math.atan2(p.vy, p.vx));
+    const tg = ctx.createLinearGradient(-14 * k - 3, 0, 0, 0);
+    tg.addColorStop(0, 'rgba(255,107,53,0)');
+    tg.addColorStop(0.55, 'rgba(255,157,60,0.5)');
+    tg.addColorStop(1, 'rgba(255,233,160,0.85)');
+    ctx.fillStyle = tg;
+    ctx.beginPath();
+    ctx.moveTo(-14 * k - 3, 0);
+    ctx.quadraticCurveTo(-6, -r * 0.95, 0, -r * 0.7);
+    ctx.lineTo(0, r * 0.7);
+    ctx.quadraticCurveTo(-6, r * 0.95, -14 * k - 3, 0);
+    ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
+  const g = ctx.createRadialGradient(0, 0, 0.5, 0, 0, r * 2.6);
+  g.addColorStop(0, 'rgba(255,248,214,0.95)');
+  g.addColorStop(0.35, 'rgba(255,190,80,0.8)');
+  g.addColorStop(0.7, 'rgba(255,110,40,0.32)');
+  g.addColorStop(1, 'rgba(255,80,20,0)');
+  ctx.fillStyle = g;
+  ctx.beginPath(); ctx.arc(0, 0, r * 2.6, 0, TAU); ctx.fill();
+  ctx.fillStyle = 'rgba(255,240,190,' + (0.7 + 0.25 * fl).toFixed(3) + ')';
+  ctx.beginPath(); ctx.arc(0, -0.6, r * 0.55, 0, TAU); ctx.fill();
+};
+
 /* падающий сгусток лавы: кучка светящихся пикселей (форма из seed,
    та же что у осевшего слоя) */
 Game.prototype.drawLavaBlob = function (ctx, b) {
@@ -1899,22 +1952,28 @@ Game.prototype.drawLavaBlob = function (ctx, b) {
   ctx.restore();
 };
 
-/* горящее пятно лавы: светящиеся пиксели на поверхности + свечение */
+/* горящее пятно на земле: светящиеся пиксели на поверхности + свечение.
+   ДВА вида источника, механика одна (лава и ОГОНЬ огнемёта): огонь светлее
+   (жёлто-белая кромка) и мерцает чаще — игрок различает, что под ним горит,
+   и откуда придёт урон */
 Game.prototype.drawLavaPatch = function (ctx, lv) {
   const prof = this.terrain.lavaProfile(lv.seed);
-  const fl = 0.5 + 0.5 * Math.sin(this.time * 9 + lv.x);
+  const fire = !!lv.fire;
+  const fl = 0.5 + 0.5 * Math.sin(this.time * (fire ? 15 : 9) + lv.x);
+  const body = fire ? '255,176,66' : '255,110,40';
+  const core = fire ? '255,240,176' : '255,220,120';
   ctx.save();
   for (let dx = -prof.hw; dx <= prof.hw; dx++) {
     const hgt = prof.heights[dx + prof.hw];
     const x = Math.round(lv.x + dx);
     const gy = this.terrain.groundY(x, lv.y - 90, 180);
     const surf = gy !== null ? gy : lv.y;
-    ctx.fillStyle = 'rgba(255,110,40,' + (0.75 + 0.25 * fl).toFixed(3) + ')';
+    ctx.fillStyle = 'rgba(' + body + ',' + (0.75 + 0.25 * fl).toFixed(3) + ')';
     ctx.fillRect(x, surf - hgt + 1, 1, hgt);
-    ctx.fillStyle = 'rgba(255,220,120,' + (0.5 + 0.4 * fl).toFixed(3) + ')';
+    ctx.fillStyle = 'rgba(' + core + ',' + (0.5 + 0.4 * fl).toFixed(3) + ')';
     ctx.fillRect(x, surf - hgt + 1, 1, Math.max(1, hgt >> 1));
   }
-  ctx.fillStyle = 'rgba(255,110,40,' + (0.16 + 0.10 * fl).toFixed(3) + ')';
+  ctx.fillStyle = 'rgba(' + body + ',' + (0.16 + 0.10 * fl).toFixed(3) + ')';
   ctx.beginPath(); ctx.ellipse(lv.x, lv.y + 2, prof.hw + 6, 8, 0, 0, TAU); ctx.fill();
   ctx.restore();
 };
@@ -2102,6 +2161,37 @@ Game.prototype.drawAimUI = function (ctx) {
     ctx.save();
     ctx.translate(spot.x, spot.y);
     this.drawDynamite(ctx, { x: spot.x, y: spot.y, w: this.selectedWeapon, fuseT: w.dynFuse || 3 }, true);
+    ctx.restore();
+    return;
+  }
+  /* огнемёт: ни стрелки мощности, ни точек траектории — снаряда нет, а дальность
+     струи задаёт торможение огня, а не набор силы. Превью — КОНУС струи на
+     flame.reach px с разбросом ±spread и пунктирная дуга дальности: «куда
+     дотянет огонь» читается сразу, и видно, что кот дотянет лишь до ближайшего
+     бугра */
+  if (w.flame) {
+    const fc = w.flame;
+    const R = fc.reach || 170;
+    const sp = fc.spread || 0.14;
+    const hot = this.aim.charging;
+    const ox = c.x, oy = c.y - 4;
+    ctx.save();
+    const g = ctx.createRadialGradient(ox, oy, 10, ox, oy, R);
+    g.addColorStop(0, hot ? 'rgba(255,214,121,0.34)' : 'rgba(255,190,90,0.20)');
+    g.addColorStop(0.65, hot ? 'rgba(255,120,40,0.18)' : 'rgba(255,120,40,0.10)');
+    g.addColorStop(1, 'rgba(255,80,20,0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(ox + Math.cos(a) * 16, oy + Math.sin(a) * 16);
+    ctx.arc(ox, oy, R, a - sp, a + sp);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = hot ? 'rgba(255,214,121,0.85)' : 'rgba(255,190,120,0.45)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    ctx.lineDashOffset = -this.time * 20; // дуга «бежит» — превью живое, на паузе замирает
+    ctx.beginPath(); ctx.arc(ox, oy, R, a - sp, a + sp); ctx.stroke();
+    ctx.setLineDash([]);
     ctx.restore();
     return;
   }
