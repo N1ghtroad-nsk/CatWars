@@ -155,6 +155,51 @@ Object.assign(Game.prototype, {
         continue;
       }
 
+      /* Динамит БЕЗ грунта под точкой установки (край обрыва/платформы):
+         шашка рождается на уровне лап (st=0) и ПАДАЕТ ВЕРТИКАЛЬНО вниз
+         (vx=0; гравитация базовая GRAV — само оружие не баллистическое,
+         w.grav в таблице нулевой). Фитиль горит ВСЁ время падения (fuseT
+         тикает — отсчёт идёт от установки, как у воткнутой шашки).
+         Коснулась грунта — воткнулась (st=2, дальше тикает ветка ниже);
+         в воду — утонула (всплеск без взрыва — мокрый динамит не горит,
+         как все снаряды); за мир — пропала тихо. Котов и ящики игнорирует:
+         падение короткое, урона касанием нет */
+      if (w.dynamite && p.st === 0) {
+        p.fuseT -= dt;
+        if (p.fuseT <= 0) {
+          /* фитиль догорел в полёте — взрыв на месте; шашку убираем из
+             массива ДО взрыва (защита от цепей, как у ящиков) */
+          this.projectiles.splice(i, 1);
+          this.explode(p.x, p.y, w, undefined, p.owner, p.ownerIdx);
+          continue;
+        }
+        const steps = clamp(Math.ceil((Math.abs(p.vy) + GRAV * dt) * dt / 7), 1, 26);
+        const sdt = dt / steps;
+        let landed = false, splashed = false;
+        for (let s = 0; s < steps && !landed && !splashed; s++) {
+          p.vy += GRAV * sdt;
+          p.y += p.vy * sdt;
+          if (this.terrain.isSolid(p.x, p.y)) { landed = true; break; }
+          if (p.y > OCEAN_Y + 6 && this._inWater(p.x, p.y)) { splashed = true; break; }
+        }
+        if (landed) {
+          p.st = 2; p.vy = 0;
+          // привязка к поверхности — как в dynamiteSpot (центр на 7 px выше грунта)
+          const gy = this.terrain.groundY(p.x, p.y - 16, 40);
+          if (gy !== null) p.y = gy - 7;
+          this.spawnParticles('dirt', p.x, p.y + 6, 5);
+          Sfx.bounce(); // шашка воткнулась
+        } else if (splashed) {
+          this.spawnWaterSplashFx(p.x, OCEAN_Y + 4);
+          Sfx.splash();
+          this.pushEvent({ k: 'splash', x: p.x | 0 });
+          this.projectiles.splice(i, 1);
+        } else if (p.y > WORLD_H + 80) {
+          this.projectiles.splice(i, 1); // упала за мир — пропала тихо
+        }
+        continue;
+      }
+
       /* Динамит горит: отсчёт fuseT (цифры в десятых над шашкой — поле едет
          снапшотом, наблюдатель видит те же цифры), фитиль шипит и сгорает
          (визуал — render.drawDynamite); на нуле — ВЗРЫВ. Шашка держит ход
@@ -1454,12 +1499,13 @@ Object.assign(Game.prototype, {
       this.projectiles.splice(i, 1);
     }
     /* горящий динамит от чужого взрыва детонирует ДОСРОЧНО (цепная, как
-       пружина, — но со своим огромным взрывом): шашку убираем из массива ДО
+       пружина, — но со своим огромным взрывом): и ПАДАЮЩАЯ (st=0), и уже
+       воткнутая (st=2) — всё равно горит. Шашку убираем из массива ДО
        взрыва (защита от цепей, как у ящиков) — иначе её собственный отсчёт
        добил бы её второй раз */
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
-      if (!WEAPONS[p.w].dynamite || p.st !== 2) continue;
+      if (!WEAPONS[p.w].dynamite || (p.st !== 2 && p.st !== 0)) continue;
       if (dist(x, y, p.x, p.y) > w.radius + DYN_CHAIN_R) continue;
       this.projectiles.splice(i, 1);
       this.explode(p.x, p.y, WEAPONS[p.w], undefined, p.owner, p.ownerIdx);

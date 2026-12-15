@@ -2731,14 +2731,31 @@ Game.prototype.drawAimUI = function (ctx) {
     return;
   }
   /* динамит: шашка не летит и ставится ВСЕГДА прямо перед котом (в сторону
-     его взгляда — куда смотрит прицел, на место не влияет); превью — только
-     сама шашка в месте установки, БЕЗ кольца области поражения. Тот же
-     drawDynamite (фитиль полный, без цифр) */
+     его взгляда — куда смотрит прицел, на место не влияет); если под точкой
+     нет грунта — шашка упадёт вертикально вниз, превью показывает линию
+     падения (пунктир со стрелкой). Превью — только сама шашка в месте
+     установки, БЕЗ кольца области поражения. Тот же drawDynamite
+     (фитиль полный, без цифр) */
   if (w.dynamite) {
     const spot = this.dynamiteSpot(c);
     ctx.save();
     ctx.translate(spot.x, spot.y);
     this.drawDynamite(ctx, { x: spot.x, y: spot.y, w: this.selectedWeapon, fuseT: w.dynFuse || 3 }, true);
+    if (spot.fall) { // грунта нет — шашка падает: пунктирная линия падения под шашкой
+      ctx.strokeStyle = 'rgba(255,176,84,0.55)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([3, 5]);
+      ctx.beginPath();
+      ctx.moveTo(0, 14);
+      ctx.lineTo(0, 50);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(-4, 45);
+      ctx.lineTo(0, 52);
+      ctx.lineTo(4, 45);
+      ctx.stroke();
+    }
     ctx.restore();
     return;
   }
