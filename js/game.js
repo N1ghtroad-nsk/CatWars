@@ -1057,7 +1057,11 @@ class Game {
     }
     this.terrain.paintBeam(wx, wy, ang, BEAM_LEN, BEAM_TH);
     c.ammo[BEAM_WI]--;
-    this.net.pendingAmmo.push([c.team * CATS_PER_TEAM + c.idx, BEAM_WI, c.ammo[BEAM_WI]]);
+    /* guard как в tryFire: бесконечные заряды НЕ шлём. В арсенале «Безлимитный»
+       балка ∞, и дельта Infinity после round-tripa провода (JSON: Infinity →
+       null) записалась бы в пул наблюдателя как null — и балка исчезала бы из
+       его дока на всю партию (ammo > 0 → false) */
+    if (c.ammo[BEAM_WI] !== Infinity) this.net.pendingAmmo.push([c.team * CATS_PER_TEAM + c.idx, BEAM_WI, c.ammo[BEAM_WI]]);
     this.net.pendingOps.push(['beam', Math.round(wx), Math.round(wy), +ang.toFixed(3)]);
     this.spawnParticles('dirt', wx, wy, 5);
     this.spawnBeamFx(wx, wy, ang);      // искры с торцов балки + толчок кадра
