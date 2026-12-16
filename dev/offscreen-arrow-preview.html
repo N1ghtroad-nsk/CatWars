@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: стрелка к активному коту у края экрана</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; }
+  .cap { text-align: center; opacity: 0.75; padding: 6px 0 0; }
+  #game { display: none; } /* живой рендер-таргет Game — вне витрины */
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<div class="cap">Сцена 1 — ОКНО ОТХОДА: выстрел состоялся (камера на воронке в стороне), свой активный кот бежит за кадр влево. Стрелка у ЛЕВОГО края показывает, где бежишь</div>
+<canvas id="s1" width="1280" height="720"></canvas>
+<div class="cap">Зум 3× — левый край, где стрелка</div>
+<canvas id="z1" width="640" height="360"></canvas>
+
+<div class="cap">Сцена 2 — РАЗВОЗКА: камера ведёт самолёт (восток карты), свой активный кот остался в стороне. Стрелка у края — «где твой кот»</div>
+<canvas id="s2" width="1280" height="720"></canvas>
+<div class="cap">Зум 3× — левый край (стрелка чуть выше центра: кот выше уровня камеры)</div>
+<canvas id="z2" width="640" height="360"></canvas>
+
+<div class="cap">Сцена 3 — КОНТРОЛЬ: кот в кадре — стрелки НЕТ (камера сама держит кота; прицельныйUI рисуется как обычно)</div>
+<canvas id="s3" width="1280" height="720"></canvas>
+<div class="cap">Зум 3× — кот в кадре: имя над головой, золотая стрелка активного, у краёв пусто</div>
+<canvas id="z3" width="640" height="360"></canvas>
+
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина стрелки к активному коту (headless-проверка — dev/test-offscreen-arrow.js).
+   Звук глушим (конвенция отладки: in-app браузеры + WebAudio — грабли). */
+Sfx.ensure = function () { return false; };
+
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'hotseat', names: ['Мурча', 'Пельмень'], hats: [0, 3],
+  seed: 4242, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+const tr = g.terrain;
+function groundAt(x) {
+  const gy = tr.groundY(x, 0, WORLD_H);
+  return gy !== null ? gy : WORLD_H * 0.5;
+}
+
+/* Активный кот (команда 0, idx 0 — ход первый) — в ЗАПАДНОЙ части карты,
+   бежит влево; остальные коты собраны у восточного края (не мешают кадру) */
+const me = g.catAt(0, 0);
+me.x = 300; me.y = groundAt(300) - 20; me.vx = -160; me.face = -1; me.onGround = false;
+for (const c of g.cats) {
+  if (c === me) continue;
+  c.x = 2300 + c.idx * 130; c.y = groundAt(c.x) - 20; c.vx = 0; c.vy = 0;
+}
+
+/* Блитт из живого канваса игры в видимый (nearest-neighbor для зума) */
+function blit(dstId, sx, sy, sw, sh, dw, dh) {
+  const dst = document.getElementById(dstId);
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.clearRect(0, 0, dw, dh);
+  cx.drawImage(document.getElementById('game'), sx, sy, sw, sh, 0, 0, dw, dh);
+}
+/* Зум 3× вокруг экранной точки (cx, cy), прямоугольник реза клампится в кадр */
+function zoomTo(dstId, cx, cy) {
+  const sw = 640 / 3, sh = 360 / 3;
+  const sx = clamp(cx - sw / 2, 0, VIEW_W - sw);
+  const sy = clamp(cy - sh / 2, 0, VIEW_H - sh);
+  blit(dstId, sx, sy, sw, sh, 640, 360);
+}
+
+g.time = 0.35; // фаза «дыхания» стрелки не в нуле
+
+/* ---- Сцена 1: окно отхода. Камера на воронке (восток), кот бежит за кадр
+   влево. cam.y подобран так, чтобы кот был на уровне центра кадра по Y:
+   стрелка — у левого края на середине высоты */
+g.phase = 'flight'; g.retreatT = 2.0;
+g.cam.x = clamp(2100, 0, WORLD_W - VIEW_W);
+g.cam.y = clamp(me.y - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+g.render();
+blit('s1', 0, 0, VIEW_W, VIEW_H, 1280, 720);
+zoomTo('z1', OFF_ARROW_M + 12, me.y - g.cam.y);
+
+/* ---- Сцена 2: развозка. Камера ведёт самолёт на востоке; кот в стороне.
+   cam.y смещён: кот ВЫШЕ центра кадра — стрелка у левого края, но выше */
+g.phase = 'supply'; g.retreatT = 0;
+g.cam.x = clamp(3200, 0, WORLD_W - VIEW_W);
+g.cam.y = clamp(me.y - 160, 0, WORLD_H - VIEW_H);
+g.render();
+blit('s2', 0, 0, VIEW_W, VIEW_H, 1280, 720);
+zoomTo('z2', OFF_ARROW_M + 12, me.y - g.cam.y);
+
+/* ---- Сцена 3: контроль. Камера центрирована на коте — стрелки нет */
+g.phase = 'aim'; g.retreatT = 0;
+g.cam.x = clamp(me.x - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+g.cam.y = clamp(me.y - VIEW_H / 2 - 40, 0, WORLD_H - VIEW_H);
+g.render();
+blit('s3', 0, 0, VIEW_W, VIEW_H, 1280, 720);
+zoomTo('z3', me.x - g.cam.x, me.y - g.cam.y - 20);
+
+window.__ready = true;
+</script>
+</body>
+</html>

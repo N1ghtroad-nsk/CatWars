@@ -41,6 +41,7 @@ Game.prototype.render = function () {
   this.drawRain(ctx);
   this.drawWindStreaks(ctx);
   this.drawHurtVignette(ctx);
+  this.drawActiveCatArrow(ctx);
   ctx.restore();
   this.drawMinimap(); // отдельный канвас миникарты — вне трансформата основного
 };
@@ -465,6 +466,62 @@ Game.prototype.drawHurtVignette = function (ctx) {
   g.addColorStop(1, 'rgba(118,6,10,' + a.toFixed(3) + ')');
   ctx.fillStyle = g;
   ctx.fillRect(-1.3, -1.3, 2.6, 2.6); // с запасом: углы экрана — за границей эллипса
+  ctx.restore();
+};
+
+/* Стрелка к СВОЕМУ активному коту у края экрана: мир широк 5200 px, а кадр —
+   только его четверть, и камера часто смотрит НЕ на активного кота: на снаряд,
+   воронку взрыва (camFree), самолёт развозки (фаза supply), у наблюдателя MP —
+   на действие симулятора. Свой кот при этом остаётся вне кадра: в окне отхода
+   не видно, где бежишь, при развозке — где твой кот, наблюдатель — где свой
+   активный кот (имена над головами и миникарта помогают, но взгляд должен
+   оставаться на бою).
+   Правило — консервативное («где Я», а не «где враг»): стрелка рисуется,
+   только если активный кот принадлежит ЛОКАЛЬНОЙ команде
+   (turnTeam === localTeam()). В хот-сите localTeam() = turnTeam, поэтому
+   стрелку видят оба игрока — на своего; в ИИ и MP — только на своём ходу.
+   Геометрия: позиция клампится в прямоугольник с отступом OFF_ARROW_M от
+   краёв кадра, направление — из центра кадра в кота (atan2). Цвет — цвет
+   команды (MM_CAT_COL: те же точки миникарты и имена над головами), тёмная
+   обводка читается и на ярком небе, и в тёмной пещере (прецедент: имена
+   котов, бейдж фьюза мины). «Дыхание» — scale от this.time: фаза
+   детерминирована (одинакова у обеих сторон MP), на паузе замирает вместе
+   с боем (конвенция визуала: пузыри мыла, кольца полей). Координаты кота и
+   камера локальны у обеих сторон — ПРОТОКОЛ НЕ ТРОНУТ; на симуляцию и сеть
+   не влияет. Рисуется в экранном пространстве верхним слоем (после виньетки). */
+const OFF_ARROW_M = 34;         // отступ стрелки от края кадра, px
+const OFF_ARROW_PULSE_HZ = 0.8; // частота «дыхания» стрелки (Гц; прецедент BEAM_PULSE_HZ)
+
+Game.prototype.drawActiveCatArrow = function (ctx) {
+  if (this.state !== 'playing' || !this.terrain) return;
+  if (this.turnTeam !== this.localTeam()) return; // «где Я», а не «где враг»
+  const c = this.activeCat();
+  if (!c || !c.alive) return;
+  /* экранная позиция кота — тем же трансформатом, что и мир (cam + тряска) */
+  const sx = c.x - this.cam.x + (this.shakeX || 0);
+  const sy = c.y - this.cam.y + (this.shakeY || 0);
+  if (sx >= 0 && sx <= VIEW_W && sy >= 0 && sy <= VIEW_H) return; // кот в кадре — стрелка не нужна
+  const px = clamp(sx, OFF_ARROW_M, VIEW_W - OFF_ARROW_M);
+  const py = clamp(sy, OFF_ARROW_M, VIEW_H - OFF_ARROW_M);
+  const ang = Math.atan2(sy - VIEW_H / 2, sx - VIEW_W / 2);
+  const s = 1 + 0.09 * Math.sin(this.time * TAU * OFF_ARROW_PULSE_HZ);
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(ang);
+  ctx.scale(s, s);
+  /* дротик, направленный локально в +x: кончик + хвостовая вырезка */
+  ctx.beginPath();
+  ctx.moveTo(14, 0);
+  ctx.lineTo(-9, -10);
+  ctx.lineTo(-4, 0);
+  ctx.lineTo(-9, 10);
+  ctx.closePath();
+  ctx.fillStyle = MM_CAT_COL[c.team] || MM_CAT_COL[0];
+  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(18,12,10,0.78)';
+  ctx.stroke();
   ctx.restore();
 };
 
