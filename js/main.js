@@ -489,12 +489,58 @@ function showScreen(name) {
   els.pause.classList.toggle('hidden', name !== 'pause');
 }
 
+/* ---------- тосты: мини-очередь — боевые сообщения не перетирают друг друга ----------
+   Тостов в бою много и они приходят пачкой (горение + ящик + отход + утопление…),
+   а слот был один — новый замещал старый мгновенно, и половина текста терялась.
+   Теперь: пока текущий тост в окне показа, новые становятся в очередь (ёмкость
+   TOAST_Q_MAX; переполнение сбрасывает САМЫЙ СТАРЫЙ — свежее важнее); по
+   истечении окна показывается следующий, КОРОЧЕ (TOAST_Q_MS — пачку не растягиваем);
+   прождавшие дольше TOAST_STALE_MS выбрасываются (эхо старого боя не копим).
+   Одиночный тост (очередь пуста) показывается как раньше — TOAST_MS. Очередь
+   сбрасывается в новом матче (hudNewMatch) и возврате в меню (backToMenu) —
+   тосты прошлой партии не тащим. Флаг «окно занято» (toastShown) ВНУТРЕННИЙ, не
+   DOM-класс: headless-стабы не парсят index.html (там у #toast стартовый
+   class="hidden"). DOM-local: протокол не тронут; обе стороны MP строят свою
+   очередь из тех же событий снапшота (конвенция: тосты локальны). */
+const TOAST_MS = 2200;        // окно показа «одиночного» тоста
+const TOAST_Q_MS = 1500;      // окно показа тоста из очереди (пачкой — короче)
+const TOAST_Q_MAX = 3;        // ёмкость очереди
+const TOAST_STALE_MS = 4000;  // прождать дольше — выбросить
 let toastTimer = 0;
+let toastQueue = [];
+let toastShown = false;
 function toast(msg) {
+  if (toastShown) { // текущий тост на экране — не перетираем, станем в очередь
+    toastQueue.push({ msg, t: performance.now() });
+    if (toastQueue.length > TOAST_Q_MAX) toastQueue.shift(); // переполнение — самый старый
+    return;
+  }
+  _showToast(msg, TOAST_MS);
+}
+function _showToast(msg, ms) {
   els.toast.textContent = msg;
   els.toast.classList.remove('hidden');
+  toastShown = true;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => els.toast.classList.add('hidden'), 2200);
+  toastTimer = setTimeout(toastNext, ms);
+}
+function toastNext() {
+  const now = performance.now();
+  while (toastQueue.length && now - toastQueue[0].t > TOAST_STALE_MS) toastQueue.shift(); // устарел — выброс
+  if (!toastQueue.length) {
+    els.toast.classList.add('hidden');
+    toastShown = false;
+    return;
+  }
+  const it = toastQueue.shift();
+  _showToast(it.msg, TOAST_Q_MS);
+}
+/* сброс окна и очереди (новый матч / меню): тосты прошлой партии не тащим */
+function toastReset() {
+  clearTimeout(toastTimer);
+  toastQueue = [];
+  toastShown = false;
+  els.toast.classList.add('hidden');
 }
 game.onToast = toast;
 
@@ -713,6 +759,7 @@ function hudNewMatch() {
   hudHealUntil = null;
   mvpLeadPrev = [null, null]; // лидеры прошлой партии не переезжают
   mvpLeadDone = [false, false];
+  toastReset(); // очередь тостов прошлой партии в новый бой не переезжает
 }
 
 function teamLabel(t) {
@@ -1154,6 +1201,7 @@ function backToMenu() {
   Sfx.flameRoar(false); game._flameRoarOn = false; // струя огнемёта прошлой партии в меню не ревёт
   Sfx.wind(-1); game._windLvl = -1; // ветер прошлой партии в меню не воет
   game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
+  toastReset(); // тосты прошлой партии (и очередь) в меню не тащим
   game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
   game.dblLock = false; // фиксация двустволки в меню не тащим
   game.zapPending = null; // зарядка молнии в меню не тащим
