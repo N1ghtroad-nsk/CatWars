@@ -22,7 +22,7 @@ const els = {
   goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'), goStats: $('go-stats'),
   goCats: $('go-cats'), pauseStats: $('pause-stats'), pauseTurn: $('pause-turn'),
   goRecord: $('go-record'), recordText: $('record-text'), btnRecReset: $('btn-rec-reset'),
-  btnRematch: $('btn-rematch'),
+  btnRematch: $('btn-rematch'), goSameMap: $('go-same-map'),
 };
 
 /* ---------- имя ---------- */
@@ -1072,6 +1072,7 @@ game.onOver = winner => {
     'Рекорд: ' + record.w + ' ' + plural(record.w, WORDS_WIN) + ' — ' +
     record.l + ' ' + plural(record.l, WORDS_LOSE) + streakSuffix();
   els.goStatus.textContent = '';
+  els.goSameMap.checked = false; // выбор «та же карта» — на один реванш, в свежем экране снят
   if (game.mode === 'guest') els.btnRematch.disabled = false;
   /* золотой акцент MVP: когда появляется финальный экран со строкой «🏆 MVP
      матча» — золотой конфетти-залп на канвасе (виден сквозь полупрозрачный
@@ -1087,10 +1088,10 @@ game.onOver = winner => {
   }, 900);
 };
 
-game.onRematch = () => {
+game.onRematch = sameMap => {
   hudNewMatch();
   showScreen('hud');
-  toast('Новый бой! Мяу!');
+  toast(sameMap ? 'Реванш на той же карте! Мяу!' : 'Новый бой! Мяу!');
 };
 
 /* ---------- кнопки меню ---------- */
@@ -1102,16 +1103,19 @@ $('btn-howto').addEventListener('click', () => {
 $('btn-ai').addEventListener('click', () => { Sfx.click(); startLocal('ai'); });
 $('btn-hotseat').addEventListener('click', () => { Sfx.click(); startLocal('hotseat'); });
 
-function startLocal(mode) {
+/* seed — необязательный: реванш «та же карта» передаёт seed прошлой партии
+   (иначе startMatch перекатает случайный). Клик из меню его не несёт. */
+function startLocal(mode, seed) {
   Net.reset();
   const names = mode === 'hotseat' ? [myName(), 'Игрок 2'] : [myName(), ''];
   // своя шляпа — себе; сопернику (бот/игрок 2) — случайная для настроения
   const hats = [myHat, (Math.random() * HATS.length) | 0];
   // настройки боя из меню: размер карты, коты, арсенал и длительность хода
-  game.startMatch({ mode, names, hats, mapScale: myMapScale, catsPerTeam: myCatsPerTeam, arsenal: myArsenal, turnTime: myTurnTime });
+  game.startMatch({ mode, names, hats, mapScale: myMapScale, catsPerTeam: myCatsPerTeam, arsenal: myArsenal, turnTime: myTurnTime, seed });
   hudNewMatch();
   showScreen('hud');
-  toast(mode === 'ai' ? 'Цель — разгромить команду бота!' : 'Игрок 1 и Игрок 2 делят клавиатуру!');
+  toast((mode === 'ai' ? 'Цель — разгромить команду бота!' : 'Игрок 1 и Игрок 2 делят клавиатуру!') +
+    (seed !== undefined ? ' Та же карта!' : ''));
 }
 
 $('btn-menu').addEventListener('click', () => { Sfx.click(); backToMenu(); });
@@ -1286,16 +1290,23 @@ $('btn-pause-menu').addEventListener('click', () => { backToMenu(); Sfx.click();
 $('btn-pause').addEventListener('click', () => { Sfx.click(); togglePause(); });
 
 /* ---------- реванш ---------- */
+/* «🗺️ Та же карта» (чекбокс над кнопкой): реванш на ландшафте прошлой
+   партии. Хост перестартовывает с тем же seed (restartRematch), гость
+   передаёт выбор в rematch-ask (same) — карта приедет тем же PNG-путём,
+   протокол расширен обратно совместимо (старый хост флаг проигнорирует);
+   в одиночных режимах seed уходит в startMatch. Выбор — на один раз:
+   чекбокс снимается при показе финального экрана (onOver). */
 els.btnRematch.addEventListener('click', () => {
   Sfx.click();
+  const same = els.goSameMap.checked;
   if (game.mode === 'host') {
-    game.restartRematch();
+    game.restartRematch(same);
   } else if (game.mode === 'guest') {
-    Net.send({ s: 'rematch-ask' });
+    Net.send({ s: 'rematch-ask', same: same ? 1 : 0 });
     els.btnRematch.disabled = true;
     els.goStatus.textContent = 'Запросил реванш, ждём хоста…';
   } else {
-    startLocal(game.mode);
+    startLocal(game.mode, same ? game.seed : undefined);
   }
 });
 

@@ -3133,7 +3133,9 @@ class Game {
         // матч закончился на симуляции гостя — принимаем счёт
         if (this.state === 'playing') this.endMatch(m.winner);
       } else if (m.s === 'rematch-ask') {
-        this.restartRematch();
+        // same: 1 — гость просит реванш на той же карте (старый гость без
+        // поля даёт !!undefined = false — новая карта, совместимость в обе стороны)
+        this.restartRematch(!!m.same);
       }
     } else if (this.mode === 'guest') {
       if (m.s === 'f') this.applySnapshot(m);
@@ -3142,10 +3144,18 @@ class Game {
     }
   }
 
-  restartRematch() {
+  /* Реванш. По умолчанию — новая карта (новый seed). sameMap («та же карта»):
+     this.seed переживает конец матча (перекатывается только в startMatch),
+     поэтому передаём его заново — генерация ландшафта детерминирована от
+     seed, клички котят тоже (rollNames от seed, см. improvements 1.0.24);
+     гость получит карту тем же PNG-путём (sendStart везёт seed). Настройки
+     боя (mapScale/cats/arsenal/turnTime) и так переживают реванш — opts не
+     несут их. Флаг приходит от гостя в rematch-ask (same: 1). */
+  restartRematch(sameMap) {
     const names = this.names;
-    this.startMatch({ mode: 'host', seed: (Math.random() * 1e9) | 0, names });
+    const seed = sameMap ? this.seed : (Math.random() * 1e9) | 0;
+    this.startMatch({ mode: 'host', seed, names });
     this.sendStart();
-    if (this.onRematch) this.onRematch();
+    if (this.onRematch) this.onRematch(!!sameMap);
   }
 }
