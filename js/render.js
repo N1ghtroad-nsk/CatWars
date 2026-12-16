@@ -1088,12 +1088,21 @@ Game.prototype._drawHoldGun = function (ctx, c, w, s, furD) {
     ctx.beginPath(); ctx.arc(20.5, -3.2, 1.5, 0, TAU); ctx.stroke();
     ctx.beginPath(); ctx.arc(20.5, 3.2, 1.5, 0, TAU); ctx.stroke();
   } else {
-    // ствол с приёмником
-    ctx.fillStyle = steel; ctx.fillRect(-4, -2.5, 22, 5);
-    ctx.fillStyle = steelD;
-    ctx.fillRect(15, -1.6, 6, 3.2);   // дуло
-    ctx.fillRect(-2, -4.2, 3, 2);     // целик
-    ctx.fillRect(16, -4.6, 1.6, 2.6); // мушка
+    if (w.shotgun) {
+      /* двустволка (обрез): два ствола столбиком — верхний светлее, нижний
+         темнее; деревянное цевьё под стволами; мушка на верхнем */
+      ctx.fillStyle = steel; ctx.fillRect(-4, -5.4, 21, 3.1);
+      ctx.fillStyle = steelD; ctx.fillRect(-4, -1.7, 21, 3.1);
+      ctx.fillStyle = steelL; ctx.fillRect(14.6, -5.9, 1.6, 2.4); // мушка
+      ctx.fillStyle = '#5a3c26'; ctx.fillRect(3, 1.7, 9, 2.3);    // цевьё
+    } else {
+      // ствол с приёмником
+      ctx.fillStyle = steel; ctx.fillRect(-4, -2.5, 22, 5);
+      ctx.fillStyle = steelD;
+      ctx.fillRect(15, -1.6, 6, 3.2);   // дуло
+      ctx.fillRect(-2, -4.2, 3, 2);     // целик
+      ctx.fillRect(16, -4.6, 1.6, 2.6); // мушка
+    }
     // рукоять (деревянная, вниз-назад)
     ctx.save(); ctx.translate(-1, 2); ctx.rotate(0.35);
     ctx.fillStyle = '#5a3c26'; ctx.fillRect(-2, 0, 4.5, 9);
@@ -2804,6 +2813,21 @@ Game.prototype.drawAimUI = function (ctx) {
     ctx.setLineDash([]);
     return;
   }
+  /* двустволка: веер дроби — как у пулемёта, но шире и длиннее (дробь летит
+     быстрее и дальше); общую подсказку траектории пропускаем (для разброса
+     единая дуга была бы враньём), а стрелку мощности рисует общая кода ниже */  if (w.shotgun) {
+    const sp = w.shotgun.spread || 0.1;
+    ctx.strokeStyle = this.aim.charging ? 'rgba(255,212,121,0.8)' : 'rgba(255,255,255,0.4)';
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 6]);
+    for (const da of [-sp, 0, sp]) {
+      ctx.beginPath();
+      ctx.moveTo(c.x + Math.cos(a + da) * 26, c.y - 4 + Math.sin(a + da) * 26);
+      ctx.lineTo(c.x + Math.cos(a + da) * 180, c.y - 4 + Math.sin(a + da) * 180);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
 
   /* рейлган — БЕЗ отдельного превью: прицел общий, как у базуки/пулемёта —
      стрелка орудия (растёт при наборе) + короткая ПРЯМАЯ подсказка луча
@@ -2818,7 +2842,7 @@ Game.prototype.drawAimUI = function (ctx) {
      они не летят баллистически. Рейлгану рисуем ту же подсказку, но ПРЯМУЮ:
      у него grav/wind нулевые, луч летит по прямой — точки ложатся вдоль неё
      (скорость 900 — только для шага подсказки, на форму не влияет) */
-  if (w.minV > 0 || w.maxV > 0 || w.railgun) {
+  if (!w.shotgun && (w.minV > 0 || w.maxV > 0 || w.railgun)) {
     const v = (w.minV > 0 || w.maxV > 0) ? lerp(w.minV, w.maxV, power / 100) : 900;
     let x = c.x + Math.cos(a) * 24, y = c.y - 4 + Math.sin(a) * 24;
     let vx = Math.cos(a) * v, vy = Math.sin(a) * v;

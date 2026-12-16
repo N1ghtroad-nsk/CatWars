@@ -654,16 +654,18 @@ Object.assign(Game.prototype, {
         continue;
       }
 
-      /* пуля пулемёта */
+      /* пуля пулемёта (и дробь двустволки — тот же kind 'bullet', конфиг
+         берётся из burst || shotgun: grav/dmg у обоих вложенные) */
       if (p.kind === 'bullet') {
-        p.vy += GRAV * w.burst.grav * dt;
+        const bc = w.burst || w.shotgun;
+        p.vy += GRAV * bc.grav * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
         p.life -= dt;
         let hit = p.life <= 0;
         for (const c of this.cats) {
           if (c.alive && dist(p.x, p.y, c.x, c.y) < c.r + 3) {
-            this.damageCat(c, w.burst.dmg, p.owner, undefined, p.ownerIdx);
+            this.damageCat(c, bc.dmg, p.owner, undefined, p.ownerIdx);
             c.vx += Math.sign(p.vx) * 130; c.vy -= 50;
             hit = true; break;
           }

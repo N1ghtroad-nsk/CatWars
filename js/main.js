@@ -567,13 +567,26 @@ const SNOW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' 
   '<circle cx="15.8" cy="15.6" r="0.85" fill="#c6d8ee"/></svg>';
 const SNOW_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(SNOW_SVG);
 
-/* иконка оружия: у жука, рыбного бумеранга и снежного кома — картинка,
-   у остальных — символ эмодзи */
+/* двустволка для UI: у мяу-пулемёта в доке уже 🔫 — иконка двустволки
+   инлайновая SVG (data-URI), прецедент жука/бумеранга/кома: два ствола
+   столбиком (обрез), деревянная ложа и скоба спусковой скобы */
+const DBL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+  '<rect x="5.5" y="7.8" width="16.5" height="3" rx="1" fill="#3c414d"/>' +
+  '<rect x="5.5" y="11.4" width="16.5" height="3" rx="1" fill="#272b33"/>' +
+  '<rect x="19.6" y="7.2" width="2.4" height="7.8" rx="1.1" fill="#6a7280"/>' +
+  '<path d="M6.5 8.2 L2.6 11.6 L2.6 16.8 L5.6 16.8 L8.6 14 Z" fill="#6e4623"/>' +
+  '<path d="M6.5 8.2 L4 10.4 L5.6 12 L8.2 9.8 Z" fill="#8a5a30"/>' +
+  '<circle cx="10" cy="16" r="1.7" fill="none" stroke="#272b33" stroke-width="1.1"/></svg>';
+const DBL_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(DBL_SVG);
+
+/* иконка оружия: у жука, рыбного бумеранга, снежного кома и двустволки —
+   картинка, у остальных — символ эмодзи */
 function iconHTML(w, cls) {
   const cl = cls ? ' class="' + cls + '"' : '';
   if (w.bug) return '<img' + cl + ' src="' + BUG_ICON_SRC + '" alt="Супер-жук">';
   if (w.boomerang) return '<img' + cl + ' src="' + BOOM_ICON_SRC + '" alt="Рыбный бумеранг">';
   if (w.snow) return '<img' + cl + ' src="' + SNOW_ICON_SRC + '" alt="Снежный ком">';
+  if (w.shotgun) return '<img' + cl + ' src="' + DBL_ICON_SRC + '" alt="Двустволка">';
   return '<span' + cl + '>' + w.icon + '</span>';
 }
 function buildWeaponDock() {
@@ -606,6 +619,10 @@ window.addEventListener('pointerdown', e => { lastPtrTouch = e.pointerType !== '
 
 function selectWeapon(i) {
   i = clamp(i, 0, WEAPONS.length - 1);
+  /* двустволка: после первого выстрела ход НЕ завершён, но выбор зафиксирован
+     — сменить оружие в этом ходу нельзя (доступен только второй ствол; кот при
+     этом полноценно ходит). Ту же проверку держит tryFire на симуляторе */
+  if (game.dblLock && !WEAPONS[i].shotgun) { toast('Двустволка: сначала второй ствол!'); return; }
   const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
   if (c && !(c.ammo[i] > 0)) { toast(WEAPONS[i].name + ' — заряды кончились'); return; }
   // смена оружия снимает выбор квантового котика (кольцо не должно висеть)
@@ -621,8 +638,13 @@ function selectWeapon(i) {
 }
 function refreshWeaponBtns() {
   const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
+  /* двустволка зафиксирована (первый выстрел был): остальные ячейки дока
+     приглушены — выбор недоступен (блок в selectWeapon), выбран только ствол */
+  $('wdock').classList.toggle('dbl-lock', !!game.dblLock);
   // выбранное оружие кончилось — автопереход к следующему доступному
-  if (c && !(c.ammo[game.selectedWeapon] > 0)) {
+  // (при фиксации двустволки выбор НЕ уводим: ствол остаётся выбран, даже
+  // если заряды кончились — отход и так уже открыт, а nextTurn снимет фиксацию)
+  if (c && !game.dblLock && !(c.ammo[game.selectedWeapon] > 0)) {
     for (let k = 1; k <= WEAPONS.length; k++) {
       const j = (game.selectedWeapon + k) % WEAPONS.length;
       if (c.ammo[j] > 0) { game.selectedWeapon = j; updateBeamSpin(); break; }
@@ -716,7 +738,7 @@ function updateHUD() {
   const sig = [
     game.names.join('|'), game.mode, game.turnTeam, game.turnIdx, game.phase,
     Math.ceil(game.timer), game.retreatT > 0 ? Math.ceil(game.retreatT) : 0,
-    game.wind.toFixed(1), game.selectedWeapon,
+    game.wind.toFixed(1), game.selectedWeapon, game.dblLock ? 1 : 0,
     game.cats.map(c => (c.alive ? '' : 'x') + c.hp + (c.dmg > 0 ? ':' + Math.round(c.dmg) : '')).join(','),
     game.cats.map(c => c.ammo.join('.')).join('|'),
   ].join('#');
@@ -800,6 +822,8 @@ function updateHUD() {
   if (game.phase === 'supply') tn = 'Развозка припасов…';
   if (game.phase === 'pointer') tn = 'Приманка-указка…';
   if (game.phase === 'flight' && game.retreatT > 0) tn = (active ? active.name + ' — ' : '') + 'отход…';
+  // двустволка: первый выстрел был — ход продолжается, зафиксирован второй ствол
+  if (game.dblLock && game.phase === 'aim') tn += ' — второй ствол';
   if (game.mode === 'ai' && game.turnTeam === 1 && game.phase === 'aim') tn += ' думает…';
   if (game.mode === 'guest' && game.turnTeam === 1 && game.phase === 'aim') tn += ' (ты)';
   if (game.mode === 'host' && game.turnTeam === 0 && game.phase === 'aim') tn += ' (ты)';
@@ -1116,6 +1140,7 @@ function backToMenu() {
   Sfx.wind(-1); game._windLvl = -1; // ветер прошлой партии в меню не воет
   game.particles = []; game.floaters = []; // конфетти (в т.ч. золотой залп MVP) в свежее меню не докручиваем
   game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
+  game.dblLock = false; // фиксация двустволки в меню не тащим
   game.zapPending = null; // зарядка молнии в меню не тащим
   game.beams = []; game.railCam = null; game.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля в меню не тащим
   updateRecordLine(); // серия могла измениться этим матчем
@@ -1183,8 +1208,10 @@ function pauseTurnHtml() {
     const active = game.activeCat();
     val = escAttr(teamLabel(t)) + (active ? ' · ' + escAttr(active.name) : '');
     if (game.phase === 'aim') {
-      /* бот «думает» — та же пометка, что у строки хода в HUD */
+      /* бот «думает» — та же пометка, что у строки хода в HUD; двустволка:
+         первый выстрел был — ход продолжается, оружие зафиксировано */
       if (game.mode === 'ai' && t === 1) val += ' — думает…';
+      else if (game.dblLock) val += ' — второй ствол';
       val += ' · ⏳ ' + Math.max(0, Math.ceil(game.timer)) + ' с';
     } else if (game.phase === 'flight') {
       /* снаряд в полёте — почему ход ещё не закончился, видно без карты;

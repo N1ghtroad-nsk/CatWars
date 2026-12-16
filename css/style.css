@@ -400,6 +400,15 @@ body.compact .tc-jump { width: 54px; height: 54px; font-size: 22px; }
   position: absolute; right: 4px; bottom: 2px;
   font-size: 10px; font-weight: 700; color: #ffd479;
 }
+/* двустволка: после первого выстрела выбор зафиксирован (game.dblLock) —
+   остальные ячейки приглушены, выбран только ствол (клик по приглушённой
+   блокирует selectWeapon с тостом) */
+#wdock.dbl-lock .witem:not(.sel) {
+  opacity: .38;
+  filter: saturate(.35);
+  cursor: not-allowed;
+}
+#wdock.dbl-lock .witem:not(.sel):hover { background: rgba(30, 36, 56, .6); }
 
 /* подсказка к оружию при наведении: слева от дока */
 #wdock-tip {

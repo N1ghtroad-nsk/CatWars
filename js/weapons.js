@@ -17,7 +17,7 @@
  * файл при этом не переписывается.
  *
  * Необязательные поля (burst/plane/cluster/field/heal/runner/mine/cuke/ai/
- * zap/teleport/stun/fixedPow/railgun/flame) ставятся только нужному оружию; числовые поля при
+ * zap/teleport/stun/fixedPow/railgun/flame/shotgun) ставятся только нужному оружию; числовые поля при
  * отсутствии получат нули/единицы в normalizeWeapons (game.js). Горячие
  * клавиши 1–9, 0 — это позиции в таблице. Поле field принимает 'pull'
  * (тянет к меня), 'push' (распихивает) и 'suck' (чёрная дыра: тянет К ЦЕНТРУ
@@ -258,6 +258,21 @@ const WEAPONS_DATA = [
   { key: 'flamer', name: 'Огнемёт', icon: '🔥', hint: 'струя огня: жжёт котов и поджигает землю (горит 3 хода)', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
     flame: { count: 34, rate: 0.05, spread: 0.14, speed: 430, grav: 0.35, drag: 2.1, life: 0.8, minSpeed: 90,
              dmg: 7, cd: 0.45, knock: 130, burn: 3, burnDmg: 11, burnKnock: 190, dedupe: 26, selfGuard: 34, reach: 170, turn: 3.2 }, ammo: 2 },
+  /* ДВУСТВОЛКА (ОБРЕЗ): два ствола — два выстрела дробью. Каждый выстрел —
+     ВЕЕР ДРОБИ (pellets пуль kind 'bullet' — общий механизм с мяу-пулемётом:
+     урон касанием, дробь понемногу косят землю; grav/dmg — из вложенного
+     конфига shotgun, как burst у пулемёта). ОСОБОЕ правило хода: после
+     ПЕРВОГО выстрела ход НЕ завершается — фаза возвращается в aim, кот
+     полноценно ходит и стреляет, таймер тикает; выбор оружия ЗАФИКСИРОВАН
+     на двустволке (game.dblLock: tryFire/selectWeapon не пускают другое
+     оружие до второго выстрела). После ВТОРОГО выстрела (или если заряды
+     кончились после первого) — обычный отход: flight → затихание → passTurn.
+     Сила набора влияет на скорость дроби (minV..maxV); взрыва и кратера нет
+     (radius/dmg нулевые — бьёт сама дробь). ИИ не использует (нет флага ai —
+     два выстрела подряд требуют решения, баллистику дроби simShotDistance
+     не считает). Арсеналы: rich 2 (ammo из таблицы), std 1, min 0 */
+  { key: 'shotgun', name: 'Двустволка', icon: '🔫', hint: 'два ствола — два выстрела дробью; после первого ход продолжается, оружие зафиксировано', minV: 700, maxV: 1200, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
+    shotgun: { pellets: 8, spread: 0.11, life: 0.55, dmg: 7, grav: 0.3 }, ammo: 2 },
 ];
 
 /* ============================ Стартовые арсеналы ============================
@@ -274,7 +289,8 @@ const WEAPONS_DATA = [
  * в 'unlim' — ∞ (флаг all). Коктейль Мурзикова — по одному заряду в
  * 'std'/'min', в 'rich' — 3 (ammo из таблицы, в карты не включён). Огнемёт —
  * по одному заряду в 'std'/'min', в 'rich' — 2 (ammo из таблицы, в карты не
- * включён).
+ * включён). Двустволка — 1 заряд в 'std', 0 в 'min' (в таблице 2), в 'rich' —
+ * 2 (ammo из таблицы, в карты не включён).
  * 'unlim' — ОСОБЫЙ ключ: в карте флаг {all: true}, arsenalAmmo по нему
  * заполняет ВЕСЬ пул Infinity (секреты включительно); новое оружие в
  * WEAPONS_DATA попадает в «Безлимитный» автоматически — ключи перечислять
@@ -290,14 +306,14 @@ const ARSENALS = {
     air: 0, cluster: 0, valerian: 0, balloon: 0, beam: 0, pointer: 0,
     cuke: 0, lava: 0, bug: 0, zap: 0, blackhole: 0, teleport: 0,
     nest: 0, spring: 0, soap: 0, boomerang: 0, swap: 0, snow: 0, dynamite: 0,
-    fishgun: 0, arty: 0, railgun: 0, molotov: 1, flamer: 1,
+    fishgun: 0, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 0,
   },
   std: {
     yarn: 3, milk: 1, rock: 2, pot: 0, mouse: 1, mint: 0, mine: 1, mg: 1,
     air: 1, cluster: 2, valerian: 0, balloon: 0, beam: 3, pointer: 0,
     cuke: 0, lava: 0, bug: 2, zap: 1, blackhole: 0, teleport: 1,
     nest: 0, spring: 0, soap: 1, boomerang: 0, swap: 1, snow: 0, dynamite: 1,
-    fishgun: 1, arty: 0, railgun: 0, molotov: 1, flamer: 1,
+    fishgun: 1, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 1,
   },
   /* полный набор из таблицы, НО секреты (arty/railgun) в нули — убраны из
      «Богатого» по просьбе владельца: только из золотого сундука */

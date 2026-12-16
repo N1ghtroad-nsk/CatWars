@@ -258,7 +258,7 @@ function soapSpread() {
 function weaponHoldKind(w) {
   if (!w) return null;
   if (w.bazooka) return 'tube';
-  if (w.burst || w.flame || w.railgun) return 'gun';
+  if (w.burst || w.flame || w.railgun || w.shotgun) return 'gun';
   if (w.plane || w.lava || w.meteor) return 'radio';
   if ((w.minV || 0) > 0) return 'throw';
   return null;
@@ -423,6 +423,7 @@ class Game {
     this.camFollowT = 0; // режим следования: остаток фокуса на активном коте
     this.retreatT = 0;   // «отход»: окно свободной ходьбы, открытое выстрелом (остаток секунд)
     this._rtX = 0;       // детектор ходьбы в отходе: прошлый x активного кота
+    this.dblLock = false; // двустволка: после первого выстрела выбор зафиксирован (второй ствол) — ход НЕ завершён, кот ходит и стреляет, таймер тикает; сброс в nextTurn/passTurn-цепочке и в снапшоте (поле db)
     this._cfX = 0; this._cfT = -1; this._cfI = -1; // детектор ходьбы: прошлый x активного кота
     this.aiT = 0;
     // поведение ИИ: движение (цель/направление), прыжок при застревании, прошлое оружие
@@ -533,6 +534,7 @@ class Game {
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
     this.wind = 0; this._windLvl = -1; this._windPan = 0; this._windBoost = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false; this.camFollowT = 0;
     this.retreatT = 0; this._rtX = 0; // «отход» прошлой партии в новую не переезжает
+    this.dblLock = false; // фиксация двустволки прошлой партии в новую не переезжает
     this.paused = false;
     this.lastIdx = [-1, -1];
     this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiLastW = -1;
@@ -789,6 +791,7 @@ class Game {
     this.airTarget = null;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика между ходами не живёт
     this.retreatT = 0; // «отход» — на один выстрел, между ходами не живёт
+    this.dblLock = false; // фиксация двустволки — на один ход: новый ход выбирает оружие заново
     this.railCam = null; // показ рейлгана между ходами не живёт
     this.net.guestJump = false; // без призрачных прыжков от прошлого хода
     if (this.mode === 'ai' && team === 1) this.aiPlanTurn();
@@ -1085,6 +1088,13 @@ class Game {
     if (!c || !c.alive || c.lockT > 0) return false;
     weaponIdx = clamp(weaponIdx | 0, 0, WEAPONS.length - 1);
     const w = WEAPONS[weaponIdx];
+    /* двустволка: после первого выстрела ход НЕ завершён, но выбор оружия
+       ЗАФИКСИРОВАН — в этом ходу доступен только второй ствол (кот при этом
+       полноценно ходит; см. ветку w.shotgun ниже и selectWeapon в main.js) */
+    if (this.dblLock && !w.shotgun) {
+      this.toast('Двустволка: сначала второй ствол!');
+      return false;
+    }
     const pw = clamp(power, MIN_POWER, 100);
 
     /* квантовый котик: пара проверяется ДО списания заряда — промах мимо
@@ -1323,6 +1333,56 @@ class Game {
       }
       Sfx.hiss();   // фитиль зашипел (наблюдатель слышит его из флага dy события 'shot')
       this.pushEvent({ k: 'shot', team, idx: c.idx, dy: 1 });
+      return true;
+    }
+
+    /* ДВУСТВОЛКА (обрез): два ствола — два выстрела дробью. Каждый выстрел —
+       ВЕЕР ДРОБИ: pellets пуль kind 'bullet' (общий механизм с мяу-пулемётом —
+       урон касанием, дробь понемногу косят землю; grav/dmg — из вложенного
+       конфига shotgun, как burst у пулемёта). ОСОБОЕ правило хода: после
+       ПЕРВОГО выстрела ход НЕ завершается — фаза возвращается в aim, кот
+       полноценно ходит и стреляет, таймер тикает; выбор оружия зафиксирован
+       (dblLock: ветка выше в tryFire и selectWeapon в main.js не пускают
+       другое оружие). После ВТОРОГО выстрела — или если заряды кончились после
+       первого — обычный отход: flight → затихание → passTurn. Состояние
+       dblLock живёт до nextTurn; по сети едет полем db снапшота (сторож хоста,
+       забирая жетон обратно, продолжает ход с той же фиксацией) */
+    if (w.shotgun) {
+      const sc = w.shotgun;
+      const v = lerp(w.minV, w.maxV, pw / 100);
+      const mx = c.x + Math.cos(angle) * 24, my = c.y - 4 + Math.sin(angle) * 24;
+      const n = sc.pellets || 8;
+      for (let i = 0; i < n; i++) {
+        // веер: равномерно по дуге ±spread + лёгкий случайный шум (как salvo, но дробь)
+        const sa = angle + (n > 1 ? (i / (n - 1) - 0.5) * 2 * (sc.spread || 0.1) : 0) + rand(-0.02, 0.02);
+        const sp = v * rand(0.94, 1.06);
+        this.projectiles.push({
+          kind: 'bullet', w: weaponIdx,
+          x: mx, y: my,
+          vx: Math.cos(sa) * sp, vy: Math.sin(sa) * sp,
+          fuse: 0, owner: team, ownerIdx: c.idx, t: 0, st: 0,
+          life: sc.life || 0.55,
+        });
+      }
+      c.face = Math.cos(angle) >= 0 ? 1 : -1;
+      c.recoilT = RECOIL_T; c.recoilA = angle; // отдача — чистый визуал (физику не трогает)
+      this.spawnMuzzleFx(mx, my, angle, true); // вспышка у дула: выстрел громкий
+      Sfx.bang(); // гаубичный хлопок (наблюдатель слышит его из флага snd 'g' события)
+      const second = this.dblLock; // первый выстрел этого хода уже был?
+      this.dblLock = true;
+      this.aim.charging = false; this.aim.power = 0;
+      if (!second && c.ammo[weaponIdx] > 0) {
+        /* первый ствол: ход ПРОДОЛЖАЕТСЯ — фаза обратно в aim (кот полноценно
+           ходит и стреляет, таймер тикает), «отход» НЕ открывается */
+        this.phase = 'aim'; this.waitT = 0;
+        this.toast('Второй ствол! Ход продолжается');
+        this.addFloater(c.x, c.y - 46, 'Ещё ствол!', '#ffd98a');
+      } else {
+        /* второй ствол (или первый — но заряды кончились): обычный отход */
+        this.phase = 'flight'; this.waitT = 0;
+        this.openRetreat(c);
+      }
+      this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: 1, snd: 'g' });
       return true;
     }
 
@@ -2306,6 +2366,7 @@ class Game {
     this.phase = 'over';
     this.aim.charging = false;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика с матча не переезжает
+    this.dblLock = false; // фиксация двустволки с матча не переезжает
     this.zapPending = null; // зарядка молнии с матча не переезжает
     this.beams = []; this.railCam = null; this.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля — с матча не переезжают
     Sfx.planeHum(false);
@@ -2477,9 +2538,10 @@ class Game {
         // Рыбомёт (fixedPow): стрелка всегда на максимуме — окно считаем
         // от полной длины, иначе камера резала бы её край. Огнемёт: вместо
         // стрелки превью — конус струи, окно считаем от её дальности (иначе
-        // край конуса и дальние вспышки огня резались бы краем кадра)
+        // край конуса и дальние вспышки огня резались бы краем кадра).
+        // Двустволка: превью — веер дроби 180 px, окно от его длины
         const reach = wSel.flame ? ((wSel.flame.reach || 170) + 12)
-          : wSel.burst ? 160 : 34 + (wSel.fixedPow ? 100 : (this.aim.charging ? this.aim.power : 50)) * 0.9 + 14;
+          : wSel.burst ? 160 : wSel.shotgun ? 180 : 34 + (wSel.fixedPow ? 100 : (this.aim.charging ? this.aim.power : 50)) * 0.9 + 14;
         const a = this.aim.angle;
         const ex = c.x + Math.cos(a) * reach, ey = c.y - 4 + Math.sin(a) * reach;
         const loX = clamp(Math.max(c.x, ex) + M - VIEW_W, 0, WORLD_W - VIEW_W);
@@ -2594,6 +2656,12 @@ class Game {
       hd: this.holdT > 0 ? 1 : 0, // камера держит между ходами — гость морозит тоже
       cf: this.camFree ? 1 : 0,   // камера свободна (стоит на месте взрыва)
       rt: +this.retreatT.toFixed(1), // «отход»: остаток секунд (countdown в HUD наблюдателя)
+      /* db — фиксация двустволки: первый выстрел был, выбор зафиксирован на
+         втором стволе (наблюдателю — для дока; хосту — из снапшотов гостя:
+         сторож, забирая жетон обратно, продолжает ход с той же фиксацией).
+         Старый клиент лишнее поле проигнорирует; новый со старым хостом
+         поля не получит — m.db undefined → false */
+      db: this.dblLock ? 1 : 0,
       /* 9-е поле — dmg: урон, нанесённый котом («MVP матча»). Старый клиент
          лишнее поле проигнорирует; новый со старым хостом a[8] не получит —
          guard в applySnapshot оставит локальное значение */
@@ -2660,6 +2728,11 @@ class Game {
     if (m.hd) { if (this.holdT <= 0) this.holdT = CAM_HOLD_T; } else this.holdT = 0;
     this.camFree = !!m.cf;
     if (m.rt !== undefined) this.retreatT = m.rt; // «отход»: секунды на HUD (старый хост поля не шлёт)
+    /* фиксация двустволки: наблюдатель синхронизируется снапшотом (свой ход
+       гость с жетоном фиксирует локально в tryFire; хост получает db из
+       снапшотов гостя — на случай возврата жетона сторожем). Старый хост
+       поля не шлёт — false, как и было */
+    this.dblLock = !!m.db;
     for (const a of m.c) {
       const c = this.catAt(a[0], a[1]);
       if (!c) continue;
@@ -2685,7 +2758,8 @@ class Game {
     // производные снаряды (бомбы самолёта, пули, пиксели струи) на госте получают свой kind по оружию
     this.projectiles = m.p.map(a => {
       const ww = WEAPONS[a[0]];
-      const kind = ww.plane ? 'bomb' : (ww.burst ? 'bullet' : (ww.flame ? 'flame' : ww.key));
+      // дробь двустволки — те же пули, что и у мяу-пулемёта (kind 'bullet')
+      const kind = ww.plane ? 'bomb' : (ww.burst || ww.shotgun ? 'bullet' : (ww.flame ? 'flame' : ww.key));
       return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0, owner: a[7] | 0, fuseT: a[8] !== undefined && a[8] > 0 ? a[8] : undefined };
     });
     this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
