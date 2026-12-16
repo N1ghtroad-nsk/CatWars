@@ -2686,7 +2686,14 @@ class Game {
          старый клиент лишнее поле проигнорирует, новый со старым хостом
          поля не получит — у наблюдателя просто не будет отсчёта) */
       p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0, p.owner | 0, p.fuseT > 0 ? +p.fuseT.toFixed(1) : -1]),
-      pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0]),
+      /* 8-е поле — x СЛЕДУЮЩЕЙ точки сброса самолёта развозки (золотое кольцо
+         на миникарте наблюдателя: место приземления ящика известно с рождения
+         самолёта, SUPPLY_FLY_T 2 с; чёрточка самолёта показывает лишь, ГДЕ
+         машина); −1 = сбросов не осталось (после сброса ящик уже виден точкой).
+         Бомбардировщику поле не нужно (бомбы падают почти вертикально под
+         самолёт) — тоже −1. Старый клиент лишнее поле проигнорирует; новый со
+         старым хостом поля не получит — a[7] undefined → метки нет */
+      pl: this.planes.map(pl => [pl.w, Math.round(pl.x), Math.round(pl.y), Math.round(pl.vx), pl.dir, pl.done, pl.kind === 'supply' ? 1 : 0, pl.kind === 'supply' && pl.done < pl.drops.length ? Math.round(pl.drops[pl.done]) : -1]),
       /* 5-е поле — golden: золотой ящик (секретное оружие). Старый клиент
          лишнее поле проигнорирует; новый со старым хостом не получит его —
          a[4] undefined → обычный ящик */
@@ -2776,7 +2783,11 @@ class Game {
       const kind = ww.plane ? 'bomb' : (ww.burst || ww.shotgun ? 'bullet' : (ww.flame ? 'flame' : ww.key));
       return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0, owner: a[7] | 0, fuseT: a[8] !== undefined && a[8] > 0 ? a[8] : undefined };
     });
-    this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], x: a[1], y: a[2], vx: a[3], t: 0 }));
+    /* dropX — x следующей точки сброса развозки (8-е поле pl снапшота;
+       золотое кольцо на миникарте наблюдателя — см. drawMinimap). −1/отсутствие
+       (старый хост поля не шлёт) → undefined → метки нет. drops у наблюдателя
+       пуст: самолёт он не симулирует, метка берётся с провода */
+    this.planes = (m.pl || []).map(a => ({ kind: a[6] === 1 ? 'supply' : 'bomb', w: a[0], dir: a[4], done: a[5], drops: [], dropX: a[7] !== undefined && a[7] >= 0 ? a[7] : undefined, x: a[1], y: a[2], vx: a[3], t: 0 }));
     // ящики развозки: позиции с интерполяцией; задержали приземление — держим камеру.
     // Индекса содержимого в sc НЕТ (скрыто от гостя) — cr.w восстанавливает
     // _crateWeapon при подборе/подрыве (кидает заново; золотому — секретное)

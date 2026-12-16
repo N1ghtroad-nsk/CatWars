@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: маркер точки сброса развозки на миникарте</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; }
+  .cap { text-align: center; opacity: 0.75; padding: 6px 0 0; }
+  #game, #minimap { display: none; } /* живые рендер-таргеты — вне витрины */
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<canvas id="minimap" width="248" height="72"></canvas>
+<div class="cap">Сцена 1 — СИМУЛЯТОР: фаза развозки, самолёт в пути к точке сброса
+  (камера ведёт самолёт). Ниже — миникарта</div>
+<canvas id="s1" width="1280" height="720"></canvas>
+<div class="cap">Зум 4× миникарты сцены 1: золотое ПОЛОЕ кольцо у x точки сброса (на грунте)</div>
+<canvas id="z1" width="992" height="288"></canvas>
+
+<div class="cap">Сцена 2 — НАБЛЮДАТЕЛЬ MP: тот же бой, но картинка собрана из снапшота
+  (провод host→наблюдатель, 8-е поле pl). Зум 4×: кольцо стоит на месте —
+  его рисует applySnapshot-овский dropX</div>
+<canvas id="z2" width="992" height="288"></canvas>
+
+<div class="cap">Сцена 3 — КОНТРОЛЬ: сброс состоялся, ящик приземлился в точку
+  (настоящие updatePlanes/updateCrates). Камера на месте удара</div>
+<canvas id="s3" width="1280" height="720"></canvas>
+<div class="cap">Зум 4× миникарты сцены 3: кольца НЕТ (хост шлёт −1) —
+  место ящика золотая точка, самолёт улетает чёрточкой</div>
+<canvas id="z3" width="992" height="288"></canvas>
+
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина маркера точки сброса развозки (headless-проверка — dev/test-dropmarker.js).
+   Звук глушим (конвенция отладки: in-app браузеры + WebAudio — грабли). */
+Sfx.ensure = function () { return false; };
+
+/* ---- хост: настоящий матч и настоящий spawnSupplyPlane ---- */
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'hotseat', names: ['Мурча', 'Пельмень'], hats: [0, 3],
+  seed: 777, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+g.phase = 'supply';
+g.spawnSupplyPlane();                       // dropX выбран pickSupplyDropX (сухая земля)
+const pl = g.planes[0];
+/* точка сброса — В ЦЕНТРЕ карты: у края самолёт родился бы за краем мира и
+   не влетел в кадр (камера клампилась бы к 0) — для витрины важнее видимость
+   сцены; полёт и сброс ниже — настоящие (updatePlanes/updateCrates) */
+pl.drops[0] = 2600;
+const dropX = 2600;
+/* самолёт поставлен в середину полёта (остался 1 с до сброса); фаза «дыхания»
+   кольца — на пике (alpha ≈ 1), чтобы метка была видна на скриншоте */
+pl.x = dropX - pl.dir * SUPPLY_PLANE_V * 1.0;
+g.time = (Math.PI / 2) / (TAU * MM_DROP_PULSE_HZ);
+g.cam.x = clamp(pl.x - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+g.cam.y = clamp(pl.y - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+g.render();
+
+/* Блитт живого канваса игры в видимый (nearest-neighbor) */
+function blitGame(dstId) {
+  const dst = document.getElementById(dstId);
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.clearRect(0, 0, dst.width, dst.height);
+  cx.drawImage(document.getElementById('game'), 0, 0, VIEW_W, VIEW_H, 0, 0, dst.width, dst.height);
+}
+/* Зум 4× миникарты вокруг мировой точки (wx, wy) */
+function zoomMinimap(dstId, wx, wy) {
+  const kx = 248 / WORLD_W, ky = 72 / WORLD_H;
+  const dst = document.getElementById(dstId);
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.clearRect(0, 0, dst.width, dst.height);
+  const sw = 248 / 4, sh = 72 / 4;
+  const sx = clamp(wx * kx - sw / 2, 0, 248 - sw);
+  const sy = clamp(wy * ky - sh / 2, 0, 72 - sh);
+  cx.drawImage(document.getElementById('minimap'), sx, sy, sw, sh, 0, 0, dst.width, dst.height);
+}
+/* y метки: местный грунт (как в drawMinimap), фолбэк — ватерлиния */
+const gyMark = (() => {
+  const t = g.terrain.groundY(dropX, pl.y, WORLD_H - pl.y);
+  return t === null ? OCEAN_Y : t;
+})();
+blitGame('s1');
+zoomMinimap('z1', dropX, gyMark);
+
+/* ---- наблюдатель: тот же провод (JSON round-trip снапшота) ---- */
+const snap = JSON.parse(JSON.stringify(g.buildSnapshot()));
+const g2 = new Game();
+g2.onToast = () => {};
+g2.startMatch({
+  mode: 'hotseat', names: ['Мурча', 'Пельмень'], hats: [0, 3],
+  seed: 777, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+g2.applySnapshot(snap);                     // planes[0].dropX = dropX (8-е поле pl)
+g2.time = g.time;                           // та же фаза дыхания — кольцо идентично
+g2.cam.x = g.cam.x; g2.cam.y = g.cam.y;
+g2.render();
+zoomMinimap('z2', dropX, gyMark);
+
+/* ---- контроль: сброс состоялся (настоящий updatePlanes), ящик приземлился ---- */
+for (let i = 0; i < 60 && g.planes.length && g.planes[0].done === 0; i++) g.updatePlanes(1 / 30);
+for (let i = 0; i < 150 && g.crates.length && !g.crates[0].landed; i++) g.updateCrates(1 / 30);
+g.cam.x = clamp(dropX - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+g.cam.y = clamp(gyMark - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+g.render();
+blitGame('s3');
+zoomMinimap('z3', dropX, gyMark);
+
+window.__ready = true;
+</script>
+</body>
+</html>

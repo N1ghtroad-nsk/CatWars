@@ -551,6 +551,10 @@ const MM_LAVA_COL = '#ff6b35';   // лава — оранжевая (тон те
 const MM_FIRE_COL = '#ffb042';  // пятно с флагом fire (огнемёт/коктейль) — яркое
                                 // янтарное (тон тела 255,176,66); не путать с золотом
                                 // ящиков #ffd479 — насыщеннее и темнее
+const MM_DROP_PULSE_HZ = 1.1;   // «дыхание» кольца точки сброса развозки (Гц);
+                                // фаза от this.time — детерминирована (одинаков у
+                                // обеих сторон MP), на паузе замирает (конвенция
+                                // визуала: BEAM_PULSE_HZ, OFF_ARROW_PULSE_HZ)
 
 Game.prototype._buildMinimap = function () {
   const t = this.terrain;
@@ -643,14 +647,41 @@ Game.prototype.drawMinimap = function () {
       c.beginPath(); c.arc(cat.x * kx, cat.y * ky, 4.5, 0, TAU); c.stroke();
     }
   }
+  /* Метка точки сброса развозки: пока самолёт в пути — золотое ПОЛОЕ кольцо у x
+     точки сброса: место приземления ящика известно с рождения самолёта
+     (SUPPLY_FLY_T 2 с), а чёрточка самолёта показывает лишь, ГДЕ машина —
+     без метки игрок узнаёт место только после сброса (тост + золотая точка).
+     Кольцо рисует ПОД чёрточкой самолёта; после сброса метка исчезает (хост
+     шлёт −1 — падающий ящик уже виден точкой). Источники x: симулятор —
+     pl.drops[pl.done]; наблюдатель — dropX из снапшота (8-е поле pl; applySnapshot
+     пишет его, старый хост без поля → метки нет). У y — МЕСТНЫЙ грунт через
+     groundY (на PNG-карте гостя пиксельные данные есть — работает; ящик ложится
+     на первый твёрдый пиксель под самолётом, мосты/свесы входят честно);
+     грунта нет (пролив/пропасть) — ватерлиния OCEAN_Y (ящик тонет там же) */
+  for (const pl of this.planes) {
+    if (pl.kind !== 'supply') continue;
+    const dx = (pl.drops && pl.done < pl.drops.length) ? pl.drops[pl.done] : pl.dropX;
+    if (dx === undefined || dx === null || dx < 0) continue;
+    const gyRaw = this.terrain ? this.terrain.groundY(dx, pl.y, WORLD_H - pl.y) : null;
+    const gy = gyRaw === null || gyRaw === undefined ? OCEAN_Y : gyRaw;
+    c.save();
+    c.globalAlpha = 0.65 + 0.35 * Math.sin(this.time * TAU * MM_DROP_PULSE_HZ);
+    c.strokeStyle = MM_CRATE_COL;
+    c.lineWidth = 1.5;
+    c.beginPath(); c.arc(dx * kx, gy * ky, 4, 0, TAU); c.stroke();
+    c.fillStyle = MM_CRATE_COL;
+    c.beginPath(); c.arc(dx * kx, gy * ky, 1.2, 0, TAU); c.fill();
+    c.restore();
+  }
   /* Самолёты — короткие горизонтальные чёрточки цветом по kind: развозка
      золотая (везёт ящик — цвет как у ящиков), бомбардировщик красная
      (наведён авиаудар). Летят оба только по горизонтали (vx горизонтален),
      поэтому чёрточка без поворота; чёрточка, а не точка — чтобы не путать
      с точками котов/ящиков. Наблюдатель MP: kind приходит из снапшота
      (поле pl, applySnapshot собирает 'supply'/'bomb') — карта работает
-     у обеих сторон, протокол не тронут. Самолёт может родиться за краем
-     карты (у края мира) — канвас обрежет, падений нет */
+     у обеих сторон; поле pl расширено 8-м значением (x точки сброса —
+     см. метку выше), обратно совместимо в обе стороны. Самолёт может родиться
+     за краем карты (у края мира) — канвас обрежет, падений нет */
   for (const pl of this.planes) {
     c.fillStyle = pl.kind === 'supply' ? MM_PLANE_SUPPLY_COL : MM_PLANE_BOMB_COL;
     c.fillRect(pl.x * kx - 2.5, pl.y * ky - 1, 5, 2);
