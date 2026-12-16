@@ -1370,10 +1370,26 @@ els.btnRematch.addEventListener('click', () => {
 });
 
 /* ---------- звук ---------- */
-els.btnMute.addEventListener('click', () => {
+/* Переключение мьют — ЕДИНЫЙ путь для кнопки и клавиши M: флаг Sfx, иконка
+   и сохранение в localStorage (catz-mute, тот же паттерн, что у catz-hat/
+   catz-arsenal) — мьют переживает перезагрузку страницы. Чтение при старте
+   — ниже, в этой же секции. try/catch: приватный режим бросает на setItem */
+function toggleMuteUI() {
   const m = Sfx.toggleMute();
   els.btnMute.textContent = m ? '🔇' : '🔊';
-});
+  try { localStorage.setItem('catz-mute', m ? '1' : '0'); } catch (e) {}
+}
+els.btnMute.addEventListener('click', toggleMuteUI);
+/* Чтение мьют при старте: '1' — звук выключен (Sfx.muted + иконка 🔇).
+   Мастер-гейн подхватит состояние в ensure() — создаст Gain со значением 0
+   (лупы флагом не гейтятся и полагаются на гейн; см. комментарий там). Битое
+   значение — молчаливый дефолт «звук включён», как у прочих пикеров */
+try {
+  if (localStorage.getItem('catz-mute') === '1') {
+    Sfx.muted = true;
+    els.btnMute.textContent = '🔇';
+  }
+} catch (e) {}
 
 /* ============================ Ввод: клавиатура ============================ */
 
@@ -1478,10 +1494,7 @@ window.addEventListener('keydown', e => {
     if (game.isSim()) game.skipTurn();
     else if (game.mode === 'guest' && Net.connected) Net.send({ s: 'i', k: 'skip' });
   }
-  if (isNew && c === 'KeyM') {
-    const m = Sfx.toggleMute();
-    els.btnMute.textContent = m ? '🔇' : '🔊';
-  }
+  if (isNew && c === 'KeyM') toggleMuteUI();
 });
 
 window.addEventListener('keyup', e => {
