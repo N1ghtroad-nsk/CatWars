@@ -2,8 +2,8 @@
 /* ИИ команды «Дворовые» (mode 'ai', команда 1) — расширение Game (Game.prototype)
    плюс top-level хелпер взвешенного выбора оружия. Грузится ПОСЛЕ game.js
    (порядок — в index.html). Граница кластера: пишет только ai-поля и aiDeadCrates,
-   зовёт общие методы хода (tryFire/skipTurn/activeCat); состояние котов, снарядов
-   и ландшафта не трогает. Тела перенесены дословно. */
+   зовёт общие методы хода (tryFire/skipTurn/activeCat/fallbackAirTarget);
+   состояние котов, снарядов и ландшафта не трогает. Тела перенесены дословно. */
 
 /* взвешенный случайный выбор (пул оружия ИИ: конечное тяжелее бесконечного) */
 function aiWeightedPick(items, wts) {
@@ -13,6 +13,14 @@ function aiWeightedPick(items, wts) {
   for (let i = 0; i < items.length; i++) { r -= wts[i]; if (r <= 0) return items[i]; }
   return items[items.length - 1];
 }
+
+/* дистанция отхода после выстрела (px): взрыв/мина/поле ложатся ВОЗЛЕ ЦЕЛИ,
+   и бот должен убежать из-под урона за окно отхода (RETREAT_T 3 с ×
+   WALK_SPEED 150 ≈ 450 px пути). Диапазон перекрывает основные радиусы
+   опасности (горшок 105, мина triggerR 84, мята/чёрная дыра 90–95 + слабое
+   тянущее поле); кламп к краям мира — как у aiPlanTurn */
+const AI_RETREAT_MIN = 220;
+const AI_RETREAT_MAX = 380;
 
 Object.assign(Game.prototype, {
   /* ящик, за которым ИИ пойдёт: ближайший приземлившийся, который не
@@ -61,6 +69,22 @@ Object.assign(Game.prototype, {
     return best;
   },
 
+  /* отход после выстрела: взрыв/мина/поле ложатся ВОЗЛЕ ЦЕЛИ, и бот, продолжая
+     идти на цель, заходит в урон СОБСТВЕННОГО выстрела (мята/чёрная дыра тянут
+     всех к центру поля — включая стрелявшего, мина срабатывает на ЛЮБОГО кота,
+     бомбы авиаудара падают на цель, молния оставляет лужу лавы на месте удара).
+     Поэтому цель перемещения разворачивается ПРОТИВОПОЛОЖНО от точки угрозы;
+     в окне отхода aiThink не гоняется за ящиками (цель «бежать» важнее
+     «ящик важнее плана»). Точка угрозы: для молнии/авиаудара/лавого удара —
+     БЛИЖАЙШИЙ ВРАГ (tryFire сам берёт его целью: airTarget в ход бота пуст —
+     человек не целится в ход бота), для баллистики и молока — цель прицела
+     бота. Вызывается только при УСПЕШНОМ tryFire */
+  _aiRetreat(me, threatX) {
+    const dir = threatX >= me.x ? -1 : 1; // ПРОТИВ от точки угрозы
+    this.aiGoalX = clamp(me.x + dir * rand(AI_RETREAT_MIN, AI_RETREAT_MAX), 60, WORLD_W - 60);
+    this.aiWanderT = 0; this.aiBlockedT = 0; this.aiStuckT = 0;
+  },
+
   /* начало хода ИИ: время на раздумья, цель атаки и цель перемещения —
      ящик припасов > сблизиться с выбранной целью > случайное перемещение */
   aiPlanTurn() {
@@ -84,8 +108,13 @@ Object.assign(Game.prototype, {
   aiThink(dt) {
     const me = this.activeCat();
     if (!me || !me.alive) { this.aiDir = 0; return; }
+    /* отход после выстрела (фаза flight + открытое окно): НЕ гоняемся за
+       ящиками — цель теперь «бежать» (aiGoalX развернут в aiShoot ПРОТИВ от
+       точки угрозы); погоня за ящиком на стороне взрыва вытащила бы бота
+       обратно в зону собственного взрыва (мята/мина/бомбы) */
+    const retreating = this.phase === 'flight' && this.retreatT > 0;
     let gx = this.aiGoalX;
-    const cr = this._aiCrate(me);
+    const cr = retreating ? null : this._aiCrate(me);
     let chasing = false;
     if (cr && !this.aiNoCrate && Math.abs(cr.x - me.x) < 1200) { // ящик важнее плана
       gx = cr.x; chasing = true;
@@ -180,13 +209,17 @@ Object.assign(Game.prototype, {
     }
     if (wi < 0) { this.skipTurn(); return; }
     this.aiLastW = wi;
-    if (wi === MILK_WI) { // вылить молоко себе под лапы
-      this.tryFire(1, -Math.PI / 2 + rand(-0.25, 0.25), rand(18, 32), MILK_WI);
+    const w = WEAPONS[wi];
+    /* точка угрозы (откуда разлетится урон): для молнии/авиаудара/лавого удара
+       tryFire сам берёт БЛИЖАЙШИМ врагом (airTarget в ход бота пуст — человек
+       не целится в ход бота), для баллистики и молока бот целится в aiTarget */
+    const threatX = (w.zap || w.plane || w.lava) ? this.fallbackAirTarget(1, me).x : target.x;
+    if (wi === MILK_WI) { // вылить молоко себе под лапы (и отойти от врага)
+      if (this.tryFire(1, -Math.PI / 2 + rand(-0.25, 0.25), rand(18, 32), MILK_WI)) this._aiRetreat(me, threatX);
       return;
     }
-    const w = WEAPONS[wi];
     if (w.zap) { // молния: угол не важен — целью станет ближайший враг
-      this.tryFire(1, rand(-Math.PI, -0.2), 50, wi);
+      if (this.tryFire(1, rand(-Math.PI, -0.2), 50, wi)) this._aiRetreat(me, threatX);
       return;
     }
     let best = null, bestD = 1e9;
@@ -200,7 +233,7 @@ Object.assign(Game.prototype, {
     const noise = bestD < 70 ? 2.5 : 6;
     const a = (best.a + rand(-noise, noise)) * Math.PI / 180;
     const pw = clamp(best.p + rand(-6, 6), 15, 100);
-    this.tryFire(1, a, pw, wi);
+    if (this.tryFire(1, a, pw, wi)) this._aiRetreat(me, threatX);
   },
 
   simShotDistance(cat, target, angle, power, w) {
