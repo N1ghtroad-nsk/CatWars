@@ -478,6 +478,7 @@ class Game {
     this.names = ['Барсик', 'Мурка'];
     this.cam = { x: 0, y: 0 };
     this.shake = 0; this.shakeX = 0; this.shakeY = 0;
+    this.shakeOn = true; // тряска камеры: настройка машины (чекбокс в меню, catz-shake); чтение при старте main.js
     // ввод
     this.keyDir = 0; this.keyJump = false;
     this.aim = { angle: -Math.PI / 4, charging: false, power: 0, chargeDir: 1, screen: null };
@@ -1842,8 +1843,14 @@ class Game {
     this.updateCamera(dt);
     this.crateCamT = Math.max(0, this.crateCamT - dt);
     this.shake = Math.max(0, this.shake - dt * 34);
-    this.shakeX = rand(-1, 1) * this.shake;
-    this.shakeY = rand(-1, 1) * this.shake;
+    /* тряска — настройка машины (чекбокс «Тряска камеры» в меню, catz-shake):
+       множитель стоит в ЕДИНСТВЕННОЙ точке присвоения трясущих смещений —
+       render.js читает те же shakeX/shakeY и не тронут; в MP камера локальна
+       у обеих сторон, протокол не тронут. Та же величина shake тает как раньше
+       (взрыв «слышен» частицами и звуком) — обнулены только смещения кадра */
+    const shk = this.shakeOn ? this.shake : 0;
+    this.shakeX = rand(-1, 1) * shk;
+    this.shakeY = rand(-1, 1) * shk;
   }
 
   /* Звук ветра: луп (Sfx.wind) следует за силой ветра этого хода и воет со

@@ -23,6 +23,7 @@ const els = {
   goCats: $('go-cats'), pauseStats: $('pause-stats'), pauseTurn: $('pause-turn'),
   goRecord: $('go-record'), recordText: $('record-text'), btnRecReset: $('btn-rec-reset'),
   btnRematch: $('btn-rematch'), goSameMap: $('go-same-map'),
+  chkShake: $('chk-shake'),
 };
 
 /* ---------- имя ---------- */
@@ -1390,6 +1391,23 @@ try {
     els.btnMute.textContent = '🔇';
   }
 } catch (e) {}
+
+/* ---------- комфорт: тряска камеры ---------- */
+/* Чекбокс «Тряска камеры» в меню: множитель стоит в ЕДИНСТВЕННОЙ точке
+   присвоения shakeX/shakeY (game.js update) — при выключенном кадр не трясёт,
+   а сама величина shake тает как раньше (взрыв виден по частицам/звуку).
+   Настройка локальная: в MP камера локальна у обеих сторон — протокол не
+   тронут. Хранится в localStorage (catz-shake, тот же паттерн, что у
+   catz-mute): '0' — выключена; пустое/битое значение — дефолт «включена»
+   (прежнее поведение). try/catch: приватный режим бросает на setItem */
+try {
+  if (localStorage.getItem('catz-shake') === '0') game.shakeOn = false;
+} catch (e) {}
+els.chkShake.checked = game.shakeOn;
+els.chkShake.addEventListener('change', () => {
+  game.shakeOn = els.chkShake.checked;
+  try { localStorage.setItem('catz-shake', game.shakeOn ? '1' : '0'); } catch (e) {}
+});
 
 /* ============================ Ввод: клавиатура ============================ */
 
