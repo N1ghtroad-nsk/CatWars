@@ -91,16 +91,25 @@ vm.runInContext(`
    ===================================================================== */
 const KINDS = {
   tube: ['bazooka', 'fishgun', 'arty'],
-  gun: ['mg', 'flamer', 'railgun'],
+  gun: ['mg', 'flamer', 'railgun', 'shotgun'],
   radio: ['air', 'lava', 'meteor'],
   throwK: ['fish', 'yarn', 'milk', 'rock', 'pot', 'mouse', 'mint', 'mine', 'cluster',
     'valerian', 'balloon', 'cuke', 'bug', 'blackhole', 'nest', 'spring', 'soap',
     'boomerang', 'snow', 'molotov'],
   none: ['beam', 'pointer', 'zap', 'teleport', 'swap', 'dynamite'],
 };
-t('в таблице 35 оружия — все разложены по классам',
-  ev(`WEAPONS.length === 35`) &&
-  (KINDS.tube.length + KINDS.gun.length + KINDS.radio.length + KINDS.throwK.length + KINDS.none.length === 35));
+/* Количество оружия НЕ хардкодим: после каждого нового оружия в таблице
+   правки этого файла не нужны (грабля двустволки: 36-е оружие прошло мимо
+   зашитых «35» — тест падал, пока не начали замечать). Проверка строже
+   счётчика: каждый ключ таблицы лежит ровно в одном классе (нет пропусков
+   и дублей). */
+const NW = ev('WEAPONS.length');
+const listedKeys = Object.values(KINDS).flat();
+const tableKeys = ev('WEAPONS.map(w => w.key)');
+t('в таблице ' + NW + ' оружия — все разложены по классам (без пропусков и дублей)',
+  listedKeys.length === NW &&
+  new Set(listedKeys).size === listedKeys.length &&
+  tableKeys.every(k => listedKeys.includes(k)));
 for (const [k, keys] of Object.entries(KINDS)) {
   const want = k === 'throwK' ? 'throw' : k === 'none' ? null : k;
   const bad = keys.filter(key => ev(`weaponHoldKind(WEAPONS[WI['${key}']])`) !== want);
@@ -284,7 +293,7 @@ ev(`
   })();
 `);
 t('смок: drawCat отрисовал ' + ev('h8') + ' поз (все оружия × посадки × face) без ошибок',
-  ev('h8') === 35 * 3 * 2 * 2);
+  ev('h8') === NW * 3 * 2 * 2);
 
 /* =====================================================================
    6. Интеграция: полный update() тикает посадку (вызов вне playing-guard)

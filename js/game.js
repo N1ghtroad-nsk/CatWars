@@ -271,12 +271,19 @@ function weaponHoldKind(w) {
 const TEAM_NAMES = ['Домашние', 'Дворовые'];
 const CAT_NAMES = ['Мурча', 'Пельмень', 'Киса', 'Пушок', 'Мурзик', 'Булочка', 'Шерстяной', 'Муха', 'Бандит'];
 
-/* n случайных имён без повторов (исключая exclude) */
-function rollNames(n, exclude) {
+/* n случайных имён без повторов (исключая exclude). Случайность — от seed
+   матча (mulberry32 — тот же источник, что у ландшафта): клички должны
+   совпадать у обеих сторон MP. Обе стороны зовут spawnCats локально (в
+   снапшоте имён нет, а start-сообщение несёт только имена ОТРЯДОВ), и
+   Math.random разошёлся бы: тосты и имя над головой (1.0.24) показали бы
+   одному и тому же коту разные клички. Без seed — откат на Math.random
+   (в локальных матчах seed всегда есть). */
+function rollNames(n, exclude, seed) {
+  const rnd = mulberry32(seed === undefined ? (Math.random() * 1e9) | 0 : seed);
   const pool = CAT_NAMES.filter(x => !(exclude || []).includes(x));
   const out = [];
   for (let i = 0; i < n && pool.length; i++) {
-    out.push(pool.splice((Math.random() * pool.length) | 0, 1)[0]);
+    out.push(pool.splice((rnd() * pool.length) | 0, 1)[0]);
   }
   return out;
 }
@@ -583,10 +590,11 @@ class Game {
     const spots = CATS_PER_TEAM === 5
       ? [[0.105, 0.148, 0.19, 0.235, 0.28], [0.72, 0.765, 0.81, 0.852, 0.895]]
       : [[0.115, 0.185, 0.255], [0.745, 0.815, 0.885]];
-    // случайные имена перед битвой; между командами без повторов
+    // случайные имена перед битвой; между командами без повторов; от seed
+    // матча — клички одинаковы у обеих сторон MP (см. rollNames)
     const extra = CATS_PER_TEAM - 1;
-    const rolled0 = rollNames(extra);
-    const rolled1 = rollNames(extra, rolled0);
+    const rolled0 = rollNames(extra, [], this.seed);
+    const rolled1 = rollNames(extra, rolled0, (this.seed + 1) | 0);
     for (let t = 0; t < 2; t++) {
       const rolled = t === 0 ? rolled0 : rolled1;
       for (let i = 0; i < CATS_PER_TEAM; i++) {
