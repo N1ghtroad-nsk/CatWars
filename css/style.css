@@ -444,6 +444,34 @@ body.compact .tc-jump { width: 54px; height: 54px; font-size: 22px; }
   z-index: 15;
 }
 
+/* ---------- Миникарта ----------
+   Нижний центр, НАД нижними кнопками: весь архипелаг, рамка камеры, точки
+   котов (цветом команд) и ящики припасов — рисует render.js drawMinimap
+   (отдельный канвас, состояние локально у обеих сторон MP — протокол не
+   тронут). Фон НЕПРОЗРАЧНЫЙ (совпадает с MM_BG в render.js): сквозь
+   прозрачные пиксели кэша (небо/пещеры) просвечивал бы яркий мир за HUD.
+   pointer-events: none — клики проходят в канвас игры (прицеливание не
+   блокируется). Гасится вместе с HUD (живёт внутри #hud: в меню/паузе/финале
+   showScreen скрывает его). На тач-устройствах поднят выше угловых кнопок
+   движения (media pointer: coarse), в compact — меньше */
+#minimap {
+  position: absolute;
+  bottom: 56px; left: 50%;
+  transform: translateX(-50%);
+  width: 248px; height: 72px;
+  background: #0d1424;
+  border: 1px solid #2c3550;
+  border-radius: 9px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, .35);
+  pointer-events: none;
+  z-index: 4;
+}
+body.compact #minimap { bottom: 44px; width: 186px; height: 54px; }
+@media (pointer: coarse) {
+  #minimap { bottom: 90px; }
+  body.compact #minimap { bottom: 74px; }
+}
+
 /* ---------- Компактный HUD (узкое/короткое окно) ----------
    Канвас ужимается под окно (fitCanvas), а HUD жил в фиксированных пикселях:
    на маленьком поле открытые док оружия с подсказкой и панели команд

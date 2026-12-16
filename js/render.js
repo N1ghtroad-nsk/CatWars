@@ -42,6 +42,7 @@ Game.prototype.render = function () {
   this.drawWindStreaks(ctx);
   this.drawHurtVignette(ctx);
   ctx.restore();
+  this.drawMinimap(); // отдельный канвас миникарты — вне трансформата основного
 };
 
 /* Передний слой ландшафта (альфа A_FRONT в карте): решётка лаза, трава,
@@ -465,6 +466,104 @@ Game.prototype.drawHurtVignette = function (ctx) {
   ctx.fillStyle = g;
   ctx.fillRect(-1.3, -1.3, 2.6, 2.6); // с запасом: углы экрана — за границей эллипса
   ctx.restore();
+};
+
+/* ============================ Миникарта ============================
+ * Отдельный маленький канвас в HUD (#minimap, index.html): весь архипелаг,
+ * рамка камеры, точки котов (цветом команд) и ящики припасов. Мир широк
+ * 5200 px, а кадр — только его четверть; карта решает, куда идти и где
+ * враг. Состояние (коты, ящики, камера, ландшафт) локально у обеих сторон
+ * MP — ПРОТОКОЛ НЕ ТРОНУТ; гасится вместе с HUD (живёт внутри #hud).
+ * Кэш ландшафта перестраивается раз в MM_REBUILD_T секунд игрового времени
+ * (на паузе this.time замирает — карта замирает вместе с бойем): кратеры и
+ * затопления появляются с небольшой задержкой — для миникарты достаточно. */
+
+const MM_REBUILD_T = 0.5;   // период перестройки кэша ландшафта (с игрового времени)
+const MM_BG = '#0d1424';   // подложка: небо/пещеры/пустоты — непрозрачная тьма
+const MM_WATER_COL = '#274b77';   // цвет проливов/моря (пиксели маски воды)
+const MM_CAT_COL = ['#e05555', '#4d8fe0'];  // точки котов — цвета команд (как teamCol в drawCat)
+const MM_CRATE_COL = '#ffd479';   // ящики припасов — золотые
+
+Game.prototype._buildMinimap = function () {
+  const t = this.terrain;
+  const el = this._mmEl;
+  if (!t || !el) return;
+  const W = el.width, H = el.height;
+  let cv = this._mmCache;
+  if (!cv) {
+    cv = this._mmCache = document.createElement('canvas');
+    cv.width = W; cv.height = H;
+  }
+  const c = cv.getContext('2d');
+  /* Непрозрачная подложка: в прозрачных пикселях кэша (небо, пещеры, пустоты)
+     просвечивал бы яркий мир игры за HUD — миникарта должна быть закрытой
+     карточкой, а не окном в бой (грабля: полупрозрачный CSS-фон давал крапинчатую
+     «грязь» поверх тёмных зон) */
+  c.fillStyle = MM_BG;
+  c.fillRect(0, 0, W, H);
+  /* Вода — из маски (computeWater/updateFloods ведут её на месте; гость
+     пересчитывает её локально в fromPNG): по строкам, Runs непрерывных
+     ячеек mask=1 в центрах блоков (море — один run на строку, поэтому
+     run-заливка дешевле попиксельной и не ломает headless-стабы) */
+  const mask = t.waterMask;
+  if (mask && t.w && t.h) {
+    c.fillStyle = MM_WATER_COL;
+    const sx = t.w / W, sy = t.h / H;
+    for (let my = 0; my < H; my++) {
+      const wy = Math.min(t.h - 1, ((my + 0.5) * sy) | 0);
+      const row = wy * t.w;
+      let run = -1;
+      for (let mx = 0; mx <= W; mx++) {
+        const on = mx < W && mask[row + Math.min(t.w - 1, ((mx + 0.5) * sx) | 0)];
+        if (on) { if (run < 0) run = mx; }
+        else if (run >= 0) { c.fillRect(run, my, mx - run, 1); run = -1; }
+      }
+    }
+  }
+  /* Сухая земля — даунскейл канваса ландшафта как есть (воздух прозрачен —
+     проступают вода и фон панели); сглаживание смягчает берега */
+  if (t.canvas) c.drawImage(t.canvas, 0, 0, W, H);
+  this._mmBuiltT = this.time;
+  this._mmTerrain = t;
+};
+
+Game.prototype.drawMinimap = function () {
+  if (this.state !== 'playing') return; // в меню/финале HUD (и миникарта с ним) скрыт
+  if (this._mmEl === undefined) this._mmEl = document.getElementById('minimap');
+  const el = this._mmEl;
+  if (!el) return;
+  if (!this._mmCtx) this._mmCtx = el.getContext('2d');
+  const c = this._mmCtx;
+  const W = el.width, H = el.height;
+  /* Кэш: перестройка на НОВОМ ландшафте (новая партия/размер карты) или раз
+     в MM_REBUILD_T секунд игрового времени */
+  if (!this._mmCache || this._mmTerrain !== this.terrain ||
+      this.time - this._mmBuiltT > MM_REBUILD_T) this._buildMinimap();
+  if (!this._mmCache) return;
+  c.clearRect(0, 0, W, H);
+  c.drawImage(this._mmCache, 0, 0);
+  const kx = W / WORLD_W, ky = H / WORLD_H;
+  /* Рамка камеры — где сейчас взгляд игрока */
+  c.strokeStyle = 'rgba(255,255,255,0.75)';
+  c.lineWidth = 1;
+  c.strokeRect(this.cam.x * kx, this.cam.y * ky, VIEW_W * kx, VIEW_H * ky);
+  /* Ящики припасов — золотые точки (падают и лежат — всё видно) */
+  c.fillStyle = MM_CRATE_COL;
+  for (const cr of this.crates) {
+    c.beginPath(); c.arc(cr.x * kx, cr.y * ky, 2, 0, TAU); c.fill();
+  }
+  /* Коты — точки цветом команды; активный кот — белое кольцо */
+  const act = this.activeCat();
+  for (const cat of this.cats) {
+    if (!cat.alive) continue;
+    c.fillStyle = MM_CAT_COL[cat.team] || MM_CAT_COL[0];
+    c.beginPath(); c.arc(cat.x * kx, cat.y * ky, 2.5, 0, TAU); c.fill();
+    if (cat === act) {
+      c.strokeStyle = '#ffffff';
+      c.lineWidth = 1;
+      c.beginPath(); c.arc(cat.x * kx, cat.y * ky, 4.5, 0, TAU); c.stroke();
+    }
+  }
 };
 
 /* ============================ Косметика: шляпы ============================
