@@ -1697,6 +1697,19 @@ window.addEventListener('pointerup', () => {
   }
 });
 
+/* Правый клик во время зарядки — ОТМЕНА выстрела: отпускание ЛКМ всегда
+   стреляет, а другого способа отмены нет (в MP пауза закрыта тостом). Ловим
+   именно legacy mousedown, а не pointerdown/pointerup: пока ЛКМ зажат,
+   браузер НЕ посылает pointer-события на вторую кнопку мыши (chorded-клики —
+   проверено в Chrome через CDP), а mousedown приходит при любом составе
+   зажатых кнопок. Контекстное меню канваса и так подавлено (ниже). */
+window.addEventListener('mousedown', e => {
+  if (e.button !== 2 || !game.aim.charging) return;
+  game.aim.charging = false;
+  game.aim.power = 0;
+  toast('Выстрел отменён');
+});
+
 canvas.addEventListener('contextmenu', e => e.preventDefault());
 
 /* ---------- тач-контролы телефонов: ход и прыжок ----------
