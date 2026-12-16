@@ -4,6 +4,10 @@
      и на НОВОМ ландшафте (новая партия), а не каждый кадр;
    - оверлей: рамка камеры, точки ящиков (золото), точки котов (цвет
      команды), белое кольцо активного кота, мёртвые пропускаются;
+   - самолёты: чёрточки цветом по kind (развозка — золотая MM_PLANE_SUPPLY_COL,
+     бомбардировщик — красная MM_PLANE_BOMB_COL), и у симулятора (kind
+     'supply'/undefined), и у наблюдателя ('supply'/'bomb' из снапшота);
+     за краем карты — канвас обрезает, без падений;
    - координаты мир→миникарта линейны (WORLD_W/WORLD_H → width/height);
    - в меню (state !== 'playing') миникарта не рисуется;
    - структура: канвас #minimap есть в index.html, стили в style.css,
@@ -104,6 +108,13 @@ vm.runInContext(`
   globalThis.findCall = function (calls, op, pred) {
     return calls.find(c => c.op === op && (!pred || pred(c.args)));
   };
+  /* цвет заливки, актуальный для данной записи (ближайший set:fillStyle слева) —
+     связывает форму (fillRect/arc) с цветом, которым её покрасили */
+  globalThis.fillColOf = function (calls, call) {
+    for (let i = calls.indexOf(call) - 1; i >= 0; i--)
+      if (calls[i].op === 'set:fillStyle') return calls[i].value;
+    return null;
+  };
   globalThis.near = function (a, b, eps) { return Math.abs(a - b) <= (eps === undefined ? 0.51 : eps); };
 `, ctx);
 
@@ -198,6 +209,74 @@ t('оверлей: кэш на экран — drawImage(this._mmCache)',
   ev(`!!findCall(mmCalls, 'drawImage', a => a[0] === g2._mmCache)`));
 
 /* =====================================================================
+   2b. Самолёты: чёрточки цветом по kind (развозка — золото, бомбер — красный)
+   ===================================================================== */
+ev(`
+  mmCalls.length = 0; cacheCalls.length = 0;
+  const g2b = globalThis.g2b = mkGame(mkSea());
+  mkRoster(g2b, []);
+  g2b.cam = { x: 0, y: 0 };
+  g2b.crates = [];
+  /* симулятор: у развозки kind 'supply' (spawnSupplyPlane), у бомбардировщика
+     поля kind НЕТ (tryFire пушит без него) — цвет всё равно выводится по kind */
+  g2b.planes = [
+    { kind: 'supply', w: -1, dir: 1, x: 2600, y: 180, vx: 560, t: 0, done: 0, drops: [2600] },
+    { w: 5, dir: 1, done: 0, drops: [3000], t: 0, owner: 0, ownerIdx: 0, x: 1300, y: 400, vx: 430 },
+  ];
+  g2b.drawMinimap();
+`);
+/* координаты мир→карта: kx = 248/5200, ky = 72/1500; чёрточка 5×2 по центру самолёта */
+t('самолёт: развозка — золотая чёрточка (fillRect 5×2 + MM_PLANE_SUPPLY_COL)',
+  ev(`(() => {
+    const r = findCall(mmCalls, 'fillRect', a => near(a[0], 2600 * 248 / 5200 - 2.5) &&
+      near(a[1], 180 * 72 / 1500 - 1) && a[2] === 5 && a[3] === 2);
+    return !!r && fillColOf(mmCalls, r) === MM_PLANE_SUPPLY_COL;
+  })()`));
+t('самолёт: бомбардировщик (kind не задан — как пушит tryFire) — красная чёрточка',
+  ev(`(() => {
+    const r = findCall(mmCalls, 'fillRect', a => near(a[0], 1300 * 248 / 5200 - 2.5) &&
+      near(a[1], 400 * 72 / 1500 - 1) && a[2] === 5 && a[3] === 2);
+    return !!r && fillColOf(mmCalls, r) === MM_PLANE_BOMB_COL;
+  })()`));
+t('самолёт: красный бомбера НЕ совпадает с красным команды (коты не путаются)',
+  ev(`typeof MM_PLANE_BOMB_COL !== 'undefined' && MM_PLANE_BOMB_COL !== MM_CAT_COL[0]`));
+
+/* наблюдатель: applySnapshot собирает kind 'supply'/'bomb' (7-е поле pl) —
+   те же цвета, ветка 'bomb' (а не undefined) тоже красная */
+ev(`
+  mmCalls.length = 0;
+  g2b.planes = [
+    { kind: 'bomb', w: 5, dir: -1, done: 0, drops: [], x: 900, y: 250, vx: -430, t: 0 },
+    { kind: 'supply', w: -1, dir: 1, done: 0, drops: [], x: 3900, y: 160, vx: 560, t: 0 },
+  ];
+  g2b.drawMinimap();
+`);
+t('самолёт: наблюдатель с kind \'bomb\' — красная чёрточка',
+  ev(`(() => {
+    const r = findCall(mmCalls, 'fillRect', a => near(a[0], 900 * 248 / 5200 - 2.5) &&
+      near(a[1], 250 * 72 / 1500 - 1));
+    return !!r && fillColOf(mmCalls, r) === MM_PLANE_BOMB_COL;
+  })()`));
+t('самолёт: наблюдатель с kind \'supply\' — золотая чёрточка',
+  ev(`(() => {
+    const r = findCall(mmCalls, 'fillRect', a => near(a[0], 3900 * 248 / 5200 - 2.5) &&
+      near(a[1], 160 * 72 / 1500 - 1));
+    return !!r && fillColOf(mmCalls, r) === MM_PLANE_SUPPLY_COL;
+  })()`));
+
+/* рождение у края карты уходит за мир (x<0) — канвас обрежет, падений нет */
+ev(`
+  mmCalls.length = 0;
+  globalThis.g2berr = null;
+  try {
+    g2b.planes = [{ kind: 'supply', w: -1, dir: 1, x: -150, y: 180, vx: 560, t: 0, done: 0, drops: [200] }];
+    g2b.drawMinimap();
+  } catch (e) { globalThis.g2berr = String(e); }
+`);
+t('самолёт: за краем карты (x<0) — без падения, чёрточка рисуется (обрезается)',
+  ev(`g2berr === null && !!findCall(mmCalls, 'fillRect', a => a[0] < 0)`));
+
+/* =====================================================================
    3. Состояния и крайности
    ===================================================================== */
 ev(`mmCalls.length = 0; g2.state = 'menu'; g2.drawMinimap();`);
@@ -226,12 +305,17 @@ t('кот в (0,0): точка в углу миникарты',
   ev(`!!findCall(mmCalls, 'arc', a => near(a[0], 0) && near(a[1], 0))`));
 
 /* =====================================================================
-   4. Смоук: серия кадров с движением котов/камеры/ящиков — без исключений
+   4. Смоук: серия кадров с движением котов/камеры/ящиков/самолётов — без ошибок
    ===================================================================== */
 ev(`
   const g5 = globalThis.g5 = mkGame(mkSea());
   mkRoster(g5, [[0, 0, 500, 700], [1, 0, 4700, 700]]);
   g5.crates = [{ x: 2600, y: 300, landed: false }];
+  g5.planes = [
+    { kind: 'supply', w: -1, dir: 1, x: 2000, y: 180, vx: 560, t: 0, done: 0, drops: [2600] },
+    { kind: 'bomb', w: 5, dir: 1, x: -50, y: 120, vx: 430, t: 0, done: 0, drops: [900] },
+  ];
+  mmCalls.length = 0;
   cacheCalls.length = 0;
   let frames = 0, err = null;
   try {
@@ -240,14 +324,18 @@ ev(`
       g5.cam.x = (g5.cam.x + 3) % 3900;      // камера едет через весь мир
       g5.cats[0].x += 1.5;                    // кот ползёт
       g5.crates[0].y += 4;                    // ящик падает
+      g5.planes[0].x += 4;                    // развозка летит
+      g5.planes[1].x += 3;                    // бомбер (стартовал за краем) влетает
       g5.drawMinimap();
       frames++;
     }
   } catch (e) { err = String(e); }
   globalThis.smoke = { frames, err };
 `);
-t('смоук: 240 кадров (движение камеры/котов/ящика) без исключений',
+t('смоук: 240 кадров (движение камеры/котов/ящика/самолётов) без исключений',
   ev(`smoke.err === null && smoke.frames === 240`));
+t('смоук: самолёты рисуются каждый кадр (2 чёрточки × 240 кадров)',
+  ev(`mmCalls.filter(c => c.op === 'fillRect' && c.args[2] === 5).length === 480`));
 t('смоук: за 4 секунды кэш перестроился несколько раз (таймер тикает)',
   ev(`cacheCalls.filter(c => c.op === 'drawImage').length >= 5`));
 
