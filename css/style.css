@@ -947,13 +947,18 @@ body.compact .pause-turn { margin: 0 0 7px; font-size: 12.5px; }
   text-overflow: ellipsis;
 }
 .roster-row {
-  font-size: 13px;
+  font-size: 12px; /* с бейджем 🛡️ типовая строка «🏆 имя — ❤️ N · ⚔️ N · 🛡️ N»
+                      перестала влезать в колонку и переносилась; 12px возвращает
+                      её в одну строку (длинное имя — перенос по разделителю,
+                      span.rb держит «иконка+число» неразрывно) */
   line-height: 1.7;
   color: #eef1f8;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  /* перенос, а НЕ обрезка: с 🛡️ (полученный урон) строки длиннее, а имена —
+     свободный ввод; прежние nowrap+ellipsis прятали бейджи за многоточие */
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
+.roster-row .rb { white-space: nowrap; } /* «иконка + число» неразрывны при переносе */
 .roster-row.dead { color: #79809a; }
 /* MVP-кот команды: золотая строка; 🏆 заменяет обычную иконку (🐱 у живого /
    😿 у павшего — подпись причины смерти при этом остаётся) */

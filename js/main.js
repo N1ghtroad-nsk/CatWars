@@ -802,6 +802,10 @@ function updateHUD() {
         }
       }
       if (dmgN > 0) tip += ' · ⚔️ ' + dmgN; // сколько кот нанес сам — в тултипе и плашкой
+      // полученный урон (🛡) — только в тултипе: на лице чипа и так две плашки
+      // (⚔ и значок причины), третья загромождает; hp и так видно по полоске
+      const takenN = Math.round(c.dmgTaken || 0);
+      if (takenN > 0) tip += ' · 🛡️ ' + takenN;
       const dmgBadge = dmgN > 0 ? '<span class="chip-dmg">⚔' + dmgN + '</span>' : '';
       html += '<div class="' + cls + '" title="' + escAttr(tip) + '">' +
         '<div class="chip-face">' + (c.alive ? '🐱' : '😿') +
@@ -994,8 +998,9 @@ function checkMvpLead(mvps) {
 
 /* «Коты» финального экрана — разбивка «кто чем закончил» ПО КАЖДОМУ коту:
    выживший — с остатком hp (🐱 — ❤️ N), павший — с причиной (😿 — 💥 Взрыв /
-   🔥 Лава / …); у каждого с уроном — «⚔️ N» (сколько нанес сам), а самому
-   результативному коту команды — золотая строка с 🏆. deathCause и dmg лежат
+   🔥 Лава / …); у каждого с уроном — «⚔️ N» (сколько нанес сам), у каждого
+   «пинавшего» — «🛡️ N» (сколько получил сам), а самому результативному
+   коту команды — золотая строка с 🏆. deathCause и dmg лежат
    у кота ЛОКАЛЬНО у обеих сторон (симулятор считает в damageCat, наблюдатель
    получает из тех же событий и снапшота), поэтому разбивка одинакова у хост
    и гостя. Имена (в т.ч. ввод игрока) экранируются. Пустой состав → '' (блок
@@ -1010,14 +1015,20 @@ function rosterHtml() {
       const c = game.catAt(t, i);
       if (!c) continue;
       const isMvp = mvps[t] === c;
+      /* числовые сегменты — в span.rb (white-space: nowrap): строка может
+         переноситься (имена — свободный ввод, с 🛡 строки длиннее), но не
+         рвать «иконка + число» пополам */
       let row;
       if (c.alive) {
-        row = (isMvp ? '🏆 ' : '🐱 ') + escAttr(c.name) + ' — ❤️ ' + Math.max(0, Math.round(c.hp));
+        row = (isMvp ? '🏆 ' : '🐱 ') + escAttr(c.name) + ' — <span class="rb">❤️ ' + Math.max(0, Math.round(c.hp)) + '</span>';
       } else {
         const dl = deathCauseLabel(c.deathCause); // неизвестный код → просто имя
         row = (isMvp ? '🏆 ' : '😿 ') + escAttr(c.name) + (dl ? ' — ' + dl : '');
       }
-      if (c.dmg > 0) row += ' · ⚔️ ' + Math.round(c.dmg);
+      if (c.dmg > 0) row += ' · <span class="rb">⚔️ ' + Math.round(c.dmg) + '</span>';
+      // полученный урон за матч (🛡): кто сколько пинали — рядом с нанесённым
+      // (у павших строка приглушена тем же классом .dead — счётчик виден)
+      if (c.dmgTaken > 0) row += ' · <span class="rb">🛡️ ' + Math.round(c.dmgTaken) + '</span>';
       html += '<div class="roster-row' + (c.alive ? '' : ' dead') + (isMvp ? ' mvp' : '') + '">' + row + '</div>';
     }
     html += '</div>';
