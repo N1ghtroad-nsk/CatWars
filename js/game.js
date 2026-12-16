@@ -426,10 +426,11 @@ class Game {
     this.dblLock = false; // двустволка: после первого выстрела выбор зафиксирован (второй ствол) — ход НЕ завершён, кот ходит и стреляет, таймер тикает; сброс в nextTurn/passTurn-цепочке и в снапшоте (поле db)
     this._cfX = 0; this._cfT = -1; this._cfI = -1; // детектор ходьбы: прошлый x активного кота
     this.aiT = 0;
-    // поведение ИИ: движение (цель/направление), прыжок при застревании, прошлое оружие
+    // поведение ИИ: движение (цель/направление), прыжок при застревании, прошлое оружие, выбранная цель атаки
     this.aiDir = 0; this.aiJump = false; this.aiGoalX = WORLD_W / 2; this.aiStuckT = 0; this.aiLastW = -1;
     this.aiNoCrate = false; this.aiBlockedT = 0; this.aiChaseT = 0; this.aiWanderT = 0;
     this.aiDeadCrates = []; // x ящиков, за которыми ИИ уже не пойдёт (за водой/обрывом)
+    this.aiTarget = null;   // цель атаки на ход ИИ (самый выгодный враг; выбирается в aiPlanTurn)
     this.time = 0;
     this.seed = 1;
     this.names = ['Барсик', 'Мурка'];
@@ -540,6 +541,7 @@ class Game {
     this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiLastW = -1;
     this.aiGoalX = WORLD_W / 2; this.aiNoCrate = false; this.aiBlockedT = 0; this.aiChaseT = 0; this.aiWanderT = 0;
     this.aiDeadCrates = [];
+    this.aiTarget = null; // цель атаки прошлой партии в новую не переезжает
     this.selectedWeapon = 0;
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
     this.bugSteer = 0;   // поворот супер-жука в полёте (A/D)

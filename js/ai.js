@@ -28,18 +28,51 @@ Object.assign(Game.prototype, {
     return best;
   },
 
-  /* начало хода ИИ: время на раздумья и цель перемещения —
-     ящик припасов > сблизиться с врагом > случайное перемещение */
+  /* враг у кромки: обрыв или вода рядом — откидка сместит его вниз или в море.
+     пробы как в aiThink: грунт на уровне лап и вода по бокам от кота */
+  _aiEdgeNear(c) {
+    const t = this.terrain;
+    for (const s of [-1, 1]) {
+      const px = c.x + s * 40;
+      if (!t.isSolid(px, c.y + 30) || this._inWater(px, c.y + 6)) return true;
+    }
+    return false;
+  },
+
+  /* оценка цели атаки (больше — лучше): раненого выгодно добить, ближнего
+     легче достать, у кромки откидка доделывает за нас; джитер — бот не робот */
+  _aiScoreTarget(me, e) {
+    const d = dist(me.x, me.y, e.x, e.y);
+    let s = (1 - e.hp / 100) * 2.2;   // раненый — добить (0..2.2)
+    if (e.hp <= 35) s += 1.2;          // почти мёртв — фраг почти гарантирован
+    s -= d / 900;                      // дальше — труднее дотянуться и попасть
+    if (this._aiEdgeNear(e)) s += 1.4; // у кромки — сместим откидкой
+    return s + rand(-0.35, 0.35);
+  },
+
+  /* самая выгодная цель из живых врагов (null — врагов нет) */
+  _aiPickTarget(me) {
+    let best = null, bs = -1e9;
+    for (const e of this.cats) {
+      if (!e.alive || e.team === me.team) continue;
+      const s = this._aiScoreTarget(me, e);
+      if (s > bs) { bs = s; best = e; }
+    }
+    return best;
+  },
+
+  /* начало хода ИИ: время на раздумья, цель атаки и цель перемещения —
+     ящик припасов > сблизиться с выбранной целью > случайное перемещение */
   aiPlanTurn() {
     this.aiT = rand(1.6, 3.0);
     this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiBlockedT = 0;
     this.aiNoCrate = false; this.aiChaseT = 0; this.aiWanderT = 0;
     const me = this.activeCat();
     if (!me) return;
+    this.aiTarget = this._aiPickTarget(me); // цель на ход: добить раненого / ближнего / у кромки
     const cr = this._aiCrate(me);
-    const enemy = this.cats.find(c => c.team === 0 && c.alive);
     if (cr && Math.abs(cr.x - me.x) < 1200) this.aiGoalX = cr.x;                    // ящик — забрать
-    else if (enemy && Math.random() < 0.6) this.aiGoalX = clamp(enemy.x + rand(-280, 280), 60, WORLD_W - 60);
+    else if (this.aiTarget && Math.random() < 0.6) this.aiGoalX = clamp(this.aiTarget.x + rand(-280, 280), 60, WORLD_W - 60);
     else this.aiGoalX = clamp(me.x + rand(-450, 450), 60, WORLD_W - 60);            // перемещение
   },
 
@@ -106,8 +139,13 @@ Object.assign(Game.prototype, {
 
   aiShoot() {
     const me = this.activeCat();
-    const target = this.cats.find(c => c.team === 0 && c.alive);
-    if (!me || !me.alive || !target) return;
+    if (!me || !me.alive) return;
+    /* цель на ход: закоммичена в aiPlanTurn (бот не метается между выстрелами);
+       если она погибла (или хода не было) — выбираем заново по той же оценке */
+    let target = this.aiTarget;
+    if (!target || !target.alive) target = this._aiPickTarget(me);
+    this.aiTarget = target;
+    if (!target) return;
     this.aiDir = 0; this.aiJump = false; // стреляем на месте
     const dTar = dist(me.x, me.y, target.x, target.y);
     /* ситуативно: молоко — когда ранен; валерьянка усыпляет близкого врага
