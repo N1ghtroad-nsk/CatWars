@@ -8,6 +8,9 @@
      бомбардировщик — красная MM_PLANE_BOMB_COL), и у симулятора (kind
      'supply'/undefined), и у наблюдателя ('supply'/'bomb' из снапшота);
      за краем карты — канвас обрезает, без падений;
+   - огонь и лава: оранжевая точка (MM_LAVA_COL) и яркое янтарное пятно
+     с флагом fire (MM_FIRE_COL); цвета не путаются с ящиками/бомбером/
+     котами; рисуются ПОД котами и ОВЕРЛЕЕМ (каждый кадр, не в кэше);
    - координаты мир→миникарта линейны (WORLD_W/WORLD_H → width/height);
    - в меню (state !== 'playing') миникарта не рисуется;
    - структура: канвас #minimap есть в index.html, стили в style.css,
@@ -277,6 +280,69 @@ t('самолёт: за краем карты (x<0) — без падения, �
   ev(`g2berr === null && !!findCall(mmCalls, 'fillRect', a => a[0] < 0)`));
 
 /* =====================================================================
+   2c. Огонь и лава: оранжевая точка (лава) и яркое янтарное (флаг fire)
+   ===================================================================== */
+ev(`
+  mmCalls.length = 0; cacheCalls.length = 0;
+  const g2c = globalThis.g2c = mkGame(mkSea());
+  mkRoster(g2c, [[0, 0, 2600, 700]]);   // кот СТОИТ на лаве — порядок отрисовки
+  g2c.crates = [];
+  g2c.cam = { x: 0, y: 0 };
+  /* форма симулятора: лава (field fire НЕТ — лавовый удар/молния пушат без
+     него) и пятно огня с fire:1 (flameIgnite/molotov); наблюдатель получает
+     из снапшота lb тот же объект (5-е значение: fire ? 1 : 0) — одна ветка */
+  g2c.lavas = [
+    { x: 2600, y: 700, seed: 11, turns: 3, t: 0 },
+    { x: 1300, y: 500, seed: 22, turns: 3, t: 0, fire: 1 },
+  ];
+  g2c.drawMinimap();
+`);
+t('огонь/лава: лава — оранжевая точка MM_LAVA_COL (arc в координатах миникарты)',
+  ev(`(() => {
+    if (typeof MM_LAVA_COL === 'undefined') return false;
+    const r = findCall(mmCalls, 'arc', a => near(a[0], 2600 * 248 / 5200) &&
+      near(a[1], 700 * 72 / 1500) && a[2] === 2);
+    return !!r && fillColOf(mmCalls, r) === MM_LAVA_COL;
+  })()`));
+t('огонь/лава: пятно с флагом fire — яркое янтарное MM_FIRE_COL',
+  ev(`(() => {
+    if (typeof MM_FIRE_COL === 'undefined') return false;
+    const r = findCall(mmCalls, 'arc', a => near(a[0], 1300 * 248 / 5200) &&
+      near(a[1], 500 * 72 / 1500) && a[2] === 2);
+    return !!r && fillColOf(mmCalls, r) === MM_FIRE_COL;
+  })()`));
+t('огонь/лава: цвет лавы НЕ совпадает с красным бомбера и красным команды',
+  ev(`typeof MM_LAVA_COL !== 'undefined' && MM_LAVA_COL !== MM_PLANE_BOMB_COL &&
+      MM_LAVA_COL !== MM_CAT_COL[0]`));
+t('огонь/лава: цвет огня НЕ совпадает с золотом ящиков и с лавой',
+  ev(`typeof MM_FIRE_COL !== 'undefined' && MM_FIRE_COL !== MM_CRATE_COL &&
+      MM_FIRE_COL !== MM_LAVA_COL`));
+t('огонь/лава: рисуются ПОД котами (arc лавы раньше arc кота в списке вызовов)',
+  ev(`(() => {
+    const lava = mmCalls.find(c => c.op === 'arc' && c.args[2] === 2 &&
+      near(c.args[0], 2600 * 248 / 5200) && near(c.args[1], 700 * 72 / 1500));
+    const cat = mmCalls.find(c => c.op === 'arc' && c.args[2] === 2.5 &&
+      near(c.args[0], 2600 * 248 / 5200) && near(c.args[1], 700 * 72 / 1500));
+    return !!lava && !!cat && mmCalls.indexOf(lava) < mmCalls.indexOf(cat);
+  })()`));
+/* оверлейный слой: точки рисуются КАЖДЫЙ кадр, даже без перестройки кэша */
+ev(`mmCalls.length = 0; cacheCalls.length = 0; g2c.time += 0.1; g2c.drawMinimap();`);
+t('огонь/лава: оверлей — точки каждый кадр (кэш за 0.1с НЕ перестроен)',
+  ev(`!cacheCalls.some(c => c.op === 'drawImage') &&
+      mmCalls.filter(c => c.op === 'arc' && c.args[2] === 2 &&
+        (near(c.args[0], 2600 * 248 / 5200) || near(c.args[0], 1300 * 248 / 5200))).length === 2`));
+/* пустой список лав — точек нет (обычный матч не засорён) */
+ev(`
+  mmCalls.length = 0;
+  g2c.lavas = [];
+  g2c.drawMinimap();
+`);
+t('огонь/лава: пустые lavas — точек цвета лавы/огня нет',
+  ev(`typeof MM_LAVA_COL === 'undefined' || typeof MM_FIRE_COL === 'undefined' ||
+      !mmCalls.some(c => c.op === 'set:fillStyle' &&
+        (c.value === MM_LAVA_COL || c.value === MM_FIRE_COL))`));
+
+/* =====================================================================
    3. Состояния и крайности
    ===================================================================== */
 ev(`mmCalls.length = 0; g2.state = 'menu'; g2.drawMinimap();`);
@@ -315,6 +381,10 @@ ev(`
     { kind: 'supply', w: -1, dir: 1, x: 2000, y: 180, vx: 560, t: 0, done: 0, drops: [2600] },
     { kind: 'bomb', w: 5, dir: 1, x: -50, y: 120, vx: 430, t: 0, done: 0, drops: [900] },
   ];
+  g5.lavas = [
+    { x: 1000, y: 600, seed: 5, turns: 3, t: 0 },
+    { x: 3000, y: 400, seed: 6, turns: 3, t: 0, fire: 1 },
+  ];
   mmCalls.length = 0;
   cacheCalls.length = 0;
   let frames = 0, err = null;
@@ -336,6 +406,11 @@ t('смоук: 240 кадров (движение камеры/котов/ящи
   ev(`smoke.err === null && smoke.frames === 240`));
 t('смоук: самолёты рисуются каждый кадр (2 чёрточки × 240 кадров)',
   ev(`mmCalls.filter(c => c.op === 'fillRect' && c.args[2] === 5).length === 480`));
+t('смоук: лава и огонь рисуются каждый кадр (2 точки × 240 кадров)',
+  ev(`mmCalls.filter(c => c.op === 'arc' && c.args[2] === 2 &&
+      near(c.args[0], 1000 * 248 / 5200) && near(c.args[1], 600 * 72 / 1500)).length === 240 &&
+      mmCalls.filter(c => c.op === 'arc' && c.args[2] === 2 &&
+      near(c.args[0], 3000 * 248 / 5200) && near(c.args[1], 400 * 72 / 1500)).length === 240`));
 t('смоук: за 4 секунды кэш перестроился несколько раз (таймер тикает)',
   ev(`cacheCalls.filter(c => c.op === 'drawImage').length >= 5`));
 

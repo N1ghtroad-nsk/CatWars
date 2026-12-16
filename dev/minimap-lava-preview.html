@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: огонь и лава на миникарте</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; }
+  #game { image-rendering: pixelated; }
+  #miniwrap { position: relative; width: 248px; margin: 8px auto; }
+  .cap { text-align: center; opacity: 0.7; }
+  #zoom { image-rendering: pixelated; border: 1px solid #2a3350; }
+</style>
+</head>
+<body>
+<div class="cap">Бой: лава (оранжевые точки), огонь огнемёта (янтарные), коты, ящик, самолёты</div>
+<canvas id="game" width="1280" height="720"></canvas>
+<div class="cap">Миникарта — нативный размер 248×72 (как в HUD)</div>
+<div id="miniwrap"><canvas id="minimap" width="248" height="72"></canvas></div>
+<div class="cap">Миникарта — 4× зум (nearest-neighbor): различимость точек</div>
+<canvas id="zoom" width="992" height="288"></canvas>
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина огня/лавы на миникарте (dev/test-minimap.js — headless-проверка).
+   Звук глушим (конвенция отладки: in-app браузеры + WebAudio — грабли). */
+Sfx.ensure = function () { return false; };
+
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'hotseat', names: ['Красные', 'Синие'], hats: [1, 2],
+  seed: 4242, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+
+/* Пусть физика осядет (коты приземлятся), затем расставим сцену */
+for (let i = 0; i < 90; i++) g.update(1 / 60);
+
+const tr = g.terrain;
+function groundAt(x) {
+  const gy = tr.groundY(x, 0, WORLD_H);
+  return gy !== null ? gy : WORLD_H * 0.5;
+}
+/* Коты — на землю РАЗНЕСЕННЫЕ по краям (чтобы точки не слипались) */
+const cx = WORLD_W * 0.5;
+const team0 = g.cats.filter(c => c.team === 0);
+const team1 = g.cats.filter(c => c.team === 1);
+[team0[0], team0[1], team1[0], team1[1]].forEach((c, i) => {
+  c.x = cx + [-820, -700, 700, 820][i]; c.y = groundAt(c.x) - 30;
+  c.vx = 0; c.vy = 0; c.onGround = true;
+});
+/* Лава (оранжевые) и огонь (янтарные) — по центру, на расстоянии друг от
+   друга и от котов/ящиков/самолётов: чистое сравнение цветов на карте */
+const spots = [
+  [cx - 450, 0], [cx - 250, 0],           // лава
+  [cx + 200, 1], [cx + 420, 1],           // огонь (флаг fire)
+];
+g.lavas = spots.map(([x, fire], i) => {
+  const gy = groundAt(x);
+  return { x, y: gy, seed: 1000 + i * 77, turns: 3, t: 0, fire };
+});
+/* Ящик и самолёты — для сравнения цветов на одной карте */
+g.crates = [{ x: cx - 60, y: groundAt(cx - 60), landed: true, mimic: false }];
+g.planes = [
+  { kind: 'supply', w: -1, dir: 1, x: cx - 950, y: 160, vx: 560, t: 0, done: 0, drops: [cx - 950] },
+  { kind: 'bomb', w: 5, dir: 1, x: cx + 950, y: 220, vx: 430, t: 0, done: 0, drops: [cx + 950] },
+];
+/* Камера — на сцену */
+g.cam.x = Math.max(0, Math.min(WORLD_W - VIEW_W, cx - VIEW_W / 2));
+g.cam.y = Math.max(0, Math.min(WORLD_H - VIEW_H, groundAt(cx) - VIEW_H * 0.6));
+g.render();
+
+/* 4× зум миникарты (nearest-neighbor) — различимость тёплых цветов */
+const zc = document.getElementById('zoom');
+const zx = zc.getContext('2d');
+zx.imageSmoothingEnabled = false;
+zx.drawImage(document.getElementById('minimap'), 0, 0, 248, 72, 0, 0, 992, 288);
+window.__ready = true;
+</script>
+</body>
+</html>
