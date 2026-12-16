@@ -195,7 +195,11 @@ Object.assign(Game.prototype, {
       this.sprays.push({ left: w.burst.count, t: 0, w: wi, x: cr.x, y: cr.y - 6, angle: rand(0, TAU) });
       Sfx.mgShot();
     } else if (w && w.field) {
-      const fp = { kind: w.key, w: wi, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: 0, t: 0, st: 0 };
+      /* поле из ящика (мята/пузырь/чёрная дыра): owner -1 — ящик это СРЕДА,
+         и взрыв в конце поля (мята 48 / чёрная дыра 36) НЕ атрибутируется
+         ни одной команде (stats.dmg/kills, MVP) — та же конвенция, что у
+         общей ветки ниже (impactProjectile получает owner: -1) */
+      const fp = { kind: w.key, w: wi, x: cr.x, y: cr.y, vx: 0, vy: 0, fuse: 0, owner: -1, t: 0, st: 0 };
       this.projectiles.push(fp);
       this.armField(fp, w);
     } else if (w && w.lava) { // лава из ящика: горящее пятно на месте
@@ -203,8 +207,8 @@ Object.assign(Game.prototype, {
       this.lavas.push({ x: cr.x, y: cr.y, seed: (Math.random() * 1e9) | 0, turns: lw.drops.turns, t: 0 });
       this.spawnParticles('fire', cr.x, cr.y - 4, 6);
       Sfx.boom(0.6);
-    } else if (w && w.cuke) { // огурец из ящика: ложится страшилкой на землю
-      const fp = { kind: w.key, w: wi, x: cr.x, y: cr.y, vx: 0, vy: 0, owner: 0, t: 0, st: 2, fuse: 5, grace: 0.4 };
+    } else if (w && w.cuke) { // огурец из ящика: ложится страшилкой на землю (owner -1 — среда, как всё содержимое ящика)
+      const fp = { kind: w.key, w: wi, x: cr.x, y: cr.y, vx: 0, vy: 0, owner: -1, t: 0, st: 2, fuse: 5, grace: 0.4 };
       const gy = this.terrain.groundY(cr.x, cr.y, 30);
       if (gy !== null) fp.y = gy - 4;
       this.projectiles.push(fp);
