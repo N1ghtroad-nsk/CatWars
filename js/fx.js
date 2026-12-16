@@ -256,8 +256,15 @@ Object.assign(Game.prototype, {
     }
   },
 
-  addFloater(x, y, text, color) {
-    this.floaters.push({ x, y, text, color, life: 0, max: 1.3 });
+  /* Опциональный 5-й аргумент tag — метка-владелец (например, кот, по которому
+     прошёл урон): damageCat считает по ней живые флоатеры того же кота и
+     складывает новые столбиком (см. DMG_STACK_DY в game.js). У остальных
+     вызовов аргумент не передаётся — поведение как раньше */
+  addFloater(x, y, text, color, tag) {
+    const f = { x, y, text, color, life: 0, max: 1.3 };
+    if (tag !== undefined) f.tag = tag;
+    this.floaters.push(f);
+    return f;
   },
 
   updateParticles(dt) {

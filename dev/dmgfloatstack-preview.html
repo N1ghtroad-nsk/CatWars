@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: стекание пачки урона (флоатеры-столбики)</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; }
+  #game { image-rendering: pixelated; width: 2560px; height: 1440px; } /* 2× зум для скриншота */
+  .cap { text-align: center; opacity: 0.7; }
+  #legend { display: flex; gap: 18px; justify-content: center; margin: 6px auto; flex-wrap: wrap; }
+  .li { display: flex; align-items: center; gap: 6px; }
+</style>
+</head>
+<body>
+<div class="cap">Пачка урона одного кота складывается столбиком (DMG_STACK_DY, game.js): каждый живой «-N» поднимает новый на 14 px</div>
+<canvas id="game" width="1280" height="720"></canvas>
+<div id="legend">
+  <div class="li">1 удар — базовая позиция (регрессия)</div>
+  <div class="li">2 удара — столбик из двух</div>
+  <div class="li">4 удара (дробь/осы) — столбик из четырёх</div>
+  <div class="li">8 ударов — потолок стека (5 шагов = 70 px)</div>
+</div>
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина стекания пачки урона (headless-проверка — dev/test-dmgfloat-stack.js).
+   Звук глушим (конвенция отладки). */
+Sfx.ensure = function () { return false; };
+
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'hotseat', names: ['Красные', 'Синие'], hats: [1, 2],
+  seed: 777, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+
+/* Пусть физика осядет (коты приземлятся), затем расставим сцену */
+for (let i = 0; i < 90; i++) g.update(1 / 60);
+
+const tr = g.terrain;
+function groundAt(x) {
+  const gy = tr.groundY(x, 0, WORLD_H);
+  return gy !== null ? gy : WORLD_H * 0.5;
+}
+/* Четыре кота в ряд — каждому своя пачка урона */
+const cx = WORLD_W * 0.5;
+const all = g.cats.filter(c => c.alive);
+const offs = [-450, -150, 150, 450];
+all.forEach((c, i) => {
+  c.x = cx + offs[i % offs.length]; c.y = groundAt(c.x) - 30;
+  c.vx = 0; c.vy = 0; c.onGround = true; c.hp = 1000; // пачки большие — пусть живут
+});
+/* 1 удар — базовая позиция */
+g.damageCat(all[0], 17, 1, 'boom', 0);
+/* 2 удара в одном кадре — столбик из двух */
+g.damageCat(all[1], 7, 1, 'boom', 0);
+g.damageCat(all[1], 5, 1, 'poison', 0, true);
+/* 4 удара (как дробь двустволки / осы): разные причины — столбик из четырёх */
+g.damageCat(all[2], 7, 1, 'boom', 0);
+g.damageCat(all[2], 7, 1, 'boom', 0);
+g.damageCat(all[2], 11, 1, 'fire', 0);
+g.damageCat(all[2], 2, 1, 'poison', 0, true);
+/* 8 ударов — потолок стека: смещение ограничено DMG_STACK_MAX·DMG_STACK_DY */
+for (let i = 0; i < 8; i++) g.damageCat(all[3], 3, 1, 'boom', 0);
+/* Камера — на сцену */
+g.cam.x = Math.max(0, Math.min(WORLD_W - VIEW_W, cx - VIEW_W / 2));
+g.cam.y = Math.max(0, Math.min(WORLD_H - VIEW_H, groundAt(cx) - VIEW_H * 0.6));
+g.render();
+window.__ready = true;
+</script>
+</body>
+</html>

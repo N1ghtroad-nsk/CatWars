@@ -177,6 +177,17 @@ const DMG_FLOAT_COL = {
   poison: '#c9a6ff', // яд ос — фиолетовый, как было (тихий режим)
 };
 
+/* Складывание пачки урона («столбиком», как числа в RPG): осы, дробь
+   двустволки, снежный ком и кластер бьют одного кота за кадр-два — все
+   «-N» рождались бы в одной точке (c.x, c.y−36) и накладывались в
+   нечитаемую кучу (флоатеры медленные: подъём 42 px/s, жизнь 1.3 с).
+   Новый флоатер урона поднимается на DMG_STACK_DY px выше за каждый ещё
+   живой флоатер урона ТОГО ЖЕ кота (метка tag в addFloater); пачка не
+   растёт в бесконечность — не более DMG_STACK_MAX шагов (иначе столбик
+   улетал бы вверх к имени над головой) */
+const DMG_STACK_DY = 14;
+const DMG_STACK_MAX = 5;
+
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
    (в проводе Infinity становится null через JSON round-trip). В мультиплеере
@@ -2364,7 +2375,13 @@ class Game {
                                        // реальному списанию hp (та же величина, что dealt)
     c.hp -= dmg;
     c.hurtT = HURT_T;
-    this.addFloater(c.x, c.y - 36, '-' + dmg, DMG_FLOAT_COL[cause] || DMG_FLOAT_COL.boom);
+    /* пачка урона за кадр-два (осы, дробь, кластер, тики яда) — флоатеры
+       одного кота складываются столбиком: каждый ещё живой «-N» этого же
+       кота поднимает новый на DMG_STACK_DY px (не более DMG_STACK_MAX) */
+    let stack = 0;
+    for (const f of this.floaters) if (f.tag === c) stack++;
+    if (stack > DMG_STACK_MAX) stack = DMG_STACK_MAX;
+    this.addFloater(c.x, c.y - 36 - stack * DMG_STACK_DY, '-' + dmg, DMG_FLOAT_COL[cause] || DMG_FLOAT_COL.boom, c);
     if (!quiet) { this.spawnParticles('fur', c.x, c.y, 6); Sfx.hurt(); }
     if (c.hp <= 0) {
       c.hp = 0; c.alive = false;
