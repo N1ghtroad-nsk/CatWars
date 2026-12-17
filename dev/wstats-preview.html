@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: «Любимое оружие» — память арсенала</title>
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  body { margin: 0; background: #0a0c14; }
+  #verify {
+    position: fixed; left: 8px; bottom: 8px; z-index: 99;
+    color: #9dffa0; font: 12px monospace; margin: 0;
+    background: rgba(0, 0, 0, .6); padding: 4px 8px; border-radius: 6px;
+  }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="game" width="1280" height="720"></canvas>
+
+  <!-- GAME OVER — разметка скопирована из реального index.html (блоки #go-cats/#go-weapons) -->
+  <div id="gameover" class="overlay hidden">
+    <div class="panel">
+      <h1 id="go-title">🏆 Победили …</h1>
+      <p id="go-sub" class="subtitle"></p>
+      <p id="go-stats" class="go-stats"></p>
+      <div id="go-cats" class="go-cats hidden"></div>
+      <div id="go-weapons" class="go-weapons hidden"></div>
+      <p id="go-record" class="go-record"></p>
+      <label class="go-same"><input type="checkbox" id="go-same-map"> 🗺️ Та же карта</label>
+      <button id="btn-rematch" class="btn big">🔄 Реванш</button>
+      <button id="btn-menu" class="btn">В меню</button>
+      <div id="go-status" class="status"></div>
+    </div>
+  </div>
+</div>
+<pre id="verify"></pre>
+
+<script>
+/* Патч getElementById: отсутствующие id — Stub-элементы (как DOM-заглушки
+   vm-стендов), чтобы main.js загрузился на урезанной разметке витрины.
+   Реальные узлы (canvas#game, #wrap, оверлей gameover) есть в разметке. */
+(function () {
+  const realGet = document.getElementById.bind(document);
+  const stubs = {};
+  document.getElementById = function (id) {
+    const el = realGet(id);
+    if (el) return el;
+    if (stubs[id]) return stubs[id];
+    const d = document.createElement('div');
+    d.id = id;
+    d.style.display = 'none';
+    document.body.appendChild(d);
+    stubs[id] = d;
+    return d;
+  };
+})();
+</script>
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script src="../js/main.js"></script>
+<script>
+/* Витрина «любимого оружия» финального экрана (идея бэклога №63).
+   Headless-проверки логики — dev/test-wstats.js; здесь — ЖИВОЙ DOM+CSS:
+   реальная разметка оверлея, реальная таблица стилей, реальная проводка
+   onOver → favoriteWeaponsHtml. Звук глушим (конвенция отладки: in-app
+   браузеры + WebAudio — грабли).
+   Сцены: (1) счётчик засеян — блок видим, топ-3 строки с иконками;
+   (2) compact — строки уже; (3) без выстрелов — блок скрыт; в финале
+   возвращаем сцену 1 (для скриншота). Итог — в #verify (читается
+   через --dump-dom). */
+Sfx.ensure = function () { return false; };
+
+const R = [];          // журнал проверок
+let okAll = true;
+function chk(name, cond) { R.push((cond ? '+' : '-') + name); if (!cond) okAll = false; }
+
+try {
+  /* ---- сцена 1: счётчик засеян — топ-3 = индексы 4 (×9), 0 (×7), 1 (×5) ---- */
+  localStorage.setItem('catz-wstats', '[7,5,3,1,9]');
+  game.startMatch({ mode: 'ai', names: ['Мурча', 'Бот-Коты'], seed: 4242, catsPerTeam: 3 });
+  game.onOver(0);                 // реальная проводка: наполняет #go-weapons
+  showScreen('gameover');         // то, что делает 900-мс таймер onOver — сразу
+
+  const gw = document.getElementById('go-weapons');
+  const rows = gw.querySelectorAll('.fav-row');
+  const icons = gw.querySelectorAll('.fav-row .ic');
+  chk('блок виден (нет .hidden, высота > 0)',
+    !gw.classList.contains('hidden') && gw.offsetHeight > 0);
+  chk('ровно три строки топ-3', rows.length === 3);
+  chk('у каждой строки иконка (.ic)', icons.length === 3);
+  chk('порядок ×9 → ×7 → ×5 и заголовок на месте',
+    gw.innerHTML.indexOf('×9') < gw.innerHTML.indexOf('×7') &&
+    gw.innerHTML.indexOf('×7') < gw.innerHTML.indexOf('×5') &&
+    gw.innerHTML.includes('Любимое оружие'));
+  chk('4-е и дальше не попали (×3/×1 нет)',
+    !gw.innerHTML.includes('×3') && !gw.innerHTML.includes('×1'));
+  const rowH = rows[0] ? rows[0].offsetHeight : 0;
+  chk('строки имеют высоту (рендерятся)', rowH > 8);
+
+  /* ---- сцена 2: compact — строки уже. Явно: классом compact управляет
+     fitCanvas сам (на маленьком окне включает), поэтому снимаем/ставим вручную ---- */
+  document.body.classList.remove('compact');
+  const rowHb = rows[0] ? rows[0].offsetHeight : 0;
+  document.body.classList.add('compact');
+  const rowHc = rows[0] ? rows[0].offsetHeight : 0;
+  document.body.classList.remove('compact');
+  chk('compact сжимает строку (' + rowHc + ' < ' + rowHb + ')', rowHc > 0 && rowHc < rowHb);
+
+  /* ---- сцена 3: выстрелов не было — блок скрыт (приём секрета/MVP) ---- */
+  localStorage.removeItem('catz-wstats');
+  game.onOver(1);
+  showScreen('gameover');
+  chk('без выстрелов блок скрыт',
+    gw.classList.contains('hidden') && gw.innerHTML === '');
+
+  /* ---- финал: возвращаем сцену 1 — состояние для скриншота ---- */
+  localStorage.setItem('catz-wstats', '[7,5,3,1,9]');
+  game.onOver(0);
+  showScreen('gameover');
+
+  document.getElementById('verify').textContent =
+    (okAll ? 'VERIFY OK' : 'VERIFY FAIL') + ' :: ' + R.join(' ; ');
+} catch (e) {
+  document.getElementById('verify').textContent = 'VERIFY ERROR :: ' + (e && e.message);
+}
+</script>
+</body>
+</html>

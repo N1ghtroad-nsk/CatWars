@@ -22,7 +22,7 @@ const els = {
   joinBox: $('join-box'), joinStatus: $('join-status'),
   roomCode: $('room-code'), lobbyStatus: $('lobby-status'),
   goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'), goStats: $('go-stats'),
-  goCats: $('go-cats'), pauseStats: $('pause-stats'), pauseTurn: $('pause-turn'),
+  goCats: $('go-cats'), goWeapons: $('go-weapons'), pauseStats: $('pause-stats'), pauseTurn: $('pause-turn'),
   goRecord: $('go-record'), recordText: $('record-text'), btnRecReset: $('btn-rec-reset'),
   btnRematch: $('btn-rematch'), goSameMap: $('go-same-map'),
   chkShake: $('chk-shake'),
@@ -1140,6 +1140,29 @@ function rosterHtml() {
   return html + '</div>';
 }
 
+/* «Любимое оружие» финального экрана — память арсенала (идея №63): топ-3
+   орудий по числу выстрелов ЗА ВСЕ матчи (счётчик catz-wstats в localStorage,
+   game.js: копится в tryFire/placeBeam при своих выстрелах). Иконка — та же
+   iconHTML, что у дока (прецедент: ячейки дока/подсказка); имя — из ТЕКУЩЕЙ
+   таблицы WEAPONS (индексы внутри партии согласованы — таблица хоста едет
+   гостю в wp; между партиями с разными таблицами допустимый шум, см. game.js).
+   Нулевые пропуски; блок пуст ('') — если выстрелов ещё не было (приём
+   секрета/MVP: нулевая строка не анонсировала бы). Имена экранируются */
+function favoriteWeaponsHtml() {
+  const arr = wstatsLoad();
+  const idx = [];
+  for (let i = 0; i < arr.length; i++) if (arr[i] > 0 && WEAPONS[i]) idx.push(i);
+  if (!idx.length) return '';
+  idx.sort((a, b) => arr[b] - arr[a]); // по убыванию; ничьи — по индексу (сортировка устойчива)
+  let html = '<div class="roster-team"><div class="roster-head">🎖️ Любимое оружие — за все матчи</div>';
+  for (let k = 0; k < idx.length && k < 3; k++) {
+    const i = idx[k], w = WEAPONS[i];
+    html += '<div class="roster-row fav-row">' + iconHTML(w, 'ic') + ' ' + escAttr(w.name) +
+      ' — <span class="rb">×' + arr[i] + '</span></div>';
+  }
+  return html + '</div>';
+}
+
 game.onOver = winner => {
   els.goTitle.textContent = '🏆 Победили ' + TEAM_NAMES[winner] + '!';
   els.goSub.textContent = winner === 0
@@ -1180,6 +1203,11 @@ game.onOver = winner => {
   const roster = rosterHtml();
   els.goCats.innerHTML = roster;
   els.goCats.classList.toggle('hidden', !roster);
+  // память арсенала: любимое оружие за все матчи (топ-3; блок скрыт, если
+  // выстрелов ещё не было — приём секрета/MVP)
+  const fav = favoriteWeaponsHtml();
+  els.goWeapons.innerHTML = fav;
+  els.goWeapons.classList.toggle('hidden', !fav);
   // личный рекорд серии: обновляем и показываем на финальном экране
   const recWin = recordMatchResult(winner);
   els.goRecord.textContent = recWin === null ? '' :

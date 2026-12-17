@@ -622,6 +622,9 @@ body.compact .status { margin-top: 8px; font-size: 12px; min-height: 16px; }
 body.compact #room-code { font-size: 38px; letter-spacing: 8px; padding: 6px 0 2px 8px; }
 body.compact .go-stats { font-size: 12px; line-height: 1.55; margin-bottom: 8px; }
 body.compact .go-cats { margin-bottom: 8px; }
+body.compact .go-weapons { margin-bottom: 8px; }
+body.compact .fav-row .ic { font-size: 13px; }
+body.compact .fav-row img.ic { width: 13px; height: 13px; }
 body.compact .roster-grid { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 6px; }
 body.compact .roster-team { padding: 6px 9px 7px; }
 body.compact .roster-head { font-size: 10.5px; margin-bottom: 3px; }
@@ -1015,6 +1018,16 @@ body.compact .pause-turn { margin: 0 0 7px; font-size: 12.5px; }
   font-weight: 700;
   text-shadow: 0 0 8px rgba(255, 200, 90, .35);
 }
+
+/* ---------- «Любимое оружие» финального экрана (память арсенала, идея №63) ----------
+   Карточка в духе .roster-team (те же классы — compact-варианты уже есть):
+   топ-3 орудий по выстрелам за все матчи (catz-wstats). Иконка — та же
+   iconHTML, что у дока: эмодзи-символ (.ic) или картинка (img.ic) — размеры
+   чуть меньше доковых, строка не выше обычной .roster-row */
+.go-weapons { margin-bottom: 14px; }
+.fav-row .ic { font-size: 15px; line-height: 1; }
+.fav-row img.ic { width: 15px; height: 15px; vertical-align: -2px; }
+.fav-row .rb { color: #ffd479; font-weight: 600; } /* счётчик «×N» — золотом, как рекорд */
 
 /* ---------- серия матчей (рекорд побед/поражений) ---------- */
 .record-line {
