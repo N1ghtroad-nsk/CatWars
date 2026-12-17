@@ -294,18 +294,41 @@ function arsenalAmmo(key) {
    оружие» на финальном экране (main.js, топ-3). ПРОТОКОЛ НЕ ТРОНУТ: счётчик
    только локальный, в снапшоты/события не идёт */
 const WSTATS_KEY = 'catz-wstats';
+/* Маркер формата сохранённого массива + снимок СТАРОГО порядка таблицы:
+   разовая миграция (версия 1.0.52 — двустволка переехала к пулемёту, индексы
+   сдвинулись). Старая запись — голый массив по индексам СТАРОЙ таблицы; без
+   миграции счётчики показывали бы чужое оружие. wstatsLoad при отсутствии
+   маркера перекладывает счётчики по key (в памяти), wstatsBump пишет массив
+   УЖЕ в новом порядке и ставит маркер '2' (повторного перекладывания нет).
+   Снимок порядка живёт вечно — он нужен для записей, созданных до миграции */
+const WSTATS_V_KEY = 'catz-wstats-v';
+const WSTATS_OLD_KEYS = ['bazooka', 'fishgun', 'fish', 'yarn', 'milk', 'rock', 'pot', 'mouse', 'mint', 'mine', 'mg', 'air', 'cluster', 'valerian', 'balloon', 'beam', 'pointer', 'cuke', 'lava', 'bug', 'zap', 'blackhole', 'teleport', 'meteor', 'nest', 'spring', 'soap', 'boomerang', 'swap', 'snow', 'dynamite', 'arty', 'railgun', 'molotov', 'flamer', 'shotgun'];
 
 /* чтение массива счётчиков: выравнивание по длине ТЕКУЩЕЙ таблицы (оружие
    могло добавиться новой версией — хвост дополняется нулями; укоротившаяся
    таблица обрезает хвост) и санитайзер (не число/отрицательное/NaN → 0).
-   Битый JSON или не массив — все нули (молчаливый сброс, как у рекорда) */
+   Битый JSON или не массив — все нули (молчаливый сброс, как у рекорда).
+   Без маркера WSTATS_V_KEY массив считается в порядке СТАРОЙ таблицы
+   (снимок WSTATS_OLD_KEYS): счётчики перекладываются по key, оружие, выпавшее
+   из новой таблицы, отбрасывается; перекладка — только в памяти, запись
+   переписывает wstatsBump вместе с маркером */
 function wstatsLoad() {
   const out = new Array(WEAPONS.length).fill(0);
   try {
     const a = JSON.parse(localStorage.getItem(WSTATS_KEY));
-    if (Array.isArray(a))
-      for (let i = 0; i < out.length && i < a.length; i++)
-        if (typeof a[i] === 'number' && isFinite(a[i]) && a[i] > 0) out[i] = Math.floor(a[i]);
+    if (Array.isArray(a)) {
+      const migrated = localStorage.getItem(WSTATS_V_KEY) === '2';
+      for (let i = 0; i < a.length; i++) {
+        if (typeof a[i] !== 'number' || !isFinite(a[i]) || a[i] <= 0) continue;
+        if (migrated) {
+          if (i < out.length) out[i] = Math.floor(a[i]);
+        } else {
+          const k = WSTATS_OLD_KEYS[i];
+          const wi = k === undefined ? -1 : WEAPONS.findIndex(w => w.key === k);
+          if (wi >= 0) out[wi] += Math.floor(a[i]);
+        }
+      }
+    }
   } catch (e) {}
   return out;
 }
@@ -313,12 +336,17 @@ function wstatsLoad() {
 /* записать один выстрел по индексу оружия wi (прочитать → инкремент →
    записать): выстрелы редки (секунды между ними), парс массива из десятков
    чисел ничтожен; приватный режим (setItem бросает) — молча пропускаем,
-   счётчик не роняет бой (прецедент: catz-name/catz-mute) */
+   счётчик не роняет бой (прецедент: catz-name/catz-mute). Запись всегда в
+   порядке ТЕКУЩЕЙ таблицы + маркер '2' (старая миграция завершается первой
+   записью) */
 function wstatsBump(wi) {
   if (!(wi >= 0) || wi >= WEAPONS.length) return;
   const arr = wstatsLoad();
   arr[wi]++;
-  try { localStorage.setItem(WSTATS_KEY, JSON.stringify(arr)); } catch (e) {}
+  try {
+    localStorage.setItem(WSTATS_KEY, JSON.stringify(arr));
+    localStorage.setItem(WSTATS_V_KEY, '2');
+  } catch (e) {}
 }
 
 /* Длина луча рейлгана: максимум — дальше полёта (cfg.dist), если же ray
@@ -3485,7 +3513,7 @@ class Game {
   /* Реванш. По умолчанию — новая карта (новый seed). sameMap («та же карта»):
      this.seed переживает конец матча (перекатывается только в startMatch),
      поэтому передаём его заново — генерация ландшафта детерминирована от
-     seed, клички котят тоже (rollNames от seed, см. improvements 1.0.24);
+     seed, клички котят тоже (rollNames от seed, см. DEVLOG.md, версия 1.0.24);
      гость получит карту тем же PNG-путём (sendStart везёт seed). Настройки
      боя (mapScale/cats/arsenal/turnTime) и так переживают реванш — opts не
      несут их. Флаг приходит от гостя в rematch-ask (same: 1). */

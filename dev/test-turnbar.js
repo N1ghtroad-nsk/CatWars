@@ -1,5 +1,5 @@
 /* Headless-проверка полосы убывания таймера хода в HUD
-   (идея бэклога improvements.md №20, версия 1.0.40):
+   (идея бэклога DEVLOG.md №20, версия 1.0.40):
    - index.html: полоса #turn-tbar с внутренним <i id="turn-tbarf"> в #turn-box;
    - style.css: #turn-tbar + #turn-tbar i + compact-вариант;
    - main.js: setTurnBar (ширина = timer/TURN_TIME в фазе aim, retreatT/RETREAT_T
