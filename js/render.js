@@ -1855,6 +1855,19 @@ Game.prototype.drawCatOverhead = function (ctx, c) {
   const frac = clamp(c.hp / 100, 0, 1);
   ctx.fillStyle = frac > 0.6 ? '#6fdc6f' : frac > 0.3 ? '#ffc95c' : '#ff6b6b';
   ctx.fillRect(x, topY, w * frac, h);
+  /* призрак полоски HP — белая полоса «до/после» урона (конвенция файтингов):
+     стоит на СТАРОМ значении ~HP_GHOST_HOLD с, потом ползёт к текущему hp
+     (_tickHpGhost в game.js). c.hpGhost — визуальное поле кота (как hurtT —
+     по сети НЕ едет: наблюдатель выводит его из падения hp в applySnapshot),
+     ПРОТОКОЛ НЕ ТРОНУТ. Лечение снапит призрак на новом значении — белой
+     полосы сверху нет. Мёртвых не рисуем (drawCats их пропускает). Порог
+     0.5 hp — субпиксельную полоску не дорисовываем */
+  const gh = c.hpGhost === undefined ? c.hp : c.hpGhost;
+  if (gh > c.hp + 0.5) {
+    const gfrac = clamp(gh / 100, 0, 1);
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.fillRect(x + w * frac, topY, w * (gfrac - frac), h);
+  }
   // маркер активного кота
   if (this.state === 'playing' && this.phase !== 'over' && this.turnTeam === c.team && this.turnIdx === c.idx) {
     const bob = Math.sin(this.time * 5) * 4;
