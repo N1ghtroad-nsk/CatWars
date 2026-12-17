@@ -24,6 +24,8 @@ Game.prototype.render = function () {
     this.drawOceanFront(ctx);
     this.drawFloodWater(ctx);
     this.drawBridge(ctx);
+    // метка точки сброса развозки НА ПОЛЕ — под котами: ящик ложится в кольцо
+    this.drawDropMarker(ctx);
     // скользкие слои мыла — под котами: коты ходят по плёнке
     for (const s of this.slips) this.drawSlipPatch(ctx, s);
     this.drawCats(ctx);
@@ -42,6 +44,7 @@ Game.prototype.render = function () {
   this.drawWindStreaks(ctx);
   this.drawHurtVignette(ctx);
   this.drawActiveCatArrow(ctx);
+  this.drawDropEdgeMark(ctx); // дротик у края: точка сброса развозки вне кадра
   ctx.restore();
   this.drawMinimap(); // отдельный канвас миникарты — вне трансформата основного
 };
@@ -685,6 +688,101 @@ Game.prototype.drawMinimap = function () {
   for (const pl of this.planes) {
     c.fillStyle = pl.kind === 'supply' ? MM_PLANE_SUPPLY_COL : MM_PLANE_BOMB_COL;
     c.fillRect(pl.x * kx - 2.5, pl.y * ky - 1, 5, 2);
+  }
+};
+
+/* Метка точки сброса развозки НА САМОМ ПОЛЕ (идея бэклога №54): миникартное
+   кольцо (248×72 на карту 5200 px) замечают не все, и ящик «приземляется
+   в другом углу» без предупреждения — пока самолёт В ПУТИ, в МИРЕ рисуется
+   пульсирующее золотое кольцо у x сброса на местном грунте. Тот же язык,
+   что у миникартного кольца: радиус + «дыхание» альфы от this.time
+   (детерминировано — одинакова у обеих сторон MP, на паузе замирает;
+   частота та же, что у MM_DROP_PULSE_HZ — кольца двух карт пульсируют
+   в такт). Источники x те же, что у миникарты: симулятор — pl.drops[pl.done],
+   наблюдатель — dropX из снапшота (поле есть с 1.0.28) — обе стороны рисуют,
+   ПРОТОКОЛ НЕ ТРОНУТ. y — местный грунт через groundY (на PNG-карте гостя
+   пиксельные данные есть — работает; ящик ложится на первый твёрдый пиксель
+   под самолётом, мосты/свесы входят честно); грунта нет (пролив/пропасть) —
+   ватерлиния OCEAN_Y (ящик тонет там же). Тёмная подложка делает кольцо
+   читаемым на любом фоне (яркое небо / тёмная пещера; прецедент: тёмная
+   обводка имён котов и бейджей). Отсечение по кадру камеры: за кадром
+   метка не рисуется. После сброса кольцо исчезает (падающий ящик уже
+   виден), бомбардировщику метка не нужна (kind не 'supply' / dropX −1).
+   Вызывается из render() в world-транслейте ПОСЛЕ drawBridge и ДО котов. */
+const DROP_MARK_R = 11;          // радиус(world) золотого кольца метки, px
+const DROP_MARK_PULSE_HZ = 1.1;  // «дыхание», Гц — та же конвенция, что MM_DROP_PULSE_HZ
+
+Game.prototype.drawDropMarker = function (ctx) {
+  if (this.state !== 'playing') return;
+  for (const pl of this.planes) {
+    if (pl.kind !== 'supply') continue;
+    const dx = (pl.drops && pl.done < pl.drops.length) ? pl.drops[pl.done] : pl.dropX;
+    if (dx === undefined || dx === null || dx < 0) continue;
+    if (dx < this.cam.x - 60 || dx > this.cam.x + VIEW_W + 60) continue; // за кадром
+    const gyRaw = this.terrain ? this.terrain.groundY(dx, pl.y, WORLD_H - pl.y) : null;
+    const gy = gyRaw === null || gyRaw === undefined ? OCEAN_Y : gyRaw;
+    ctx.save();
+    ctx.globalAlpha = 0.65 + 0.35 * Math.sin(this.time * TAU * DROP_MARK_PULSE_HZ);
+    /* Тёмная подложка: золото на ярком небе и на тёмной пещере — оба фона
+       требуют контраста (один штрих шире золотого, тот же центр) */
+    ctx.strokeStyle = 'rgba(18,12,10,0.55)';
+    ctx.lineWidth = 5.5;
+    ctx.beginPath(); ctx.arc(dx, gy, DROP_MARK_R, 0, TAU); ctx.stroke();
+    ctx.strokeStyle = MM_CRATE_COL;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.arc(dx, gy, DROP_MARK_R, 0, TAU); ctx.stroke();
+    ctx.fillStyle = MM_CRATE_COL;
+    ctx.beginPath(); ctx.arc(dx, gy, 2.5, 0, TAU); ctx.fill();
+    ctx.restore();
+  }
+};
+
+/* Дротик у края экрана — комплемент мирового кольца (идея №54): во время полёта
+   развозки камера ведёт самолёт ВЫСОКО в небе, а грунт с мировым кольцом почти
+   всегда НИЖЕ кадра (замер: поверхность выше 720 px — лишь ~0.7% сухих
+   колонок), да и точка сброса часто впереди самолёта по горизонтали — кольцо
+   на грунте невидимо. По конвенции drawActiveCatArrow: точка В кадре — дротика
+   нет (его мировое кольцо видно); иначе — золотой дротик (цвет ящиков, не команды)
+   у края с тем же отступом OFF_ARROW_M, направление — из центра кадра в точку,
+   «дыхание» — scale от this.time на ЧАСТОТЕ МИРОВОГО КОЛЬЦА (DROP_MARK_PULSE_HZ —
+   метки пульсируют в такт; фаза детерминирована, обе стороны MP синхронны,
+   на паузе замирает). Источники dx/gy те же, что у кольца (симулятор —
+   pl.drops[pl.done], наблюдатель — dropX снапшота); ПРОТОКОЛ НЕ ТРОНУТ.
+   Вызывается из render() в экранном пространстве после drawActiveCatArrow. */
+Game.prototype.drawDropEdgeMark = function (ctx) {
+  if (this.state !== 'playing') return;
+  for (const pl of this.planes) {
+    if (pl.kind !== 'supply') continue;
+    const dx = (pl.drops && pl.done < pl.drops.length) ? pl.drops[pl.done] : pl.dropX;
+    if (dx === undefined || dx === null || dx < 0) continue;
+    const gyRaw = this.terrain ? this.terrain.groundY(dx, pl.y, WORLD_H - pl.y) : null;
+    const gy = gyRaw === null || gyRaw === undefined ? OCEAN_Y : gyRaw;
+    /* экранная позиция точки — тем же трансформатом, что и мир (cam + тряска) */
+    const sx = dx - this.cam.x + (this.shakeX || 0);
+    const sy = gy - this.cam.y + (this.shakeY || 0);
+    if (sx >= 0 && sx <= VIEW_W && sy >= 0 && sy <= VIEW_H) continue; // точка в кадре — видно мировое кольцо
+    const px = clamp(sx, OFF_ARROW_M, VIEW_W - OFF_ARROW_M);
+    const py = clamp(sy, OFF_ARROW_M, VIEW_H - OFF_ARROW_M);
+    const ang = Math.atan2(sy - VIEW_H / 2, sx - VIEW_W / 2);
+    const s = 1 + 0.09 * Math.sin(this.time * TAU * DROP_MARK_PULSE_HZ);
+    ctx.save();
+    ctx.translate(px, py);
+    ctx.rotate(ang);
+    ctx.scale(s, s);
+    /* дротик, направленный локально в +x (та же фигура, что у drawActiveCatArrow) */
+    ctx.beginPath();
+    ctx.moveTo(14, 0);
+    ctx.lineTo(-9, -10);
+    ctx.lineTo(-4, 0);
+    ctx.lineTo(-9, 10);
+    ctx.closePath();
+    ctx.fillStyle = MM_CRATE_COL;   // золото ящиков — НЕ цвет команды (это не «свой/чужой»)
+    ctx.fill();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(18,12,10,0.78)';
+    ctx.stroke();
+    ctx.restore();
   }
 };
 
