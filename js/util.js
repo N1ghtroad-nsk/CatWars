@@ -7,7 +7,7 @@
  * при несовпадении обеим сторонам «обновите версию» и бой не начинается
  * (проверка — Net.verOk в net.js). ИНКРЕМЕНТИРОВАТЬ ПЕРЕД КАЖДЫМ КОММИТОМ
  * (патч-разряд +1: 1.0.0 → 1.0.1 — см. AGENTS.md) */
-const GAME_VERSION = '1.0.38';
+const GAME_VERSION = '1.0.39';
 
 const TAU = Math.PI * 2;
 const clamp = (v, a, b) => (v < a ? a : v > b ? b : v);
@@ -375,6 +375,34 @@ const Sfx = {
     o.frequency.setValueAtTime(720 + 640 * k, t0);
     this._env(o, t0, 0.004, 0.07, 0.06);
     o.start(t0); o.stop(t0 + 0.1);
+  },
+
+  /* Тик последних секунд хода: короткий тихий «деревянный» щелчок — тише
+     писка мины, одно тиканье на смену целой секунды (сторож _updateTimerTick
+     в game.js, идея №49; №11 — тик + краснение числа, но краснение уже живёт
+     в HUD: класс .urgent у #turn-timer при ≤10 с). n — остаток секунд: тон
+     чуть ползёт вверх к последней секунде (нарастание, прецедент mineTick).
+     Двухслойный, как у mgShot: шумовой щелчок через полосовой + мягкий
+     треугольник. Разовый: проходит голосовой бюджет oneShot; на паузе
+     update заморожен — тиков нет (конвенция) */
+  tick(n) {
+    if (!this.ensure(true) || this.muted) return;
+    const t0 = this.ctx.currentTime;
+    const k = clamp(1 - (n || 3) / 6, 0, 1); // 5 с — низко, 1 с — высоко
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noise();
+    src.playbackRate.value = rand(0.95, 1.05);
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass'; f.frequency.value = 1600 + 350 * k; f.Q.value = 1.2;
+    src.connect(f);
+    this._env(f, t0, 0.002, 0.04, 0.045);
+    src.start(t0); src.stop(t0 + 0.06);
+    const o = this.ctx.createOscillator();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(560 + 200 * k, t0);
+    o.frequency.exponentialRampToValueAtTime(420 + 140 * k, t0 + 0.045);
+    this._env(o, t0, 0.003, 0.045, 0.055);
+    o.start(t0); o.stop(t0 + 0.09);
   },
 
   /* Шипение: «цссс» — шум через полосовой фильтр (яркий «с»), с лёгким
