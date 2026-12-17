@@ -333,6 +333,11 @@ body.compact .tc-jump { width: 54px; height: 54px; font-size: 22px; }
 #turn-timer { font-size: 22px; font-weight: 800; color: #ffd479; }
 #turn-timer.urgent { color: #ff6b6b; animation: pulse .6s infinite alternate; }
 @keyframes pulse { from { opacity: 1; } to { opacity: .45; } }
+/* полоса убывания времени хода (идея №20): тон — золотой, как число таймера,
+   и НЕ краснеет (контраст с .urgent сделан намеренно); без CSS-transition —
+   ширину пишет setTurnBar каждый кадр, переход только смазал бы гонку */
+#turn-tbar { height: 5px; margin-top: 4px; background: #3a4361; border-radius: 3px; overflow: hidden; }
+#turn-tbar i { display: block; height: 100%; width: 100%; background: #ffd479; border-radius: 3px; }
 
 #hud-bottom {
   position: absolute; bottom: 12px; left: 0; right: 0;
@@ -533,6 +538,7 @@ body.compact #turn-box { padding: 4px 12px; border-radius: 9px; }
 body.compact #wind-box { font-size: 11px; }
 body.compact #turn-name { font-size: 12px; }
 body.compact #turn-timer { font-size: 17px; }
+body.compact #turn-tbar { height: 3px; margin-top: 3px; }
 body.compact #hud-bottom { bottom: 6px; gap: 8px; }
 body.compact #hud-bottom .btn.small { padding: 5px 9px; font-size: 12px; }
 body.compact #wdock { right: 6px; gap: 5px; }

@@ -26,6 +26,10 @@
         <div id="wind-box"><span id="wind-label">Ветер</span> <span id="wind-arrow">→</span> <span id="wind-val">0.0</span></div>
         <div id="turn-name">—</div>
         <div id="turn-timer">20</div>
+        <!-- полоса убывания времени хода (идея бэклога №20): ширина = остаток
+             таймера от FULL к 0, пишет setTurnBar (main.js) КАЖДЫЙ кадр; в фазах
+             без живого отсчёта (полёт без отхода, развозка, указка) скрыта -->
+        <div id="turn-tbar" title="Остаток времени хода"><i id="turn-tbarf"></i></div>
       </div>
       <div class="team-panel right" id="panel1">
         <div class="team-name" id="name1">🔵 Команда</div>

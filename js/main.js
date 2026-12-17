@@ -15,6 +15,7 @@ const els = {
   thp0: $('thp0'), thp1: $('thp1'), thp0f: $('thp0f'), thp1f: $('thp1f'),
   windArrow: $('wind-arrow'), windVal: $('wind-val'),
   turnName: $('turn-name'), turnTimer: $('turn-timer'),
+  turnTbar: $('turn-tbar'), turnTbarf: $('turn-tbarf'),
   btnSkip: $('btn-skip'), btnMute: $('btn-mute'),
   toast: $('toast'),
   inpName: $('inp-name'), inpCode: $('inp-code'), inpServer: $('inp-server'),
@@ -789,8 +790,37 @@ function setTeamHpBar(t, sum) {
   fill.className = pct <= 0.3 ? 'low' : pct <= 0.6 ? 'mid' : '';
   box.title = 'HP отряда: ' + Math.round(sum) + ' / ' + max;
 }
+/* Полоса убывания времени хода под строкой хода (идея бэклога №20):
+   glance-ощущение «сколько осталось хода» — число (#turn-timer) показывает
+   секунды, полоса — дробную долю отсчёта, полная в начале хода и тающая к 0.
+   ПОЛОСА СЛЕДУЕТ ЗА ЧИСЛОМ: в фазе aim ширина = timer / TURN_TIME; в окне
+   отхода (flight + retreatT > 0) число показывает обратный отсчёт отхода —
+   полоса показывает retreatT / RETREAT_T (окно отхода — тоже живой отсчёт;
+   статичная полоса замороженного таймера в полёте была бы мёртвым грузом).
+   В остальных фазах (полёт без отхода, развозка, указка) число — «—»,
+   полоса скрыта (отсчёта нет). Обновляется КАЖДЫЙ кадр прямой записью
+   style.width — ВЫЗОВ ДО sig-проверки updateHUD: в сигнатуре только целые
+   секунды (Math.ceil), дробная часть их не меняет, и при совпавшей сигнатуре
+   updateHUD выходит рано — полоса обязана обновиться до этого выхода.
+   НЕ краснеет — контраст с .urgent-числом намеренный: тревогу выражает
+   число, полоса лишь информирует (золотая, как число). На паузе update
+   заморожен — полоса замирает (конвенция «Атмосфера 5»). MP: обе стороны рисуют из
+   своего таймера (симулятор — дробями, наблюдатель — целыми секундами tl
+   снапшота, полоса шагает раз в секунду — деградация мягкая); ПРОТОКОЛ НЕ
+   ТРОНУТ. DOM-local */
+function setTurnBar() {
+  const show = game.state === 'playing' &&
+    (game.phase === 'aim' || (game.phase === 'flight' && game.retreatT > 0));
+  els.turnTbar.classList.toggle('hidden', !show);
+  if (!show) return;
+  const frac = game.phase === 'aim'
+    ? clamp(game.timer / TURN_TIME, 0, 1)
+    : clamp(game.retreatT / RETREAT_T, 0, 1);
+  els.turnTbarf.style.width = (frac * 100).toFixed(1) + '%';
+}
 function updateHUD() {
   if (!game.terrain) return;
+  setTurnBar(); // полоса отсчёта — каждый кадр, до sig-проверки (см. выше)
   /* «Золотой след»: команда подобрала золотой ящик (заряды секрета > 0) —
      отметка в localStorage для мерцания заголовка в меню («Золотой след»
      выше по коду). «Своя» команда — как у счёта рекорда: гостю принадлежит
