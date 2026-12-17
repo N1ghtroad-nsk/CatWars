@@ -8,7 +8,9 @@
    - дедуп: один тост на команду за матч (флаг _lastCatDone + _deathSeen):
      добивание павшего и повторное событие die тостов не дают;
    - ноль живых — тоста нет (матч заканчивается, checkWipe/endMatch);
-   - первая смерть (живых ≥ 2) — тишина; тостятся ОБЕ команды (хот-сит);
+   - первая смерть (живых ≥ 2) — тишина про «последнего кота» (с 1.0.48 на
+     первом падении матча тостится «первая кровь» — журнал чистится в
+     сценариях); тостятся ОБЕ команды (хот-сит);
    - сброс флага в новой партии (startMatch) — тост снова возможен;
    - ПРОТОКОЛ НЕ ТРОНУТ: событие die уже несёт team/idx — новых полей нет,
      старый формат события (без поля причины c) наблюдатель переваривает;
@@ -165,15 +167,18 @@ const resetLog = () => get(`resetLog()`);
 const step = (g, n) => { for (let i = 0; i < n; i++) g.update(1 / 60); };
 const LAST = '🐾 Последний кот отряда: ';
 
-/* S1: смерть в damageCat — первая (живых ≥ 2) молчит, вторая (остался
+/* S1: смерть в damageCat — первая (живых ≥ 2) молчит про «последнего кота»
+   (первая кровь матча тостится — 1.0.48; журнал чистим), вторая (остался
    ОДИН) тостит РОВНО ОДИН раз с именем выжившего + Sfx.lead; третья
    (ноль живых) — тишина (матч закончится через checkWipe/endMatch) */
 {
   resetLog();
   const g = get(`mkGame({})`);
   const cat = i => g.cats[i];
-  g.damageCat(cat(0), 999, 1, 'boom'); // 3 → 2 живых
-  t('S1: первая смерть (живых ≥ 2) — тишина', toasts().length === 0 && leadCount() === 0);
+  g.damageCat(cat(0), 999, 1, 'boom'); // 3 → 2 живых (первая кровь матча — 1.0.48)
+  t('S1: первая смерть (живых ≥ 2) — тоста «последний кот» нет',
+    !toasts().some(m => m.startsWith(LAST)));
+  resetLog(); // первая кровь засчитана — сценарий «последнего кота» с чистого журнала
   g.damageCat(cat(1), 999, 1, 'boom'); // 2 → 1 живой
   t('S1b: остался ОДИН кот — тост РОВНО ОДИН с именем выжившего (Кот0.2)',
     toasts().length === 1 && toasts()[0] === LAST + 'Кот0.2!');
@@ -190,7 +195,8 @@ const LAST = '🐾 Последний кот отряда: ';
 {
   resetLog();
   const g = get(`mkGame({})`);
-  g.damageCat(g.cats[1], 999, 1, 'boom'); // Кот0.1 — 3 → 2 живых (тишина)
+  g.damageCat(g.cats[1], 999, 1, 'boom'); // Кот0.1 — 3 → 2 живых (первая кровь — 1.0.48)
+  resetLog(); // журнал чистим — сценарий «последнего кота»
   g.cats[2].y = get(`WORLD_H`) + 100;     // Кот0.2 — за карту
   step(g, 2);
   t('S2: падение за карту до последнего кота — тост с именем выжившего (Кот0.0)',
@@ -203,7 +209,8 @@ const LAST = '🐾 Последний кот отряда: ';
 {
   resetLog();
   const g = get(`mkGame({})`);
-  g.damageCat(g.cats[1], 999, 1, 'boom'); // 3 → 2 живых
+  g.damageCat(g.cats[1], 999, 1, 'boom'); // 3 → 2 живых (первая кровь — 1.0.48)
+  resetLog(); // журнал чистим — сценарий «последнего кота»
   const xx = g.cats[2].x;
   g._inWater = (x, y) => x === xx;        // вода только под Кот0.2
   step(g, 2);
@@ -220,17 +227,21 @@ const LAST = '🐾 Последний кот отряда: ';
   resetLog();
   const g1 = get(`mkGame({ mode: 'host' })`);
   const g2 = get(`mkGame({ mode: 'guest' })`);
-  g1.damageCat(g1.cats[0], 999, 1, 'boom');
+  g1.damageCat(g1.cats[0], 999, 1, 'boom'); // первая кровь матча (1.0.48)
+  resetLog(); // журнал чистим — сценарий «последнего кота»
   g1.damageCat(g1.cats[1], 999, 1, 'boom');
   t('S4: симулятор тостит сам (хост — смерть своего кота до последнего)',
     toasts().length === 1 && toasts()[0] === LAST + 'Кот0.2!');
   resetLog();
   const s = JSON.parse(JSON.stringify(g1.buildSnapshot()));
   g2.applySnapshot(s);
+  /* наблюдатель переигрывает ОБА события die: первая кровь (1.0.48) +
+     последний кот — два тоста и два акцента */
   t('S4b: наблюдатель строит тост из события die (то же имя выжившего)',
-    toasts().length === 1 && toasts()[0] === LAST + 'Кот0.2!' && leadCount() === 1);
+    toasts().filter(m => m.startsWith(LAST)).length === 1 &&
+    toasts().find(m => m.startsWith(LAST)) === LAST + 'Кот0.2!' && leadCount() === 2);
   t('S4c: повторное применение того же снапшота — тишина (_deathSeen)',
-    (() => { g2.applySnapshot(JSON.parse(JSON.stringify(s))); return toasts().length === 1; })());
+    (() => { g2.applySnapshot(JSON.parse(JSON.stringify(s))); return toasts().filter(m => m.startsWith(LAST)).length === 1; })());
   t('S4d: сетевых сообщений тост не породил (протокол не тронут)', sent().length === 0);
 }
 
@@ -248,7 +259,8 @@ const LAST = '🐾 Последний кот отряда: ';
   let err = null;
   try { g2.applySnapshot(s); } catch (e) { err = e; }
   t('S5: старый формат события die (без c) — без падений, тост тот же',
-    err === null && toasts().length === 1 && toasts()[0] === LAST + 'Кот0.2!');
+    err === null && toasts().filter(m => m.startsWith(LAST)).length === 1 &&
+    toasts().find(m => m.startsWith(LAST)) === LAST + 'Кот0.2!');
   if (err) console.log('      ' + (err.stack || err.message));
 }
 
@@ -256,7 +268,8 @@ const LAST = '🐾 Последний кот отряда: ';
 {
   resetLog();
   const g = get(`mkGame({})`);
-  g.damageCat(g.cats[3], 999, 0, 'boom');
+  g.damageCat(g.cats[3], 999, 0, 'boom'); // первое падение матча — 🔵 Дворовые (1.0.48)
+  resetLog(); // журнал чистим — сценарий «последнего кота»
   g.damageCat(g.cats[4], 999, 0, 'boom');
   t('S6: команда 1 (хот-сит) — тост с именем её выжившего (Кот1.2)',
     toasts().length === 1 && toasts()[0] === LAST + 'Кот1.2!');
@@ -283,8 +296,11 @@ const LAST = '🐾 Последний кот отряда: ';
     g2.damageCat(g2.cats.find(c => c.team === 0 && c.alive), 999, 1, 'boom');
   }
   const nm = g2.cats.find(c => c.team === 0 && c.alive).name;
+  /* в новой партии срабатывают ОБА тоста chokepoint'а: первая кровь
+     (первое падение, 1.0.48) и последний кот (добивание до одного) */
   t('S7c: в новой партии тост снова срабатывает (имя выжившего новое)',
-    toasts().length === 1 && toasts()[0] === LAST + nm + '!');
+    toasts().filter(m => m.startsWith(LAST)).length === 1 &&
+    toasts().find(m => m.startsWith(LAST)) === LAST + nm + '!');
 }
 
 /* Смоук A: реальный матч (startMatch, turnTime 10, бот) + 620 кадров —
@@ -319,8 +335,10 @@ const LAST = '🐾 Последний кот отряда: ';
     g.damageCat(g.cats[4], 999, 0, 'boom');
     g.damageCat(g.cats[5], 999, 0, 'boom'); // отряд команды 1 уничтожен
   } catch (e) { err = e; }
-  t('Смоук B1: уничтожение отряда — тост РОВНО ОДИН (Кот1.2 — выживший до третьего удара)',
-    err === null && toasts().length === 1 && toasts()[0] === LAST + 'Кот1.2!');
+  t('Смоук B1: уничтожение отряда — тост «последний кот» РОВНО ОДИН (Кот1.2 — выживший до третьего удара); первая кровь (1.0.48) тоже сработала ровно раз',
+    err === null && toasts().filter(m => m.startsWith(LAST)).length === 1 &&
+    toasts().find(m => m.startsWith(LAST)) === LAST + 'Кот1.2!' &&
+    toasts().filter(m => m.startsWith('🩸')).length === 1);
   try { step(g, 150); } catch (e) { err = e; }
   t('Смоук B2: pendingOver → endMatch (state over) через 150 кадров, без исключений',
     err === null && g.state === 'over');
