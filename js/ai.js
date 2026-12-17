@@ -22,18 +22,75 @@ function aiWeightedPick(items, wts) {
 const AI_RETREAT_MIN = 220;
 const AI_RETREAT_MAX = 380;
 
+/* Ловушка мимика (идея бэклога №32): ящик развозки — ловушка для котов
+   (MIMIC_CHANCE 0.24, зуб под крышкой виден игроку). Бот НЕ гоняется за
+   мимиком как за призом (_aiCrate его пропускает — укус стоил бы 25 hp),
+   но приземлившийся мимик РЯДОМ с врагом — возможность: подорвать ящик
+   выстрелом издалека, содержимое детонирует НА МЕСТЕ ящика (crateBoom) и
+   бьёт по врагу. Содержимое скрыто — подальше держим ВСЕХ своих: самый
+   большой взрыв в пуле ящиков — динамит 120, самый большой радиус поля —
+   мята 240 (чёрная дыра 200), поэтому своя сторона не ближе AI_MIMIC_SAFE */
+const AI_MIMIC_R = 120;             // «рядом с врагом»: жертва в этом радиусе от ящика
+const AI_MIMIC_SAFE = 300;          // бот и его коты не ближе этого радиуса к ящику
+const AI_MIMIC_HIT_D = 80;          // достижимость: лучшее сближение хуже — трата патронов (помеха)
+const AI_MIMIC_TRAP_CHANCE = 0.65;  // бот не робот — иногда упускает возможность
+
 Object.assign(Game.prototype, {
   /* ящик, за которым ИИ пойдёт: ближайший приземлившийся, который не
      «мёртвый» — бот уже упирался в воду/обрыв по его пути (aiDeadCrates),
-     чтобы не тратить ходы на недостижимые бонусы */
+     чтобы не тратить ходы на недостижимые бонусы. Мимик НЕ приз, а ловушка
+     (укус 25): за мимиком не ходим — вместо этого может быть подорван
+     выстрелом издалека, если рядом враг (_aiMimicTrap) */
   _aiCrate(me) {
     let best = null, bd = 1e9;
     for (const c of this.crates) {
-      if (!c.landed || this.aiDeadCrates.some(dx => Math.abs(dx - c.x) < 40)) continue;
+      if (!c.landed || c.mimic || this.aiDeadCrates.some(dx => Math.abs(dx - c.x) < 40)) continue;
       const d = Math.abs(c.x - me.x);
       if (d < bd) { bd = d; best = c; }
     }
     return best;
+  },
+
+  /* мимик РЯДОМ с врагом — подорвать ящик выстрелом издалека: содержимое
+     детонирует НА МЕСТЕ ящика (crateBoom), враг в AI_MIMIC_R получает
+     сполна. Пул — баллистика, взрывающаяся при ударе (w.ai, radius > 0,
+     без отскока/раннера/молнии/авиаудара — ящик они не наводят): прямое
+     попадание детонирует ящик, промах рядом — цепная детонация взрывом
+     снаряда (radius + 16). Своя сторона (бот и его коты) держится дальше
+     AI_MIMIC_SAFE — содержимое скрыто, поля тянут к центру на 200–240.
+     null — возможности нет (условия не складываются или выстрел недостижим) */
+  _aiMimicTrap(me) {
+    if (Math.random() >= AI_MIMIC_TRAP_CHANCE) return null;
+    let trap = null, bestD = 1e9;
+    for (const cr of this.crates) {
+      if (!cr.landed || !cr.mimic) continue;
+      if (dist(me.x, me.y, cr.x, cr.y) < AI_MIMIC_SAFE) continue; // бот близко — подорвётся сам
+      let ownNear = false, foeNear = false;
+      for (const c of this.cats) {
+        if (!c.alive || c === me) continue;
+        const d = dist(c.x, c.y, cr.x, cr.y);
+        if (c.team === me.team) { if (d < AI_MIMIC_SAFE) { ownNear = true; break; } }
+        else if (d <= AI_MIMIC_R) foeNear = true;
+      }
+      if (ownNear || !foeNear) continue; // свои в зоне взрыва или жертвы нет
+      for (let i = 0; i < WEAPONS.length; i++) {
+        const w = WEAPONS[i];
+        if (!w.ai || i === MILK_WI || !(me.ammo[i] > 0)) continue;
+        if (w.zap || w.plane || w.lava || w.runner) continue; // ящик не наводится / сбежит
+        if (!(w.radius > 0) || w.bounce > 0) continue;        // взрывом при ударе, без отскока
+        for (let angDeg = -176; angDeg <= -6; angDeg += 4) {
+          for (let pw = 22; pw <= 100; pw += 8) {
+            const d = this.simShotDistance(me, cr, angDeg * Math.PI / 180, pw, w);
+            if (d < bestD) { bestD = d; trap = { cr, wi: i, a: angDeg, p: pw, d }; }
+            if (bestD < 8) break; // точное попадание — лучше не бывает
+          }
+          if (bestD < 8) break;
+        }
+      }
+      if (bestD < 8) break; // этот ящик уже взят с точностью — остальные не нужны
+    }
+    if (!trap || bestD >= AI_MIMIC_HIT_D) return null; // помеха/недостижим — трата патронов
+    return trap;
   },
 
   /* враг у кромки: обрыв или вода рядом — откидка сместит его вниз или в море.
@@ -169,6 +226,21 @@ Object.assign(Game.prototype, {
   aiShoot() {
     const me = this.activeCat();
     if (!me || !me.alive) return;
+    /* тактическая ловушка (идея №32): приземлившийся мимик РЯДОМ с врагом —
+       подрываем ящик выстрелом издалека: содержимое бьёт по врагу НА МЕСТЕ
+       ящика, а бот и его коты держатся дальше AI_MIMIC_SAFE. Обычный выстрел
+       подождёт (ловушка выгоднее: враг получает урон, не отвечая). Нет
+       возможности — обычная схема ниже (цель → ситуативные ветки → пул) */
+    const trap = this._aiMimicTrap(me);
+    if (trap) {
+      this.aiDir = 0; this.aiJump = false; // стреляем на месте
+      this.aiLastW = trap.wi;
+      const noise = trap.d < 70 ? 2.5 : 6; // та же модель точности, что у выстрела по коту
+      const a = (trap.a + rand(-noise, noise)) * Math.PI / 180;
+      const pw = clamp(trap.p + rand(-6, 6), 15, 100);
+      if (this.tryFire(1, a, pw, trap.wi)) this._aiRetreat(me, trap.cr.x);
+      return;
+    }
     /* цель на ход: закоммичена в aiPlanTurn (бот не метается между выстрелами);
        если она погибла (или хода не было) — выбираем заново по той же оценке */
     let target = this.aiTarget;
