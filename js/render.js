@@ -49,6 +49,7 @@ Game.prototype.render = function () {
   this.drawHurtVignette(ctx);
   this.drawActiveCatArrow(ctx);
   this.drawDropEdgeMark(ctx); // дротик у края: точка сброса развозки вне кадра
+  this.drawCrateEdgeMark(ctx); // дротик у края: приземлившийся ящик вне кадра
   ctx.restore();
   this.drawMinimap(); // отдельный канвас миникарты — вне трансформата основного
 };
@@ -788,6 +789,67 @@ Game.prototype.drawDropEdgeMark = function (ctx) {
     ctx.stroke();
     ctx.restore();
   }
+};
+
+/* Дротик у края экрана к ПРИЗЕМЛИВШЕМУСЯ ящику (идея №67): миникарта (1.0.20)
+   показывает золотую точку ящика, а поле — только когда ящик в кадре: на карте
+   5200 px ящик на другом конце острова в фазе прицела легко пропустить, а
+   камера в это время держит кота/снаряд/воронку. По конвенции дротиков
+   (drawActiveCatArrow 1.0.27, drawDropEdgeMark 1.0.41): ящик В кадре — дротика
+   нет (виден сам сундук с ореолом); есть приземлившийся ящик ВНЕ кадра —
+   золотой дротик (цвет ящиков MM_CRATE_COL — тот же язык, что у метки сброса
+   и точки миникарты) у края с отступом OFF_ARROW_M, направление — из центра
+   кадра в ящик, «дыхание» — scale от this.time на частоте золотых меток
+   (DROP_MARK_PULSE_HZ — пульсация в такт; фаза детерминирована, обе стороны MP
+   синхронны, на паузе замирает). Ящиков несколько — дротик к БЛИЖАЙШЕМУ к
+   центру кадра из внекадровых; в кадр во время показа — дротик переключается
+   на следующий. НЕ цель по себе: мимик тоже получает дротик (зуб виден вблизи,
+   решение о подходе — за игроком), золотой — так же (сам сундук рисует ореол).
+   Падающий ящик (без landed) дротика не получает — его путь указывает метка
+   сброса (кольцо + свой дротик); после приземления роль переходит этому.
+   Источники — тот же массив crates: симулятор ведёт физику, наблюдатель лерпит
+   снапшотом `sc` (поля не тронуты — ПРОТОКОЛ НЕ ТРОНУТ; позиции ящиков и
+   камера локальны у обеих сторон). ИИ не мешает: ящики уже цель _aiCrate.
+   Вызывается из render() в экранном пространстве после drawDropEdgeMark. */
+Game.prototype.drawCrateEdgeMark = function (ctx) {
+  if (this.state !== 'playing' || !this.crates || !this.crates.length) return;
+  /* из ВНЕкадровых приземлившихся — ближайший к центру кадра (квадраты:
+     корень не нужен, сравнение эквивалентно) */
+  let bx = 0, by = 0, found = false, bestD = Infinity;
+  for (const cr of this.crates) {
+    if (!cr.landed) continue;
+    /* экранная позиция ящика — тем же трансформатом, что и мир (cam + тряска) */
+    const sx = cr.x - this.cam.x + (this.shakeX || 0);
+    const sy = cr.y - this.cam.y + (this.shakeY || 0);
+    if (sx >= 0 && sx <= VIEW_W && sy >= 0 && sy <= VIEW_H) continue; // ящик в кадре
+    const dx = sx - VIEW_W / 2, dy = sy - VIEW_H / 2;
+    const d = dx * dx + dy * dy;
+    if (d < bestD) { bestD = d; bx = sx; by = sy; found = true; }
+  }
+  if (!found) return;
+  const px = clamp(bx, OFF_ARROW_M, VIEW_W - OFF_ARROW_M);
+  const py = clamp(by, OFF_ARROW_M, VIEW_H - OFF_ARROW_M);
+  const ang = Math.atan2(by - VIEW_H / 2, bx - VIEW_W / 2);
+  const s = 1 + 0.09 * Math.sin(this.time * TAU * DROP_MARK_PULSE_HZ);
+  ctx.save();
+  ctx.translate(px, py);
+  ctx.rotate(ang);
+  ctx.scale(s, s);
+  /* дротик, направленный локально в +x (та же фигура, что у drawActiveCatArrow
+     и drawDropEdgeMark) */
+  ctx.beginPath();
+  ctx.moveTo(14, 0);
+  ctx.lineTo(-9, -10);
+  ctx.lineTo(-4, 0);
+  ctx.lineTo(-9, 10);
+  ctx.closePath();
+  ctx.fillStyle = MM_CRATE_COL;   // золото ящиков — НЕ цвет команды (это не «свой/чужой»)
+  ctx.fill();
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 2.5;
+  ctx.strokeStyle = 'rgba(18,12,10,0.78)';
+  ctx.stroke();
+  ctx.restore();
 };
 
 /* ============================ Косметика: шляпы ============================
