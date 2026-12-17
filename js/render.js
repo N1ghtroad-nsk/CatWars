@@ -2772,11 +2772,22 @@ Game.prototype.drawPlane = function (ctx, pl) {
   ctx.restore();
 };
 
-/* сундук припасов: деревянный с оковками и замком, с пульсирующим ореолом
-   и покачиванием на земле (в полёте покачивается). Содержимое скрыто до
-   подбора/подрыва — на замке не напишешь. У мимика из-под крышки едва
-   заметен торчащий зуб — подсказка бдительным: не подбирать (укус),
-   мышь/жук детонируют на нём */
+/* «нервный» тик мимика (идея №80): единственный видимый признак мимика —
+   едва заметный зуб из-под крышки, в шуме боя его легко не разглядеть, а
+   укус 25 не прощает. Приземлившийся мимик изредка дёргается: раз в 4–7 с
+   на ~0.25 с крышка подпрыгивает на 1–2 px (быстрый синус) и зуб на миг
+   становится заметнее — внимательный игрок успеет уйти, невнимательный не
+   заметит (баланс: тик РЕЖЕ и СКРОМНЕЕ, чем «подсказка» — мимик остаётся
+   ловушкой для спешащих). Состояние НЕ вводится: фаза — ЧИСТАЯ функция
+   this.time и Math.round(cr.x) (конвенция пузырей мыла/лавы/меток: одинакова
+   у обеих сторон MP, на паузе замирает); cr.x по сети уже округлён
+   (Math.round в sc снапшота) — хэш одинаков у обеих сторон. Падает только
+   на landed (в полёте ящик и так покачивается). ИИ не тронут (детект
+   мимика честный — cr.mimic) */
+const MIMIC_TWITCH_MIN = 4;     // минимальный промежуток между тиками, с
+const MIMIC_TWITCH_MAX = 7;     // максимальный промежуток между тиками, с
+const MIMIC_TWITCH_T = 0.25;    // длительность тика, с
+const MIMIC_TWITCH_LIFT = 1.6;  // высота подпрыгивания крышки, px
 Game.prototype.drawCrate = function (ctx, cr) {
   const bob = cr.landed ? Math.sin(this.time * 3 + cr.x * 0.01) * 2 : 0;
   ctx.save();
@@ -2792,14 +2803,27 @@ Game.prototype.drawCrate = function (ctx, cr) {
     ctx.beginPath(); ctx.arc(0, 2, 26 + g * 5, 0, TAU); ctx.fill();
   }
   if (!cr.landed) ctx.rotate(Math.sin(cr.t * 6) * 0.06); // в полёте покачивается
+  /* тик мимика: фаза от времени и округлённого x — см. константы выше */
+  let lidOpen = 0, toothK = 0;
+  if (cr.landed && cr.mimic) {
+    const h = Math.imul(Math.round(cr.x) ^ 0x9e3779b9, 2654435761) >>> 0;
+    const period = MIMIC_TWITCH_MIN + (h % 1000) / 1000 * (MIMIC_TWITCH_MAX - MIMIC_TWITCH_MIN);
+    const off = ((h >>> 10) % 1000) / 1000 * period;
+    const u = (this.time + off) % period;
+    if (u < MIMIC_TWITCH_T) {
+      const k = Math.sin((u / MIMIC_TWITCH_T) * Math.PI); // 0→1→0 — быстрый прыжок
+      lidOpen = k * (MIMIC_TWITCH_LIFT / 10); // _chestLid: подъём = open·10 px
+      toothK = k;
+    }
+  }
   this._chestBody(ctx, false, cr.golden);
-  this._chestLid(ctx, 0, false, cr.golden);
+  this._chestLid(ctx, lidOpen, false, cr.golden);
   this._chestLock(ctx, cr.golden);
   if (cr.golden) this._chestGlitter(ctx);
-  if (cr.mimic) { // едва заметный зуб из-под крышки
-    ctx.fillStyle = 'rgba(242,238,228,0.8)';
+  if (cr.mimic) { // едва заметный зуб из-под крышки (во время тика — заметнее на миг)
+    ctx.fillStyle = 'rgba(242,238,228,' + (0.8 + 0.2 * toothK).toFixed(3) + ')';
     ctx.beginPath();
-    ctx.moveTo(4, -4); ctx.lineTo(6.5, 1); ctx.lineTo(9, -4);
+    ctx.moveTo(4, -4); ctx.lineTo(6.5, 1 + toothK * 1.4); ctx.lineTo(9, -4);
     ctx.closePath(); ctx.fill();
   }
   ctx.restore();

@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: «нервный» тик сундука-мимика</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; }
+  .cap { text-align: center; opacity: 0.75; padding: 6px 0 0; }
+  #game { display: none; } /* живой рендер-таргет — вне витрины */
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<div class="cap">Сцена 1 — мимик НА ПИКЕ тика: крышка приподнята (1.6 px), зуб из-под крышки
+  на миг становится заметнее (альфа 0.8 → 1.0). Зум 8×</div>
+<canvas id="s1" width="640" height="360"></canvas>
+<div class="cap">Сцена 2 — тот же мимик В ПОКОЕ (open=0): прежний едва заметный зуб,
+  крышка закрыта. Зум 8×</div>
+<canvas id="s2" width="640" height="360"></canvas>
+<div class="cap">Сцена 3 — КОНТРОЛЬ: обычный и золотой ящики — зуба нет вовсе, тика нет.
+  Зум 4×</div>
+<canvas id="s3" width="768" height="432"></canvas>
+<pre id="verify" style="text-align:center; opacity:0.8"></pre>
+
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина «нервного тика» сундука-мимика (идея №80 бэклога): приземлившийся
+   мимик изредка дёргается — раз в 4–7 с на ~0.25 с крышка подпрыгивает и зуб
+   на миг заметнее. Фаза — ЧИСТАЯ функция this.time и Math.round(cr.x):
+   состояние не вводится, протокол не тронут.
+   Headless-проверки — dev/test-mimictwitch.js (фаза/гейты/зуб/протокол).
+   Звук глушим (конвенция отладки: in-app браузеры + WebAudio — грабли). */
+Sfx.ensure = function () { return false; };
+
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'ai', names: ['Мурча', 'Бот-Коты'], hats: [0, 3],
+  seed: 4242, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+g.shake = 0; g.shakeX = 0; g.shakeY = 0;
+
+/* ---- ящики на карте: ищем три участнка сухой земли ---- */
+function dryGround(x0) {
+  for (let x = x0; x < x0 + 500; x += 37) {
+    const y = g.terrain.groundY(x, 0, WORLD_H);
+    if (y !== null && y !== undefined && y < OCEAN_Y - 24 && !g._inWater(x, y)) return { x, y };
+  }
+  return null;
+}
+function localGround(x) {
+  for (let xx = x - 20; xx <= x + 20; xx += 4) {
+    const y = g.terrain.groundY(xx, 0, WORLD_H);
+    if (y !== null && y !== undefined && y < OCEAN_Y - 24 && !g._inWater(xx, y)) return { x: xx, y };
+  }
+  return null;
+}
+const pM = dryGround(2400), pP = dryGround(2600);
+const pG = localGround(pP.x + 56) || { x: pP.x + 56, y: pP.y };
+const crMimic = { x: pM.x, y: pM.y - 14, vy: 0, t: 0, landed: true, mimic: true, golden: false, w: 3 };
+const crPlain = { x: pP.x, y: pP.y - 14, vy: 0, t: 0, landed: true, mimic: false, golden: false, w: 3 };
+const crGold  = { x: pG.x, y: pG.y - 14, vy: 0, t: 0, landed: true, mimic: false, golden: true, w: -1 };
+
+/* ---- скан фазы через обёртку _chestLid (образец headless-теста) ---- */
+let lastOpen = 0;
+const origLid = Game.prototype._chestLid;
+Game.prototype._chestLid = function (c2, open, jaw, gold) {
+  lastOpen = open;
+  return origLid.call(this, c2, open, jaw, gold);
+};
+const scanCtx = document.createElement('canvas').getContext('2d');
+function openAt(time, cr) { lastOpen = -1; g.time = time; g.drawCrate(scanCtx, cr); return lastOpen; }
+function scan(cr, t0, t1, step) {
+  const wins = []; let cur = null;
+  for (let t = t0; t <= t1 + 1e-9; t += step) {
+    const o = openAt(t, cr);
+    if (o > 0) { if (!cur) cur = { start: t, end: t, max: o }; else { cur.end = t; cur.max = Math.max(cur.max, o); } }
+    else if (cur) { wins.push(cur); cur = null; }
+  }
+  if (cur) wins.push(cur);
+  return wins;
+}
+const wins = scan(crMimic, 0, 15, 0.005);
+/* пик первого окна; Moments покоя: tP+2 (период ≥ 4 с — гарантированно между окнами) */
+let tP = null, peakOpen = 0;
+for (const w of wins) if (w.max > peakOpen) { peakOpen = w.max; tP = (w.start + w.end) / 2; }
+const tO = tP === null ? 1 : tP + 2;
+
+/* ---- рендер сцены + зум-блит вокруг ящика ---- */
+function renderScene(time, crates, focus, dstId, zoom) {
+  g.time = time;
+  g.crates = crates;
+  g.cam.x = clamp(focus.x - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+  g.cam.y = clamp(focus.y - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+  g.shake = 0; g.shakeX = 0; g.shakeY = 0;
+  g.render();
+  const dst = document.getElementById(dstId);
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.clearRect(0, 0, dst.width, dst.height);
+  const ox = Math.round(-g.cam.x + g.shakeX), oy = Math.round(-g.cam.y + g.shakeY);
+  const sx = focus.x + ox, sy = focus.y + oy;
+  const sw = dst.width / zoom, sh = dst.height / zoom;
+  const x0 = clamp(sx - sw / 2, 0, VIEW_W - sw);
+  const y0 = clamp(sy - sh / 2, 0, VIEW_H - sh);
+  cx.drawImage(document.getElementById('game'), x0, y0, sw, sh, 0, 0, dst.width, dst.height);
+}
+
+/* ---- пиксель-проба зуба: «чистые» пиксели цвета (242,238,228) в боксе ----
+   На пике тика альфа зуба → 1.000 (цельный цвет); в покое 0.8 — смесь с
+   деревом корпуса (169,116,63) уходит от чистого на десятки ед. → 0 пикселей.
+   Бокс учитывает покачивание ящика (bob от this.time). */
+function toothPixels(cr, time) {
+  const bob = cr.landed ? Math.sin(time * 3 + cr.x * 0.01) * 2 : 0;
+  const cx = document.getElementById('game').getContext('2d');
+  const ox = Math.round(-g.cam.x + g.shakeX), oy = Math.round(-g.cam.y + g.shakeY);
+  const px = Math.round(cr.x + ox + 6.5);
+  const py = Math.round(cr.y + oy - 1.5 + bob);
+  const box = 11;
+  const d = cx.getImageData(px - (box >> 1), py - (box >> 1), box, box).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4)
+    if (Math.abs(d[i] - 242) <= 10 && Math.abs(d[i + 1] - 238) <= 10 && Math.abs(d[i + 2] - 228) <= 10) n++;
+  return n;
+}
+
+/* ---- сцены и пробы ---- */
+renderScene(tP, [crMimic], crMimic, 's1', 8);
+const peakN = toothPixels(crMimic, tP);
+renderScene(tO, [crMimic], crMimic, 's2', 8);
+const offN = toothPixels(crMimic, tO);
+renderScene(tO, [crPlain, crGold], { x: (crPlain.x + crGold.x) / 2, y: (crPlain.y + crGold.y) / 2 }, 's3', 4);
+const plainN = toothPixels(crPlain, tO);
+const goldN = toothPixels(crGold, tO);
+
+/* ---- состояния: гейты и immutable ---- */
+const crBefore = JSON.stringify(crMimic);
+let gatesBad = 0;
+for (let t = 0; t < 15; t += 0.037) {
+  if (openAt(t, crPlain) !== 0) gatesBad++;
+  if (openAt(t, crGold) !== 0) gatesBad++;
+  if (openAt(t, { x: crMimic.x, y: crMimic.y, t: 0, landed: false, mimic: true }) !== 0) gatesBad++;
+}
+const noMutate = JSON.stringify(crMimic) === crBefore;
+const dursOK = wins.length > 0 && wins.every(w => Math.abs((w.end - w.start) - MIMIC_TWITCH_T) <= 0.02);
+const peakOK = peakOpen >= MIMIC_TWITCH_LIFT / 10 - 0.005 && peakOpen <= MIMIC_TWITCH_LIFT / 10 + 0.0001;
+const winsOK = wins.length >= 2 && wins.length <= 4 && dursOK && peakOK;
+const pixOK = peakN >= 3 && offN === 0 && plainN === 0 && goldN === 0;
+const ok = winsOK && gatesBad === 0 && noMutate && pixOK;
+
+document.getElementById('verify').textContent =
+  (ok ? 'VERIFY OK' : 'VERIFY FAIL') +
+  ' ticks=' + wins.length + ' durOK=' + dursOK + ' peakOpen=' + peakOpen.toFixed(3) +
+  ' teeth: peak=' + peakN + ' off=' + offN + ' plain=' + plainN + ' gold=' + goldN +
+  ' gatesBad=' + gatesBad + ' noMutate=' + noMutate +
+  ' :: tP=' + (tP === null ? '-' : tP.toFixed(2)) + ' tO=' + tO.toFixed(2);
+</script>
+</body>
+</html>
