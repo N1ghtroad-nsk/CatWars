@@ -213,6 +213,18 @@ const DMG_STACK_MAX = 5;
 const HITMARK_T = 0.3;
 const HITMARK_MAX = 12;
 
+/* «Память выстрела» (идея бэклога №84): затухающий точечный шлейф последних
+   выстрелов — классическая «view last shot» из Worms: видно, ОТКУДА и КАК
+   стрелял враг, даже если сам выстрел был вне кадра или скрыт дымом. Точки
+   щупаются из позиций ЛЕТЯЩИХ снарядов в общем блоке update() (тик у всех
+   ролей, на паузе замирают — конвенция хит-маркеров/хвоста кометы); живут
+   SHOT_TRAIL_T с, потолок SHOT_TRAIL_MAX точек (старшие вытесняются).
+   ЧИСТЫЙ визуал: по сети НЕ едет — наблюдатель щупает свои снаряды (позиции
+   снапшот + экстраполяция); ПРОТОКОЛ НЕ ТРОНУТ. Картинка — render.drawShotTrail */
+const SHOT_TRAIL_DT = 0.05;  // период выборки: точка каждые 0.05 с полёта
+const SHOT_TRAIL_T = 6.0;    // жизнь точки шлейфа (с)
+const SHOT_TRAIL_MAX = 240;  // потолок точек: несколько одновременных полётов + нахлёст затухающих хвостов
+
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
    (в проводе Infinity становится null через JSON round-trip). В мультиплеере
@@ -590,6 +602,8 @@ class Game {
                                // визуал: симулятор свой рождает в tryFire, наблюдатель — из события 'rail')
     this.hitmarkers = [];      // {x, y, t} — хит-маркеры «твоё попадание зашло» (белое ✕ в позиции
                                // врага; спавнит ТОЛЬКО симулятор в damageCat — см. HITMARK_T)
+    this.shotPath = [];        // {x, y, t} — «память выстрела»: точки шлейфа прошлых полётов
+                               // (щупаются из летящих снарядов у обеих сторон; см. _updateShotTrail)
     this.railCam = null;       // {list, i, t} — последовательный показ камеры по пораженным рейлганом котам
     this.birds = [];           // стайки: {x, y, v, n, ph}
     this.birdT = rand(4, 10);
@@ -635,6 +649,7 @@ class Game {
     this.zaps = []; this.zapPending = null; // зарядка прошлой партии в новую не переезжает
     this.beams = []; this.railCam = null;   // лучи и показ рейлгана — тоже с чистого листа
     this.hitmarkers = [];     // хит-маркеры прошлой партии в новую не переезжают
+    this.shotPath = [];       // шлейфы прошлой партии в новую не переезжают
     this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0], secrets: [0, 0], deaths: [0, 0], causes: {} };
     this._deathSeen = new Set(); // смерти прошлой партии не считаются в новой
     this._lastCatDone = [false, false]; // «последний кот» прошлой партии в новой не тостится заново
@@ -1918,6 +1933,9 @@ class Game {
       // «хвост кометы» у быстрых снарядов: у обеих сторон и во всех режимах
       // (у наблюдателя позиции едут экстраполяцией снапшотов)
       this._spawnCometTrails(dt);
+      // «память выстрела»: точки шлейфа из летящих снарядов (у обеих сторон —
+      // у наблюдателя позиции едет экстраполяцией снапшота; протокол не тронут)
+      this._updateShotTrail(dt);
       // вой ветра: громкость/тон следуют за ветром текущего хода (у обеих
       // сторон; у гостя wind прилетает снапшотом)
       this._updateWindSound();
@@ -2650,6 +2668,7 @@ class Game {
     this.zapPending = null; // зарядка молнии с матча не переезжает
     this.beams = []; this.railCam = null; this.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля — с матча не переезжают
     this.hitmarkers = []; // хит-маркеры «твоё попадание зашло» — с матча не переезжают
+    this.shotPath = []; // «память выстрела» — с матча не переезжает
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
     Sfx.mouseRustle(false); this._mouseRustleOn = false; // шуршание мыши замолкает вместе с матчем
@@ -2706,6 +2725,39 @@ class Game {
     if (this.pointer) { // точка указки: к позиции из снапшота
       this.pointer.x += (this.pointer.tx - this.pointer.x) * k;
       this.pointer.y += (this.pointer.ty - this.pointer.y) * k;
+    }
+  }
+
+  /* «Память выстрела» (идея бэклога №84): точки шлейфа прошлых полётов.
+     Зовётся из общего блока update() (внутри state==='playing', рядом с
+     _spawnCometTrails) — у ВСЕХ ролей: симулятор щупает свои снаряды,
+     наблюдатель MP — свои (позиции едет снапшотом с экстраполяцией, kind
+     пересобран из таблицы — те же снаряды); ПРОТОКОЛ НЕ ТРОНУТ (шлейф чисто
+     визуал, ни одного нового поля). Период выборки SHOT_TRAIL_DT на снаряд
+     (служебное поле _stp: по сети не едет и на снапшоте не сериализуется —
+     у наблюдателя снаряд пересобран, _stp undefined → первый тик сразу,
+     конвенция grace/ret). НЕ щупаются: пули и пиксели струи
+     (burst/shotgun/flame — ковёр точек вместо шлейфа), лежащие мины/огурцы/
+     пружины (st=2, кроме жука), бегуны (st=1), поля (st=3), осы (st=4 — рой
+     и так виден самонаведением). Старение здесь же (конвенция хит-маркеров);
+     потолок SHOT_TRAIL_MAX — старые точки вытесняются. Картинка —
+     render.drawShotTrail (редкие белые точки, альфа гаснет к хвосту) */
+  _updateShotTrail(dt) {
+    for (const pt of this.shotPath) pt.t += dt;
+    while (this.shotPath.length && this.shotPath[0].t >= SHOT_TRAIL_T) this.shotPath.shift();
+    for (const p of this.projectiles) {
+      const w = WEAPONS[p.w];
+      if (!w) continue;
+      const fly = (p.st === 0 && !w.burst && !w.shotgun && !w.flame)
+        || (p.st === 2 && w.bug); // жук в режимном полёте — такой же выстрел
+      if (!fly) continue;
+      p._stp = (p._stp || 0) - dt;
+      if (p._stp > 0) continue;
+      p._stp += SHOT_TRAIL_DT;
+      this.shotPath.push({ x: p.x, y: p.y, t: 0 });
+    }
+    if (this.shotPath.length > SHOT_TRAIL_MAX) {
+      this.shotPath.splice(0, this.shotPath.length - SHOT_TRAIL_MAX);
     }
   }
 

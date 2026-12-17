@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: «память выстрела» — шлейф последнего выстрела</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; }
+  .cap { text-align: center; opacity: 0.75; padding: 6px 0 0; }
+  #game { display: none; } /* живой рендер-таргет — вне витрины */
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<div class="cap">Сцена 1 — ШЛЕЙФ: рыба летела дугой (баллистика: гравитация из таблицы),
+  точки щупались каждые 0.05 с. Начало дуги подстарено вручную (t≈4.2 с — альфа
+  гаснет до ~0.05), конец — свежий (t≈0, альфа 0.55). Белые точки уменьшаются к хвосту</div>
+<canvas id="s1" width="1280" height="720"></canvas>
+<div class="cap">Зум 3× вокруг свежей части дуги (сцена 1): точки крупные и яркие</div>
+<canvas id="z1" width="640" height="360"></canvas>
+<div class="cap">Сцена 2 — КОНТРОЛЬ: тот же кадр, но шлейф пуст (shotPath = []) —
+  ни одной точки. Самопроверка сравнивает сцены 1 и 2 попиксельно (дельта)</div>
+<canvas id="s2" width="1280" height="720"></canvas>
+<pre id="verify" style="text-align:center; opacity:0.8"></pre>
+
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина «памяти выстрела» (идея №84 бэклога). Headless-проверки —
+   dev/test-shottrail.js (выборка/старение/провод наблюдателя/отрисовка).
+   Здесь — ЖИВАЯ пиксель-проба: рендер со шлейфом (A) против рендера без
+   шлейфа (B); между рендерами this.time не тикает (update не зовём), поэтому
+   дельта попиксельна — отличия только от точек шлейфа.
+   Звук глушим (конвенция отладки: in-app браузеры + WebAudio — грабли). */
+Sfx.ensure = function () { return false; };
+
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'ai', names: ['Мурча', 'Бот-Коты'], hats: [0, 3],
+  seed: 4242, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+
+/* ---- выстрел: рыба из позиции кота; полёт вручную той же баллистикой,
+   что в updateProjectiles (grav из таблицы; без ветра — витрина) ---- */
+const FISH_WI = WEAPONS.findIndex(w => w.key === 'fish');
+const shooter = g.cats.find(c => c.team === 0 && c.alive);
+const p = {
+  w: FISH_WI, kind: 'fish', x: shooter.x + 20, y: shooter.y - 20,
+  vx: 430, vy: -270, t: 0, st: 0, fuse: 0, owner: 0, ownerIdx: 0,
+};
+g.projectiles.push(p);
+const DT = 1 / 60;
+for (let i = 0; i < 60; i++) {          /* 1 с полёта — ~21 точка */
+  p.vy += GRAV * WEAPONS[FISH_WI].grav * DT;
+  p.x += p.vx * DT;
+  p.y += p.vy * DT;
+  g._updateShotTrail(DT);
+}
+g.projectiles.length = 0;               /* снаряд «попал» — шлейф остался */
+/* старение руками: начало дуги подстарено (почти invisible), конец свежий */
+g.shotPath.forEach((pt, i) => { pt.t = i < 11 ? 4.0 + i * 0.05 : (i - 11) * 0.03; });
+const pts = g.shotPath.slice();         /* координаты точек — для окон проб */
+
+/* камера — на середину дуги */
+{
+  const mid = pts[Math.floor(pts.length / 2)];
+  g.cam.x = clamp(mid.x - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+  g.cam.y = clamp(mid.y - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+}
+
+/* ---- кадр A: со шлейфом ---- */
+g.render();
+const canvas = document.getElementById('game');
+const snapA = canvas.getContext('2d').getImageData(0, 0, VIEW_W, VIEW_H).data;
+
+function blitGame(dstId) {
+  const dst = document.getElementById(dstId);
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.clearRect(0, 0, dst.width, dst.height);
+  cx.drawImage(canvas, 0, 0, VIEW_W, VIEW_H, 0, 0, dst.width, dst.height);
+}
+blitGame('s1');
+/* зум 3× вокруг свежей части дуги (последняя точка) */
+{
+  const dst = document.getElementById('z1');
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  const last = pts[pts.length - 1];
+  const sw = 640 / 3, sh = 360 / 3;
+  const sx = clamp(last.x - g.cam.x - sw / 2, 0, VIEW_W - sw);
+  const sy = clamp(last.y - g.cam.y - sh / 2, 0, VIEW_H - sh);
+  cx.clearRect(0, 0, dst.width, dst.height);
+  cx.drawImage(canvas, sx, sy, sw, sh, 0, 0, dst.width, dst.height);
+}
+
+/* ---- кадр B: контроль — тот же кадр, шлейф пуст ---- */
+g.shotPath = [];
+g.render();
+const snapB = canvas.getContext('2d').getImageData(0, 0, VIEW_W, VIEW_H).data;
+blitGame('s2');
+
+/* ---- пиксель-проба: дельта A−B по окнам вокруг точек ---- */
+function deltaIn(A, B, pt, box, thr) {
+  const sx = Math.round(pt.x - g.cam.x + (g.shakeX || 0)) - box / 2;
+  const sy = Math.round(pt.y - g.cam.y + (g.shakeY || 0)) - box / 2;
+  let n = 0;
+  for (let y = Math.max(0, sy); y < Math.min(VIEW_H, sy + box); y++) {
+    for (let x = Math.max(0, sx); x < Math.min(VIEW_W, sx + box); x++) {
+      const i = (y * VIEW_W + x) * 4;
+      const d = Math.abs(A[i] - B[i]) + Math.abs(A[i + 1] - B[i + 1]) + Math.abs(A[i + 2] - B[i + 2]);
+      if (d >= thr) n++;
+    }
+  }
+  return n;
+}
+let dFresh = 0, dFaded = 0, dAll = 0;
+for (const pt of pts.slice(-6)) dFresh += deltaIn(snapA, snapB, pt, 46, 8);  /* свежие: чётко видно */
+for (const pt of pts.slice(0, 6)) dFaded += deltaIn(snapA, snapB, pt, 46, 2); /* подстаренные: едва слышно */
+for (let i = 0; i < snapA.length; i += 4) {
+  const d = Math.abs(snapA[i] - snapB[i]) + Math.abs(snapA[i + 1] - snapB[i + 1]) + Math.abs(snapA[i + 2] - snapB[i + 2]);
+  if (d >= 2) dAll++;
+}
+const ok = pts.length >= 15 && dFresh >= 10 && dFaded >= 2 && dAll >= 10;
+document.getElementById('verify').textContent =
+  (ok ? 'VERIFY OK' : 'VERIFY FAIL') +
+  ' pts=' + pts.length + ' dFresh=' + dFresh + ' dFaded=' + dFaded + ' dAll=' + dAll;
+</script>
+</body>
+</html>

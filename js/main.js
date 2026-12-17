@@ -1292,6 +1292,7 @@ function backToMenu() {
   game.zapPending = null; // зарядка молнии в меню не тащим
   game.beams = []; game.railCam = null; game.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля в меню не тащим
   game.hitmarkers = []; // хит-маркеры «твоё попадание зашло» в меню не тащим
+  game.shotPath = []; // шлейфы прошлой партии в меню не тащим
   updateRecordLine(); // серия могла измениться этим матчем
   showScreen('menu');
 }

@@ -31,6 +31,9 @@ Game.prototype.render = function () {
     // тени котов на грунте — под котами: высота прыжка/откидки читается по тени
     this.drawCatShadows(ctx);
     this.drawCats(ctx);
+    // «память выстрела» — шлейф прошлых полётов: под котов и снаряды
+    // (прошлое не заслоняет настоящее; хит-маркеры и флоатеры — поверх)
+    this.drawShotTrail(ctx);
     this.drawProjectiles(ctx);
     this.drawTerrainFront(ctx);
     this.drawZaps(ctx);
@@ -3466,6 +3469,27 @@ Game.prototype.drawHitmarks = function (ctx) {
       ctx.stroke();
     }
     ctx.restore();
+  }
+};
+
+/* «Память выстрела» (идея бэклога №84): редкие белые точки шлейфа — альфа
+   и радиус гаснут к хвосту квадратично (молодой участок читаемый, старый
+   почти невидим). Картинка — чистая функция точек и их возраста (this.time
+   НЕ читается — детерминизм: обе стороны MP рисуют одинаково из своих же
+   точек; на паузе замирает вместе с картинкой). Точки за окном камеры
+   пропускаем — шлейф может быть шире кадра */
+Game.prototype.drawShotTrail = function (ctx) {
+  if (!this.shotPath || !this.shotPath.length) return;
+  const x0 = this.cam.x - 20, x1 = this.cam.x + VIEW_W + 20;
+  for (const pt of this.shotPath) {
+    if (pt.x < x0 || pt.x > x1) continue;
+    const k = clamp(pt.t / SHOT_TRAIL_T, 0, 1);
+    const a = 0.55 * (1 - k) * (1 - k);
+    if (a < 0.03) continue;
+    ctx.fillStyle = 'rgba(255,255,255,' + a.toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.arc(pt.x, pt.y, 1.3 + 1.3 * (1 - k), 0, TAU);
+    ctx.fill();
   }
 };
 
