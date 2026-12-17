@@ -296,6 +296,30 @@ body.compact .tc-jump { width: 54px; height: 54px; font-size: 22px; }
 .cat-chip.mvp { border-color: #ffd76a; box-shadow: 0 0 8px rgba(255, 215, 106, .35); }
 .cat-chip.mvp .chip-dmg { color: #ffd76a; border-color: #ffd76a; box-shadow: 0 0 6px rgba(255, 215, 106, .3); }
 
+/* Суммарная полоса HP отряда (идея бэклога №21): glance-ощущение «сколько
+   ресурса осталось у ОТРЯДА» — чтобы оценить перевес, не перечитывая 3–5
+   чипов. Ширина = Σ hp ЖИВЫХ котов / (CATS_PER_TEAM × 100): знаменатель не
+   меняется, полоса убывает и от урона, и от потерь (падение за карту hp не
+   обнуляет — мёртвые отсекает фильтр alive в updateHUD). Тон — тот же язык,
+   что у hp-полосок чипов: зелёный → жёлтый (≤60%) → красный (≤30%).
+   updateHUD перерисовывает ровно по sig (hp в сигнатуре есть) — без
+   покадровой записи; transition сглаживает скачки. В правой панели полоса
+   убывает, прижатая к правому краю (margin-left: auto). DOM-local: hp едет
+   снапшотом — обе стороны MP рисуют из своих данных, протокол не тронут */
+.team-hp {
+  height: 5px; border-radius: 3px;
+  background: #3a4361;
+  margin-top: 6px; overflow: hidden;
+}
+.team-hp i {
+  display: block; height: 100%; width: 100%;
+  background: #6fdc6f;
+  transition: width .25s ease;
+}
+.team-hp i.mid { background: #ffc95c; }
+.team-hp i.low { background: #ff6b6b; }
+.team-panel.right .team-hp i { margin-left: auto; }
+
 #turn-box {
   background: rgba(14, 17, 28, .78);
   border: 1px solid #2c3550;
@@ -487,6 +511,7 @@ body.compact #hud-top { top: 6px; padding: 0 8px; gap: 6px; }
 body.compact .team-panel { min-width: 0; padding: 5px 9px; border-radius: 9px; }
 body.compact .team-name { font-size: 12px; margin-bottom: 4px; }
 body.compact .cats-row { gap: 5px; }
+body.compact .team-hp { height: 3px; margin-top: 4px; border-radius: 2px; }
 body.compact .cat-chip {
   width: 34px;
   padding: 2px 3px 4px;

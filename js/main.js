@@ -12,6 +12,7 @@ const els = {
   hud: $('hud'), menu: $('menu'), lobby: $('lobby'), gameover: $('gameover'), connLost: $('conn-lost'),
   pause: $('pause'),
   name0: $('name0'), name1: $('name1'), cats0: $('cats0'), cats1: $('cats1'),
+  thp0: $('thp0'), thp1: $('thp1'), thp0f: $('thp0f'), thp1f: $('thp1f'),
   windArrow: $('wind-arrow'), windVal: $('wind-val'),
   turnName: $('turn-name'), turnTimer: $('turn-timer'),
   btnSkip: $('btn-skip'), btnMute: $('btn-mute'),
@@ -768,6 +769,26 @@ function teamLabel(t) {
   if (game.mode === 'ai') return '🤖 ' + TEAM_NAMES[1] + ' · боты';
   return '🔵 ' + TEAM_NAMES[1] + (game.names[1] ? ' · ' + game.names[1] : '');
 }
+
+/* Суммарная полоса HP отряда (идея бэклога №21): glance-ощущение «сколько
+   ресурса осталось у ОТРЯДА» — оценить перевес, не перечитывая 3–5 чипов.
+   Ширина = Σ hp ЖИВЫХ котов / (CATS_PER_TEAM × 100): мёртвых отсекает фильтр
+   alive (упавший за карту кот hp НЕ обнуляет — смерть его не «лечит» в
+   знаменателе), знаменатель не меняется — полоса убывает и от урона, и от
+   потерь. Тон — тот же язык, что у hp-полосок чипов: зелёный → жёлтый (≤60%)
+   → красный (≤30%); тултип несёт точные числа. Зовётся из updateHUD при
+   перерисовке (hp входит в sig — записи ровно на изменениях, без каждого
+   кадра). DOM-local: hp едет снапшотом (5-е поле массива кота), обе стороны
+   MP рисуют из своих данных — протокол не тронут */
+function setTeamHpBar(t, sum) {
+  const box = t === 0 ? els.thp0 : els.thp1;
+  const fill = t === 0 ? els.thp0f : els.thp1f;
+  const max = CATS_PER_TEAM * 100;
+  const pct = clamp(sum, 0, max) / max;
+  fill.style.width = (pct * 100).toFixed(1) + '%';
+  fill.className = pct <= 0.3 ? 'low' : pct <= 0.6 ? 'mid' : '';
+  box.title = 'HP отряда: ' + Math.round(sum) + ' / ' + max;
+}
 function updateHUD() {
   if (!game.terrain) return;
   /* «Золотой след»: команда подобрала золотой ящик (заряды секрета > 0) —
@@ -824,8 +845,12 @@ function updateHUD() {
   for (let t = 0; t < 2; t++) {
     const row = t === 0 ? els.cats0 : els.cats1;
     let html = '';
+    let hpSum = 0; // суммарное HP отряда для полосы под чипами (идея №21)
     for (let i = 0; i < CATS_PER_TEAM; i++) {
       const c = game.catAt(t, i);
+      // в сумму входят ТОЛЬКО живые: упавший за карту кот hp не обнуляет
+      // (смерть его не «лечит»), а знаменатель полосы неизменен
+      if (c.alive) hpSum += clamp(c.hp, 0, 100);
       const active = game.state === 'playing' && game.phase !== 'over' && game.turnTeam === t && game.turnIdx === i;
       const hurt = nowMs < hudHurtUntil[t * CATS_PER_TEAM + i]; // ударило — вспыхивает красным
       const heal = !hurt && nowMs < hudHealUntil[t * CATS_PER_TEAM + i]; // вылечено — зелёная волна
@@ -861,6 +886,7 @@ function updateHUD() {
         badge + dmgBadge + '</div>';
     }
     row.innerHTML = html;
+    setTeamHpBar(t, hpSum); // полоса суммарного HP отряда (идея №21)
   }
 
   // ветер

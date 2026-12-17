@@ -17,6 +17,10 @@
       <div class="team-panel" id="panel0">
         <div class="team-name" id="name0">🔴 Команда</div>
         <div class="cats-row" id="cats0"></div>
+        <!-- суммарная полоса HP отряда (идея бэклога №21): ширина = Σ hp живых
+             котов / (CATS_PER_TEAM × 100), обновляет updateHUD (main.js); тон —
+             как у hp-полосок чипов (зелёный/жёлтый/красный) -->
+        <div class="team-hp" id="thp0" title=""><i id="thp0f"></i></div>
       </div>
       <div id="turn-box">
         <div id="wind-box"><span id="wind-label">Ветер</span> <span id="wind-arrow">→</span> <span id="wind-val">0.0</span></div>
@@ -26,6 +30,7 @@
       <div class="team-panel right" id="panel1">
         <div class="team-name" id="name1">🔵 Команда</div>
         <div class="cats-row" id="cats1"></div>
+        <div class="team-hp" id="thp1" title=""><i id="thp1f"></i></div>
       </div>
     </div>
     <div id="hud-bottom">
