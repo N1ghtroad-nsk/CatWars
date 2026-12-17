@@ -193,6 +193,18 @@ const DMG_FLOAT_COL = {
 const DMG_STACK_DY = 14;
 const DMG_STACK_MAX = 5;
 
+/* Хит-маркер — обратная связь «ТВОЁ попадание зашло»: когда ЛОКАЛЬНАЯ команда
+   попадает по врагу, в позиции врага вспыхивает белое «✕» (расходится и тает
+   за HITMARK_T с). Флоатер «-N» над головой врага может быть вне кадра или
+   потеряться в дыму — маркер короткоживущий и читается в самой гуще боя.
+   Спавнит ТОЛЬКО симулятор (damageCat): в MP жетон симуляции у стороны, ЧЕЙ
+   ход, поэтому маркер остаётся на машине стрелявшего — FRIENDLY FIRE
+   (byTeam === c.team) и СРЕДА (byTeam < 0: мины, ящики, жёсткое приземление)
+   маркера не получают; протокол не тронут. Потолок HITMARK_MAX — пачка
+   (дробь, кластер, пулемёт) не заваливает экран одинаковыми «✕» */
+const HITMARK_T = 0.3;
+const HITMARK_MAX = 12;
+
 /* Таблица оружия живёт в js/weapons.js (WEAPONS_DATA) — баланс правится там.
    normalizeWeapons проставляет дефолты и превращает ammo null -> Infinity
    (в проводе Infinity становится null через JSON round-trip). В мультиплеере
@@ -520,6 +532,8 @@ class Game {
                                // (у наблюдателя ставится из события zapWarn — без team/byIdx/wi)
     this.beams = [];           // {x, y, ang, ex, ey, t} — лучи рейлгана (тают за RAIL_BEAM_T с;
                                // визуал: симулятор свой рождает в tryFire, наблюдатель — из события 'rail')
+    this.hitmarkers = [];      // {x, y, t} — хит-маркеры «твоё попадание зашло» (белое ✕ в позиции
+                               // врага; спавнит ТОЛЬКО симулятор в damageCat — см. HITMARK_T)
     this.railCam = null;       // {list, i, t} — последовательный показ камеры по пораженным рейлганом котам
     this.birds = [];           // стайки: {x, y, v, n, ph}
     this.birdT = rand(4, 10);
@@ -562,6 +576,7 @@ class Game {
     Sfx.holeHum(false);
     this.zaps = []; this.zapPending = null; // зарядка прошлой партии в новую не переезжает
     this.beams = []; this.railCam = null;   // лучи и показ рейлгана — тоже с чистого листа
+    this.hitmarkers = [];     // хит-маркеры прошлой партии в новую не переезжают
     this.stats = { dmg: [0, 0], kills: [0, 0], shots: [0, 0], secrets: [0, 0], deaths: [0, 0], causes: {} };
     this._deathSeen = new Set(); // смерти прошлой партии не считаются в новой
     // гость передаёт уже декодированный PNG-ландшафт хоста; иначе генерим из seed
@@ -1753,6 +1768,13 @@ class Game {
       this.beams[i].t += dt;
       if (this.beams[i].t > RAIL_BEAM_T) this.beams.splice(i, 1);
     }
+    // хит-маркеры тают (визуал живёт HITMARK_T с; спавнит ТОЛЬКО симулятор в
+    // damageCat — в MP на машине наблюдателя своих маркеров нет, но тик общий:
+    // дешёвый и по конвенции визуала)
+    for (let i = this.hitmarkers.length - 1; i >= 0; i--) {
+      this.hitmarkers[i].t += dt;
+      if (this.hitmarkers[i].t > HITMARK_T) this.hitmarkers.splice(i, 1);
+    }
     /* капельки «Коктейля Мурзикова» летят по баллистическим дугам к местам
        воспламенения (общий блок — у ОБЕИХ сторон: наблюдатель спавнит свои
        капельки из события molotovPop, траектория та же — molotovDropArc из
@@ -2419,6 +2441,16 @@ class Game {
     for (const f of this.floaters) if (f.tag === c) stack++;
     if (stack > DMG_STACK_MAX) stack = DMG_STACK_MAX;
     this.addFloater(c.x, c.y - 36 - stack * DMG_STACK_DY, '-' + dmg, DMG_FLOAT_COL[cause] || DMG_FLOAT_COL.boom, c);
+    /* хит-маркер «твоё попадание зашло»: ЛОКАЛЬНАЯ команда попала по ВРАГУ —
+       белое ✕ в позиции врага (смертельный удар тоже помечается). ФРЕНДЛИФАЕР
+       (byTeam === c.team) и СРЕДА (byTeam < 0: мины, ящики, жёсткое приземление)
+       маркера не получают. damageCat зовёт ТОЛЬКО симулятор — в MP маркер
+       остаётся на машине стрелявшего (жетон симуляции у стороны, ЧЕЙ ход);
+       протокол не тронут */
+    if (byTeam >= 0 && byTeam !== c.team && byTeam === this.localTeam()) {
+      if (this.hitmarkers.length >= HITMARK_MAX) this.hitmarkers.shift(); // пачка (дробь/кластер/пулемёт) не заваливает экран
+      this.hitmarkers.push({ x: c.x, y: c.y - 6, t: 0 });
+    }
     if (!quiet) { this.spawnParticles('fur', c.x, c.y, 6); Sfx.hurt(); }
     if (c.hp <= 0) {
       c.hp = 0; c.alive = false;
@@ -2468,6 +2500,7 @@ class Game {
     this.dblLock = false; // фиксация двустволки с матча не переезжает
     this.zapPending = null; // зарядка молнии с матча не переезжает
     this.beams = []; this.railCam = null; this.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля — с матча не переезжают
+    this.hitmarkers = []; // хит-маркеры «твоё попадание зашло» — с матча не переезжают
     Sfx.planeHum(false);
     Sfx.bugBuzz(false); this._bugBuzzOn = false; // жужжание жука замолкает вместе с матчем
     Sfx.mouseRustle(false); this._mouseRustleOn = false; // шуршание мыши замолкает вместе с матчем

@@ -37,6 +37,8 @@ Game.prototype.render = function () {
     this.drawAimUI(ctx);
     this.drawBeamPreview(ctx);
     this.drawParticles(ctx);
+    // хит-маркеры поверх частиц (читаются и в дыму), флоатеры — поверх маркеров
+    this.drawHitmarks(ctx);
     this.drawFloaters(ctx);
     ctx.restore();
   }
@@ -3286,6 +3288,37 @@ Game.prototype.drawParticles = function (ctx) {
       ctx.globalAlpha = alpha;
       ctx.fillStyle = p.color;
       ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
+    }
+    ctx.restore();
+  }
+};
+
+/* Хит-маркер «твоё попадание зашло»: белое ✕ в позиции врага, куда попала
+   ЛОКАЛЬНАЯ команда (спавнит damageCat — только симулятор). Четыре косые
+   штриха слегка расходятся и гаснут за HITMARK_T с; два прохода — тёмная
+   подложка + белое ядро: читается и на ярком небе, и в тёмной пещере
+   (конвенция обводки имён и стрелки у края). Картинка — чистая функция
+   (x, y, t): детерминирована, на паузе замирает вместе с t */
+Game.prototype.drawHitmarks = function (ctx) {
+  for (const m of this.hitmarkers) {
+    const k = clamp(m.t / HITMARK_T, 0, 1);
+    const a = 1 - k;                     // затухание
+    const r0 = 4 + 8 * k, r1 = r0 + 5;   // лёгкое расходится
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (let pass = 0; pass < 2; pass++) {
+      ctx.strokeStyle = pass === 0
+        ? 'rgba(18,12,10,' + (0.7 * a).toFixed(3) + ')'
+        : 'rgba(255,255,255,' + a.toFixed(3) + ')';
+      ctx.lineWidth = pass === 0 ? 4 : 2;
+      ctx.beginPath();
+      for (let q = 0; q < 4; q++) {
+        const ang = Math.PI / 4 + q * Math.PI / 2; // ✕: четыре штриха по диагоналям
+        const cx = Math.cos(ang), cy = Math.sin(ang);
+        ctx.moveTo(m.x + cx * r0, m.y + cy * r0);
+        ctx.lineTo(m.x + cx * r1, m.y + cy * r1);
+      }
+      ctx.stroke();
     }
     ctx.restore();
   }

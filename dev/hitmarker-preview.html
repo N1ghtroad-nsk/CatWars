@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: хит-маркер «твоё попадание зашло»</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; }
+  .cap { text-align: center; opacity: 0.75; padding: 6px 0 0; }
+  #game { display: none; } /* живой рендер-таргет — вне витрины */
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<div class="cap">Сцена 1 — ИИ-режим: три попадания команды 0 по врагам на разных фазах
+  жизни маркера (t=0 — яркий и компактный; середина — рассеивается и гаснет;
+  у конца — еле видно). Белое «✕» с тёмной подложкой — читается и на фоне неба,
+  и на фоне грунта</div>
+<canvas id="s1" width="1280" height="720"></canvas>
+<div class="cap">Зум 2× вокруг группы маркеров (сцена 1)</div>
+<canvas id="z1" width="640" height="360"></canvas>
+
+<div class="cap">Сцена 2 — КОНТРОЛЬ (гейты): френдлифаер (своя по своей), СРЕДА
+  (мина/ящик, byTeam −1) и чужое попадание по своим — маркеров НЕТ.
+  Картинка та же, но ни одного «✕»</div>
+<canvas id="s2" width="1280" height="720"></canvas>
+<pre id="verify" style="text-align:center; opacity:0.8"></pre>
+
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина хит-маркера «твоё попадание зашло» (идея №38 бэклога).
+   Headless-проверки — dev/test-hitmarker.js (гейты/старение/отрисовка/провод).
+   Звук глушим (конвенция отладки: in-app браузеры + WebAudio — грабли). */
+Sfx.ensure = function () { return false; };
+
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'ai', names: ['Мурча', 'Бот-Коты'], hats: [0, 3],
+  seed: 4242, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+/* Спрашивающий — локальная команда 0 (ИИ-режим): её попадания по врагам
+   помечаются. Бьём по трём врагам и выставляем фазы жизни маркеров руками
+   (t=0 / середина / у конца) — так все фазы видны на одном скриншоте */
+const foes = g.cats.filter(c => c.team === 1 && c.alive);
+for (const f of foes) g.damageCat(f, 10, 0, 'boom', 0);
+if (g.hitmarkers.length >= 3) {
+  g.hitmarkers[0].t = 0;
+  g.hitmarkers[1].t = HITMARK_T * 0.5;
+  g.hitmarkers[2].t = HITMARK_T * 0.92;
+}
+/* Камера — на группу врагов (центр масс), маркеры в кадре */
+{
+  const mx = foes.reduce((s, c) => s + c.x, 0) / foes.length;
+  const my = foes.reduce((s, c) => s + c.y, 0) / foes.length;
+  g.cam.x = clamp(mx - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+  g.cam.y = clamp(my - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+}
+g.render();
+
+function blitGame(dstId) {
+  const dst = document.getElementById(dstId);
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.clearRect(0, 0, dst.width, dst.height);
+  cx.drawImage(document.getElementById('game'), 0, 0, VIEW_W, VIEW_H, 0, 0, dst.width, dst.height);
+}
+/* Зум 2× игрового канваса вокруг ЭКРАННОЙ точки: область 640×360 → 2× */
+function zoomScreen(dstId, sx, sy) {
+  const dst = document.getElementById(dstId);
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.clearRect(0, 0, dst.width, dst.height);
+  const sw = 640, sh = 360;
+  const x0 = clamp(sx - sw / 2, 0, VIEW_W - sw);
+  const y0 = clamp(sy - sh / 2, 0, VIEW_H - sh);
+  cx.drawImage(document.getElementById('game'), x0, y0, sw, sh, 0, 0, dst.width, dst.height);
+}
+blitGame('s1');
+zoomScreen('z1', (g.hitmarkers[0] ? g.hitmarkers[0].x : foes[0].x) - g.cam.x,
+               (g.hitmarkers[0] ? g.hitmarkers[0].y : foes[0].y) - g.cam.y);
+
+/* ---- пиксель-проба ВИДИМОСТИ ✕: канвас ещё показывает сцену 1 ---- */
+window.__hm1 = g.hitmarkers.length;
+window.__bright1 = (() => {
+  const m0 = g.hitmarkers[0];
+  if (!m0) return -1;
+  const cx = document.getElementById('game').getContext('2d');
+  const box = 30;
+  const sx = Math.round(m0.x - g.cam.x + (g.shakeX || 0)) - box / 2;
+  const sy = Math.round(m0.y - g.cam.y + (g.shakeY || 0)) - box / 2;
+  const d = cx.getImageData(sx, sy, box, box).data;
+  let n = 0;
+  for (let i = 0; i < d.length; i += 4)
+    if (d[i] > 240 && d[i + 1] > 240 && d[i + 2] > 240) n++;
+  return n;
+})();
+window.__anchor = g.hitmarkers[0] ? { x: g.hitmarkers[0].x, y: g.hitmarkers[0].y } : null;
+
+/* ---- сцена 2: гейты — ничего не помечается ---- */
+g.hitmarkers = [];
+const ally = g.cats.find(c => c.team === 0 && c.alive);
+const foe2 = g.cats.find(c => c.team === 1 && c.alive);
+g.damageCat(ally, 10, 0, 'boom', 0);    /* френдлифаер: своя по своей — нет */
+g.damageCat(foe2, 10, -1, 'boom');      /* СРЕДА: мина/ящик (byTeam −1) — нет */
+g.damageCat(foe2, 10, 1, 'boom', 0);    /* чужая команда попала по своим — нет */
+g.render();
+blitGame('s2');
+
+/* ---- самопроверка (читается через --dump-dom): гейты состоянием + видимость ✕ пикселями ---- */
+{
+  const cx = document.getElementById('game').getContext('2d');
+  const a = window.__anchor || { x: 0, y: 0 };
+  const box = 30;
+  const sx = Math.round(a.x - g.cam.x + (g.shakeX || 0)) - box / 2;
+  const sy = Math.round(a.y - g.cam.y + (g.shakeY || 0)) - box / 2;
+  const d = cx.getImageData(sx, sy, box, box).data; /* канвас = сцена 2 */
+  let n2 = 0;
+  for (let i = 0; i < d.length; i += 4)
+    if (d[i] > 240 && d[i + 1] > 240 && d[i + 2] > 240) n2++;
+  const ok = window.__hm1 === 3 && window.__bright1 >= 25 &&
+             g.hitmarkers.length === 0 && window.__bright1 - n2 >= 20;
+  document.getElementById('verify').textContent =
+    (ok ? 'VERIFY OK' : 'VERIFY FAIL') +
+    ' markers1=' + window.__hm1 + ' bright1=' + window.__bright1 +
+    ' markers2=' + g.hitmarkers.length + ' bright2=' + n2 +
+    ' :: ' + g.cats.map(c => c.team + ':' + c.name + (c.alive ? '' : '(†)')).join(' | ');
+}
+</script>
+</body>
+</html>
