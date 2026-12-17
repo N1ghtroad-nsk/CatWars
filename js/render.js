@@ -28,6 +28,8 @@ Game.prototype.render = function () {
     this.drawDropMarker(ctx);
     // скользкие слои мыла — под котами: коты ходят по плёнке
     for (const s of this.slips) this.drawSlipPatch(ctx, s);
+    // тени котов на грунте — под котами: высота прыжка/откидки читается по тени
+    this.drawCatShadows(ctx);
     this.drawCats(ctx);
     this.drawProjectiles(ctx);
     this.drawTerrainFront(ctx);
@@ -1017,6 +1019,50 @@ Game.prototype._holdArm = function (ctx, furD, x1, y1, x2, y2) {
   ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
   ctx.fillStyle = furD;
   ctx.beginPath(); ctx.arc(x2, y2, 2.6, 0, TAU); ctx.fill();
+};
+
+/* ============================ Тень кота на грунте ============================
+ * У котов не было тени под ногами: в прыжках, откидках и подбросах пружиной
+ * (vy −800 — подъём ~356 px) высоту не за что оценить, а над пропастью/океаном
+ * тяжело понять, где кот приземлится. Теперь: мягкий тёмный эллипс на МЕСТНОЙ
+ * поверхности под котом — луч вниз terrain.groundY от лап (склон, настил моста,
+ * пол пещеры входят честно), размер и альфа гаснут с высотой (у земли — широкий
+ * и тёмный, у предела — уже невидимый). Грунта нет в окне поиска (океан/пропасть)
+ * — тени НЕТ (прецедент: идея №58 бэклога — тень падающего ящика). Грунт НИЖЕ ватерлинии,
+ * а кот ВЫШЕ неё — тень легла бы в море/пролив (морское дно — твёрдый грунт):
+ * тоже пропускаем; в сухой пещере ниже ватерлинии тень сохраняется (кот и пол
+ * ниже — тьма пещеры тени не мешает). Мёртвых не рисуем. Отсечение по окну
+ * камеры ±60 px. Картинка — чистая функция (позиция + ландшафт): this.time НЕ
+ * читается, обе стороны MP рисуют одинаково из своих же позиций (коты лерпят
+ * снапшотом — тени тоже); ПРОТОКОЛ НЕ ТРОНУТ. Вызывается из render() в
+ * world-трансляции ПОСЛЕ скользких слоёв и ДО drawCats (тень — под котами). */
+const CAT_SHADOW_PROBE = 420;  // окно поиска грунта вниз от лап, px (дальше тень всё равно невидима)
+const CAT_SHADOW_MAX_H = 340;  // высота, на которой тень полностью гаснет, px
+const CAT_SHADOW_A = 0.28;     // альфа тени у самой земли
+const CAT_SHADOW_RX0 = 14;     // радиус тени у земли, px (ширина кота: r = 15)
+const CAT_SHADOW_RX1 = 8;      // радиус тени на пределе гашения, px
+
+Game.prototype.drawCatShadows = function (ctx) {
+  const t = this.terrain;
+  if (!t) return;
+  const x0 = this.cam.x - 60, x1 = this.cam.x + VIEW_W + 60;
+  for (const c of this.cats) {
+    if (!c.alive) continue;
+    if (c.x < x0 || c.x > x1) continue; // за кадром
+    const feet = c.y + c.r;
+    const gy = t.groundY(c.x, feet + 1, CAT_SHADOW_PROBE);
+    if (gy === null || gy === undefined) continue; // океан/пропасть — тени нет
+    if (feet < OCEAN_Y && gy > OCEAN_Y) continue;  // тень легла бы в воду
+    const h = clamp(gy - feet, 0, CAT_SHADOW_MAX_H);
+    const k = 1 - h / CAT_SHADOW_MAX_H; // 1 — у земли, 0 — на пределе гашения
+    const a = CAT_SHADOW_A * k;
+    if (a < 0.02) continue;
+    const rx = CAT_SHADOW_RX1 + (CAT_SHADOW_RX0 - CAT_SHADOW_RX1) * k;
+    ctx.fillStyle = 'rgba(12,9,18,' + a.toFixed(3) + ')';
+    ctx.beginPath();
+    ctx.ellipse(c.x, gy + 1, rx, rx * 0.32, 0, 0, TAU);
+    ctx.fill();
+  }
 };
 
 Game.prototype.drawCats = function (ctx) {

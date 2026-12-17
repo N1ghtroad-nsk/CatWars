@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: тень кота на грунте</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; }
+  .cap { text-align: center; opacity: 0.75; padding: 6px 0 0; }
+  #game { display: none; } /* живой рендер-таргет — вне витрины */
+</style>
+</head>
+<body>
+<canvas id="game" width="1280" height="720"></canvas>
+<div class="cap">Сцена 1 — тень кота на грунте: три кота на разных высотах над
+  поверхностью (у земли — широкий и тёмный; 120 px — заметно светлее; 260 px —
+  еле виден). Тень — мягкий тёмный эллипс на МЕСТНОЙ поверхности (луч вниз
+  terrain.groundY от лап)</div>
+<canvas id="s1" width="1280" height="720"></canvas>
+<div class="cap">Зум 3× вокруг кота у земли (тень под лапами)</div>
+<canvas id="z1" width="640" height="360"></canvas>
+
+<div class="cap">Сцена 2 — КОНТРОЛЬ: та же сцена с ОТКЛЮЧЁННОЙ тенью
+  (drawCatShadows заменён на no-op). Пиксель-проба сравнивает яркость боксов
+  под котами на двух кадрах: дельта > 0 там, где тень есть, и ≈ 0 у контроля
+  (кот за пределами гашения) — см. #verify</div>
+<canvas id="s2" width="1280" height="720"></canvas>
+<pre id="verify" style="text-align:center; opacity:0.8"></pre>
+
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина тени кота на грунте (идея №64 бэклога).
+   Headless-проверки — dev/test-catshadow.js (гейты/гашение/детерминизм/провод).
+   Звук глушим (конвенция отладки: in-app браузеры + WebAudio — грабли). */
+Sfx.ensure = function () { return false; };
+/* перехват ошибок рендера — пишутся в #verify (живая проверка чистоты кадра) */
+globalThis.__errs = [];
+window.addEventListener('error', (e) => { globalThis.__errs.push(String(e.message)); });
+
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'ai', names: ['Мурча', 'Бот-Коты'], hats: [0, 3],
+  seed: 777, weather: 'clear', catsPerTeam: 3, arsenal: 'rich',
+});
+
+/* Три кота команды 0 на разных высотах над МЕСТНОЙ поверхностью:
+   у земли (h=0), 120 px и 260 px. Физику не гоняем — тень чистая функция
+   позиции и ландшафта, этого достаточно для витрины */
+const heights = [0, 120, 260];
+const team0 = g.cats.filter(c => c.team === 0 && c.alive);
+const lifted = [];
+for (let i = 0; i < Math.min(3, team0.length); i++) {
+  const c = team0[i];
+  const gy = g.terrain.groundY(c.x, c.y + c.r + 1, CAT_SHADOW_PROBE);
+  c.y = gy - c.r - heights[i];
+  c.onGround = false; c.vy = 0;
+  lifted.push({ c: c, h: heights[i], gy: gy });
+}
+/* Камера — на группу (центр масс), все тени в кадре */
+{
+  const mx = lifted.reduce((s, l) => s + l.c.x, 0) / lifted.length;
+  const my = lifted.reduce((s, l) => s + l.gy, 0) / lifted.length;
+  g.cam.x = clamp(mx - VIEW_W / 2, 0, WORLD_W - VIEW_W);
+  g.cam.y = clamp(my - VIEW_H / 2, 0, WORLD_H - VIEW_H);
+}
+
+/* ---- пиксель-проба: сумма яркости бокса под котом (экранные координаты) ---- */
+function darkSum(sx, sy) {
+  const cx = document.getElementById('game').getContext('2d');
+  const w = 40, h = 16;
+  const x0 = Math.round(sx - w / 2), y0 = Math.round(sy - h / 2);
+  const d = cx.getImageData(x0, y0, w, h).data;
+  let s = 0;
+  for (let i = 0; i < d.length; i += 4) s += d[i] + d[i + 1] + d[i + 2];
+  return s;
+}
+const boxOf = (l) => ({
+  sx: l.c.x - g.cam.x + (g.shakeX || 0),
+  sy: l.gy + 1 - g.cam.y + (g.shakeY || 0),
+});
+
+/* Кадр A — с тенью */
+g.render();
+const sumA = lifted.map(l => darkSum(boxOf(l).sx, boxOf(l).sy));
+function blitGame(dstId) {
+  const dst = document.getElementById(dstId);
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  cx.clearRect(0, 0, dst.width, dst.height);
+  cx.drawImage(document.getElementById('game'), 0, 0, VIEW_W, VIEW_H, 0, 0, dst.width, dst.height);
+}
+blitGame('s1');
+/* Зум 3× вокруг кота у земли */
+{
+  const l0 = lifted[0];
+  const dst = document.getElementById('z1');
+  const cx = dst.getContext('2d');
+  cx.imageSmoothingEnabled = false;
+  const sw = 640 / 3, sh = 360 / 3;
+  const x0 = clamp(l0.c.x - g.cam.x - sw / 2, 0, VIEW_W - sw);
+  const y0 = clamp(l0.gy - g.cam.y - sh / 2, 0, VIEW_H - sh);
+  cx.drawImage(document.getElementById('game'), x0, y0, sw, sh, 0, 0, dst.width, dst.height);
+}
+
+/* Кадр B — КОНТРОЛЬ: тень отключена, сцена та же */
+const realShadows = g.drawCatShadows;
+g.drawCatShadows = function () {};
+g.render();
+const sumB = lifted.map(l => darkSum(boxOf(l).sx, boxOf(l).sy));
+g.drawCatShadows = realShadows;
+blitGame('s2');
+
+/* ---- самопроверка (читается через --dump-dom): дельты яркости ---- */
+{
+  const delta = sumB.map((b, i) => b - sumA[i]); // > 0 — тень затемнила бокс
+  const ok = delta[0] > 200 && delta[1] > 60 && delta[2] >= 0 &&
+             delta[0] > delta[1] && delta[1] >= delta[2] &&
+             globalThis.__errs.length === 0;
+  document.getElementById('verify').textContent =
+    (ok ? 'VERIFY OK' : 'VERIFY FAIL') +
+    ' deltas=' + delta.join('/') +
+    ' heights=' + heights.join('/') +
+    ' errs=' + globalThis.__errs.length +
+    ' :: ' + g.cats.map(c => c.team + ':' + c.name + (c.alive ? '' : '(†)')).join(' | ');
+}
+</script>
+</body>
+</html>
