@@ -8,7 +8,8 @@
      ход/конец матча/сон/мыло/стан — не садится; замах windT едет за aim.power
      и тает; бросковый жест throwT/throwW ставит tryFire (у метательного) и
      НЕ ставит у трубы; тик живёт вне guard'а state==='playing';
-   - гейт отрисовки _holdWeapon (только активный кот своей команды) и зеркальный
+   - гейт отрисовки _holdWeapon (активный кот: своей команды — выбор, врага —
+     foeAim; без foeAim чужой ход даёт null) и зеркальный
      угол прицела _holdAimAngle (face=-1: π−a, кламп — ствол не смотрит сквозь
      тело и в грунт);
    - СМОК отрисовки: drawCat не падает ни на одном оружии таблицы (сидя,
@@ -256,7 +257,7 @@ const aimCases = ev(`
     const cases = [[1, -0.7, -0.7], [1, 2.5, HOLD_AIM_MAX], [-1, -(Math.PI - 0.7), -0.7], [-1, -0.7, HOLD_AIM_MIN], [1, -3.0, HOLD_AIM_MIN]];
     for (const [face, a, want] of cases) {
       g.shooter.face = face; g.aim.angle = a;
-      out.push([g._holdAimAngle(g.shooter), want]);
+      out.push([g._holdAimAngle(g.shooter, a), want]);
     }
     return out;
   })();

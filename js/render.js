@@ -1031,16 +1031,18 @@ function drawHatOn(ctx, kind, t, hx, hy, col) {
 }
 
 /* ==================== Оружие в лапах (сидящий кот) ====================
-   Неподвижный активный кот СВОЕЙ команды садится на задницу (sitT анимирует
-   game._updateHold) и держит выбранное оружие; пошёл шагом — встаёт. Классы
+   Неподвижный активный кот садится на задницу (sitT анимирует
+   game._updateHold) и держит оружие; пошёл шагом — встаёт. Своя команда
+   держит СВОЙ выбор (selectedWeapon + aim); враг держит foeAim — в MP он
+   едет снапшотом (поля sw/aa/ap), в режиме ИИ блокировку выстрела ставит
+   aiLockAim за AI_AIM_T с до выстрела: враг виден как живой игрок, его
+   ствол идёт за его прицелом. Классы
    (weaponHoldKind в game.js): 'throw' — метательное «как есть» в лапе (замах
    при наборе силы, бросковый жест после отпуска); 'tube' — плечная труба
    базукиного типа с закраинами (свой цвет каждому оружию); 'gun' — нормальная
    пушка (пулемёт/огнемёт/рейлган); 'radio' — рация с антенной для вызова
    авиаударов. Стволы идут за прицелом (в зеркальном пространстве кота, с
-   клампом — не смотрят сквозь тело) и «поднимаются» вместе с sitT.
-   Чисто локальный визуал: протокол не тронут — выбор оружия соперника по
-   сети не едет, каждая сторона видит свой (как hurtT/паника) */
+   клампом — не смотрят сквозь тело) и «поднимаются» вместе с sitT */
 
 const HOLD_ARM_LEN = 10.5;   // длина руки (плечо → лапа), px
 const HOLD_ARM_REST = -0.35; // угол руки в покое (вперёд, чуть вверх)
@@ -1057,23 +1059,13 @@ const TUBE_SKINS = {
   arty:    { body: '#94433c', dark: '#6b2c27', ring: '#d9a441', sight: '#4a1f1b' },
 };
 
-/* Кто держит оружие: активный кот ЛОКАЛЬНОЙ команды (тот же гейт, что у
-   game._updateHold — там sitT уже анимирован). {c, w, kind} или null */
-Game.prototype._holdWeapon = function () {
-  if (this.state !== 'playing') return null;
-  const w = WEAPONS[this.selectedWeapon];
-  const kind = weaponHoldKind(w);
-  if (!kind || this.turnTeam !== this.localTeam()) return null;
-  const c = this.activeCat();
-  return (c && c.alive) ? { c: c, w: w, kind: kind } : null;
-};
-
 /* Угол прицела в зеркальном пространстве кота (+x — куда смотрит кот):
    при face = -1 всё рисуется под scale(-1, …), поэтому мирный угол
    разворачивается обратно (π − a) и нормализуется; кламп — ствол не смотрит
-   сквозь тело и в грунт (целился назад — труба встанет вверх-вперёд) */
-Game.prototype._holdAimAngle = function (c) {
-  let la = c.face === 1 ? this.aim.angle : Math.PI - this.aim.angle;
+   сквозь тело и в грунт (целился назад — труба встанет вверх-вперёд).
+   angle — свой aim.angle либо прицел врага (foeAim.a) */
+Game.prototype._holdAimAngle = function (c, angle) {
+  let la = c.face === 1 ? angle : Math.PI - angle;
   la = Math.atan2(Math.sin(la), Math.cos(la));
   return clamp(la, HOLD_AIM_MIN, HOLD_AIM_MAX);
 };
@@ -1427,7 +1419,7 @@ Game.prototype.drawCat = function (ctx, c) {
   ctx.stroke();
 
   /* Оружие в лапах — поверх всего (руки и оружие перед грудью); только
-     у сидящего кота с выбранным оружием своей команды (hw) */
+     у сидящего кота с оружием в лапах (hw — своё ИЛИ врага: _holdWeapon) */
   if (hw) this._drawHoldWeapon(ctx, c, hw, s, furDark);
 
   ctx.restore();
@@ -1440,22 +1432,24 @@ Game.prototype.drawCat = function (ctx, c) {
 Game.prototype._drawHoldWeapon = function (ctx, c, hw, s, furD) {
   ctx.save();
   ctx.globalAlpha *= Math.min(1, s * 1.6);
-  if (hw.kind === 'throw') this._drawHoldThrow(ctx, c, hw.w, s, furD);
-  else if (hw.kind === 'tube') this._drawHoldTube(ctx, c, hw.w, s, furD);
-  else if (hw.kind === 'gun') this._drawHoldGun(ctx, c, hw.w, s, furD);
-  else this._drawHoldRadio(ctx, c, hw.w, s, furD);
+  if (hw.kind === 'throw') this._drawHoldThrow(ctx, c, hw, s, furD);
+  else if (hw.kind === 'tube') this._drawHoldTube(ctx, c, hw, s, furD);
+  else if (hw.kind === 'gun') this._drawHoldGun(ctx, c, hw, s, furD);
+  else this._drawHoldRadio(ctx, c, hw, s, furD);
   ctx.restore();
 };
 
 /* МЕТАТЕЛЬНОЕ — «как есть» в передней лапе. Плечо НИЗКО (у груди) и предмет
    вынесен ВПЕРЁД от головы — иначе лежит на щеке и сливается с шерстью.
-   Замах (windT — сглаженный aim.power, _updateHold): рука с оружием уходит
+   Замах (windT — сглаженная зарядка: свой aim.power / враг — foeAim.p,
+   _updateHold): рука с оружием уходит
    назад-вверх, остриё предмета смотрит вверх; бросковый жест (throwT —
    ставит tryFire при отпуске): рука домашивает вперёд-вниз с ease-out из
    положения замаха момента отпуска (throwW). Предмет повёрнут по itemRot —
    той же дуге, что и рука */
-Game.prototype._drawHoldThrow = function (ctx, c, w, s, furD) {
-  const la = this._holdAimAngle(c);
+Game.prototype._drawHoldThrow = function (ctx, c, hw, s, furD) {
+  const w = hw.w;
+  const la = this._holdAimAngle(c, hw.angle);
   const w0 = clamp(c.windT || 0, 0, 1);
   const q = c.throwT > 0 ? 1 - c.throwT / THROW_T : 0;
   let armA, itemRot;
@@ -1483,10 +1477,11 @@ Game.prototype._drawHoldThrow = function (ctx, c, w, s, furD) {
    (TUBE_SKINS). Ось — плечо; ствол поднимается от почти горизонтального
    к углу прицела вместе с посадкой (s); при наборе силы — лёгкая дрожь
    и труба отъезжает назад по оси (натяжение) */
-Game.prototype._drawHoldTube = function (ctx, c, w, s, furD) {
+Game.prototype._drawHoldTube = function (ctx, c, hw, s, furD) {
+  const w = hw.w;
   const sk = TUBE_SKINS[w.key] || TUBE_SKINS.bazooka;
-  const la = this._holdAimAngle(c);
-  const pw0 = (this.aim.charging && this.phase === 'aim') ? clamp(this.aim.power / 100, 0, 1) : 0;
+  const la = this._holdAimAngle(c, hw.angle);
+  const pw0 = (hw.charging && this.phase === 'aim') ? clamp(hw.power / 100, 0, 1) : 0;
   const ang = lerp(-0.12, la, s) + (pw0 > 0 ? Math.sin(this.time * 34) * 0.025 * pw0 : 0);
   const ca = Math.cos(ang), sa = Math.sin(ang);
   const px = 4, py = 1; // ось — плечо (НИЗКО: труба лежит на груди, не закрывает морду)
@@ -1521,8 +1516,9 @@ Game.prototype._drawHoldTube = function (ctx, c, w, s, furD) {
    посадкой. Детали по оружию: пулемёт — перфорированный кожух и магазин;
    огнемёт — раструб и поджигающее пламя у дула; рейлган — гладкий ствол
    с синим сердечником и эмиттерами */
-Game.prototype._drawHoldGun = function (ctx, c, w, s, furD) {
-  const la = this._holdAimAngle(c);
+Game.prototype._drawHoldGun = function (ctx, c, hw, s, furD) {
+  const w = hw.w;
+  const la = this._holdAimAngle(c, hw.angle);
   const ang = lerp(0.3, la, s);
   const ca = Math.cos(ang), sa = Math.sin(ang);
   const px = 6, py = 1; // ось — передние лапы (грудь)
@@ -1593,7 +1589,8 @@ Game.prototype._drawHoldGun = function (ctx, c, w, s, furD) {
    в передней лапе — динамик, ручка громкости, мигающий индикатор и длинная
    антенна с шариком. Акцент свой у каждого оружия (авианалёт — зелёный,
    лавовый — оранжевый); рация чуть покачивается вместе с антенной */
-Game.prototype._drawHoldRadio = function (ctx, c, w, s, furD) {
+Game.prototype._drawHoldRadio = function (ctx, c, hw, s, furD) {
+  const w = hw.w;
   const lava = !!w.lava;
   const body = lava ? '#6b4038' : '#49525f';
   const bodyD = lava ? '#482923' : '#313842';

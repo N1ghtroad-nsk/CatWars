@@ -22,6 +22,13 @@ function aiWeightedPick(items, wts) {
 const AI_RETREAT_MIN = 220;
 const AI_RETREAT_MAX = 380;
 
+/* Блокировка выстрела («оружие в лапах» врага): оружие и угол фиксируются
+   AI_AIM_T секунд ДО выстрела (aiLockAim) — кот перестаёт блуждать, садится
+   и поднимает ствол на цель (render._holdWeapon рисует его из foeAim): враг
+   виден как живой игрок, и заблокированная баллистика не устаревает от
+   движения. aiShoot стреляет заблокированным планом */
+const AI_AIM_T = 1.0;
+
 /* Ловушка мимика (идея бэклога №32): ящик развозки — ловушка для котов
    (MIMIC_CHANCE 0.24, зуб под крышкой виден игроку). Бот НЕ гоняется за
    мимиком как за призом (_aiCrate его пропускает — укус стоил бы 25 hp),
@@ -148,6 +155,7 @@ Object.assign(Game.prototype, {
     this.aiT = rand(1.6, 3.0);
     this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiBlockedT = 0;
     this.aiNoCrate = false; this.aiChaseT = 0; this.aiWanderT = 0;
+    this.aiAim = null; this.foeAim = null; // блокировка выстрела прошлого хода не переезжает
     const me = this.activeCat();
     if (!me) return;
     this.aiTarget = this._aiPickTarget(me); // цель на ход: добить раненого / ближнего / у кромки
@@ -165,6 +173,15 @@ Object.assign(Game.prototype, {
   aiThink(dt) {
     const me = this.activeCat();
     if (!me || !me.alive) { this.aiDir = 0; return; }
+    /* Блокировка выстрела: за AI_AIM_T с до выстрела фиксируем оружие и угол —
+       кот стоит на месте и целится (не блуждает и не прыгает): «оружие в
+       лапах» видно, а заблокированная баллистика не устаревает от движения.
+       ТОЛЬКО фаза aim: в отходе (flight) aiThink ведёт кота к цели побега —
+       повторная блокировка там остановила бы его посреди отхода */
+    if (this.phase === 'aim') {
+      if (this.aiT <= AI_AIM_T && !this.aiAim) this.aiLockAim();
+      if (this.aiAim) { this.aiDir = 0; this.aiJump = false; return; }
+    }
     /* отход после выстрела (фаза flight + открытое окно): НЕ гоняемся за
        ящиками — цель теперь «бежать» (aiGoalX развернут в aiShoot ПРОТИВ от
        точки угрозы); погоня за ящиком на стороне взрыва вытащила бы бота
@@ -223,9 +240,26 @@ Object.assign(Game.prototype, {
     } else this.aiStuckT = 0;
   },
 
-  aiShoot() {
+  /* Блокировка выстрела («оружие в лапах» врага): за AI_AIM_T с до выстрела
+     фиксируем оружие и угол — кот перестаёт блуждать, садится и поднимает
+     ствол на цель (render._holdWeapon рисует его из foeAim): враг виден как
+     живой игрок, и заблокированная баллистика не устаревает от движения.
+     Нет цели/оружия — блокировать нечего: aiShoot пересчитает на месте */
+  aiLockAim() {
     const me = this.activeCat();
     if (!me || !me.alive) return;
+    const plan = this._aiPlanShot(me);
+    if (!plan || plan.skip) return;
+    this.aiAim = plan;
+    this.foeAim = { wi: plan.wi, a: plan.a, p: -1 };
+  },
+
+  /* План выстрела: оружие + угол + сила + точка угрозы — вынесен из aiShoot
+     (логика выбора дословно): aiLockAim считает его за AI_AIM_T с до
+     выстрела (блокировка), aiShoot стреляет. Возврат: {wi, a, pw, threatX,
+     target} — стреляем; {skip: true} — оружия нет (ход пропускаем);
+     null — цели нет (не стреляем) */
+  _aiPlanShot(me) {
     /* тактическая ловушка (идея №32): приземлившийся мимик РЯДОМ с врагом —
        подрываем ящик выстрелом издалека: содержимое бьёт по врагу НА МЕСТЕ
        ящика, а бот и его коты держатся дальше AI_MIMIC_SAFE. Обычный выстрел
@@ -233,21 +267,17 @@ Object.assign(Game.prototype, {
        возможности — обычная схема ниже (цель → ситуативные ветки → пул) */
     const trap = this._aiMimicTrap(me);
     if (trap) {
-      this.aiDir = 0; this.aiJump = false; // стреляем на месте
-      this.aiLastW = trap.wi;
       const noise = trap.d < 70 ? 2.5 : 6; // та же модель точности, что у выстрела по коту
       const a = (trap.a + rand(-noise, noise)) * Math.PI / 180;
       const pw = clamp(trap.p + rand(-6, 6), 15, 100);
-      if (this.tryFire(1, a, pw, trap.wi)) this._aiRetreat(me, trap.cr.x);
-      return;
+      return { wi: trap.wi, a: a, pw: pw, threatX: trap.cr.x, target: null };
     }
     /* цель на ход: закоммичена в aiPlanTurn (бот не метается между выстрелами);
        если она погибла (или хода не было) — выбираем заново по той же оценке */
     let target = this.aiTarget;
     if (!target || !target.alive) target = this._aiPickTarget(me);
     this.aiTarget = target;
-    if (!target) return;
-    this.aiDir = 0; this.aiJump = false; // стреляем на месте
+    if (!target) return null;
     const dTar = dist(me.x, me.y, target.x, target.y);
     /* ситуативно: молоко — когда ранен; валерьянка усыпляет близкого врага
        (его следующий ход сгорает); пузырь распихивает близкого врага.
@@ -279,21 +309,16 @@ Object.assign(Game.prototype, {
       });
       if (pool.length) wi = aiWeightedPick(pool, wts);
     }
-    if (wi < 0) { this.skipTurn(); return; }
-    this.aiLastW = wi;
+    if (wi < 0) return { skip: true };
     const w = WEAPONS[wi];
     /* точка угрозы (откуда разлетится урон): для молнии/авиаудара/лавого удара
        tryFire сам берёт БЛИЖАЙШИМ врагом (airTarget в ход бота пуст — человек
        не целится в ход бота), для баллистики и молока бот целится в aiTarget */
     const threatX = (w.zap || w.plane || w.lava) ? this.fallbackAirTarget(1, me).x : target.x;
-    if (wi === MILK_WI) { // вылить молоко себе под лапы (и отойти от врага)
-      if (this.tryFire(1, -Math.PI / 2 + rand(-0.25, 0.25), rand(18, 32), MILK_WI)) this._aiRetreat(me, threatX);
-      return;
-    }
-    if (w.zap) { // молния: угол не важен — целью станет ближайший враг
-      if (this.tryFire(1, rand(-Math.PI, -0.2), 50, wi)) this._aiRetreat(me, threatX);
-      return;
-    }
+    if (wi === MILK_WI) // вылить молоко себе под лапы (и отойти от врага)
+      return { wi: wi, a: -Math.PI / 2 + rand(-0.25, 0.25), pw: rand(18, 32), threatX: threatX, target: target };
+    if (w.zap) // молния: угол не важен — целью станет ближайший враг
+      return { wi: wi, a: rand(-Math.PI, -0.2), pw: 50, threatX: threatX, target: target };
     let best = null, bestD = 1e9;
     for (let angDeg = -176; angDeg <= -6; angDeg += 4) {
       for (let pw = 22; pw <= 100; pw += 8) {
@@ -305,7 +330,23 @@ Object.assign(Game.prototype, {
     const noise = bestD < 70 ? 2.5 : 6;
     const a = (best.a + rand(-noise, noise)) * Math.PI / 180;
     const pw = clamp(best.p + rand(-6, 6), 15, 100);
-    if (this.tryFire(1, a, pw, wi)) this._aiRetreat(me, threatX);
+    return { wi: wi, a: a, pw: pw, threatX: threatX, target: target };
+  },
+
+  aiShoot() {
+    const me = this.activeCat();
+    if (!me || !me.alive) return;
+    /* стреляем заблокированным планом (aiLockAim); если блокировки не было
+       (или цель успела погибнуть) — пересчитываем на месте, как до блокировки */
+    let plan = this.aiAim;
+    if (plan && plan.target && !plan.target.alive) plan = null;
+    if (!plan) plan = this._aiPlanShot(me);
+    this.aiAim = null;
+    if (!plan) return;
+    if (plan.skip) { this.skipTurn(); return; }
+    this.aiDir = 0; this.aiJump = false; // стреляем на месте
+    this.aiLastW = plan.wi;
+    if (this.tryFire(1, plan.a, plan.pw, plan.wi)) this._aiRetreat(me, plan.threatX);
   },
 
   simShotDistance(cat, target, angle, power, w) {

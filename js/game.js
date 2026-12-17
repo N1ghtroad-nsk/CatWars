@@ -586,6 +586,15 @@ class Game {
     this.aiNoCrate = false; this.aiBlockedT = 0; this.aiChaseT = 0; this.aiWanderT = 0;
     this.aiDeadCrates = []; // x ящиков, за которыми ИИ уже не пойдёт (за водой/обрывом)
     this.aiTarget = null;   // цель атаки на ход ИИ (самый выгодный враг; выбирается в aiPlanTurn)
+    this.aiAim = null;      // блокировка выстрела ИИ: план ({wi, a, pw, threatX, target} или {skip:true});
+                            // aiLockAim фиксирует его за AI_AIM_T с до выстрела — кот садится и целится
+                            // («оружие в лапах» врага видно), aiShoot стреляет планом; сброс aiPlanTurn
+    /* Прицел врага для «оружия в лапах»: {wi, a, p} — оружие, угол и заряд (p ≥ 0 —
+       зарядка, −1 — нет) АКТИВНОГО КОТА ЧУЖОЙ команды. MP: едет снапшотом
+       (опциональные поля sw/aa/ap, applySnapshot — старый хост не шлёт, guard
+       оставляет null); режим ИИ: фиксирует aiLockAim. null — враг без оружия
+       (старый хост / ИИ ещё не залочил выстрел / хот-сит — там враг не нужен) */
+    this.foeAim = null;
     this.time = 0;
     this.seed = 1;
     this.names = ['Барсик', 'Мурка'];
@@ -709,6 +718,7 @@ class Game {
     this.aiGoalX = WORLD_W / 2; this.aiNoCrate = false; this.aiBlockedT = 0; this.aiChaseT = 0; this.aiWanderT = 0;
     this.aiDeadCrates = [];
     this.aiTarget = null; // цель атаки прошлой партии в новую не переезжает
+    this.aiAim = null; this.foeAim = null; // блокировка выстрела ИИ и прицел врага в новую партию не переезжают
     this.selectedWeapon = 0;
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
     this.bugSteer = 0;   // поворот супер-жука в полёте (A/D)
@@ -1043,27 +1053,59 @@ class Game {
     return this.sprays.some(s => s.owner !== undefined);
   }
 
+  /* Кто держит оружие: АКТИВНЫЙ кот — своей команды (тот же гейт, что у
+     game._updateHold — там sitT уже анимирован) или враг (если его прицел
+     известен: foeAim — снапшот sw/aa/ap в MP или блокировка aiLockAim у ИИ).
+     ЧИСТЫЙ запрос состояния (канваса нет) — живёт в game.js: _updateHold
+     гейсит им sitT/windT у всех ролей, а drawCat (render.js) рисует то же
+     самое оружие; headless-стенды грузят game.js без render.js.
+     {c, w, kind, angle, charging, power} или null: angle/charging/power —
+     источник прицела для ствола (свой: this.aim; враг: foeAim) */
+  _holdWeapon() {
+    if (this.state !== 'playing') return null;
+    const c = this.activeCat();
+    if (!c || !c.alive) return null;
+    if (this.turnTeam === this.localTeam()) {
+      const w = WEAPONS[this.selectedWeapon];
+      const kind = weaponHoldKind(w);
+      if (!kind) return null;
+      return { c: c, w: w, kind: kind, angle: this.aim.angle, charging: !!this.aim.charging, power: this.aim.power };
+    }
+    /* Враг: оружие и прицел — из foeAim (MP: снапшот sw/aa/ap; ИИ: aiLockAim).
+       Старый хост поля не шлёт — foeAim null, враг без оружия, как раньше;
+       wi вне таблицы (расхождение арсеналов) — тоже null (защита) */
+    const fa = this.foeAim;
+    if (!fa) return null;
+    const w = WEAPONS[fa.wi];
+    const kind = weaponHoldKind(w);
+    if (!kind) return null;
+    const chg = fa.p >= 0;
+    return { c: c, w: w, kind: kind, angle: fa.a, charging: chg, power: chg ? fa.p : 0 };
+  }
+
   /* Оружие в лапах (чистый визуал; тикает у ВСЕХ ролей и состояний — вызов
      в update вне guard'а state==='playing', поэтому после конца матча коты
-     встают сами): активный кот СВОЕЙ команды садится на задницу (sitT 0→1)
-     и держит выбранное оружие, пока неподвижен; пошёл шагом — встаёт.
+     встают сами): активный кот садится на задницу (sitT 0→1) и держит оружие,
+     пока неподвижен; пошёл шагом — встаёт. Своя команда держит СВОЙ выбор
+     (selectedWeapon + aim); враг — свой foeAim (MP: снапшот sw/aa/ap, ИИ:
+     блокировка aiLockAim) — тот же принцип на обеих сторонах.
      Неподвижность меряется скоростью ПОЗИЦИИ (прецедент — детектор ходьбы
      камеры в updateCamera): onGround/vx по сети не едут, у наблюдателя
      позиции лерпятся снапшотами — тот же критерий работает на всех сторонах.
-     windT — сглаженный замах метательного (за aim.power при зарядке);
-     throwT тает, throwW (запомненный замах отпуска) читает отрисовка */
+     windT — сглаженный замах метательного (за зарядку: aim.power у своих,
+     foeAim.p у врага); throwT тает, throwW (запомненный замах отпуска)
+     читает отрисовка */
   _updateHold(dt) {
-    const w = WEAPONS[this.selectedWeapon];
-    const kind = this.state === 'playing' ? weaponHoldKind(w) : null;
-    const hold = kind && this.turnTeam === this.localTeam() ? this.activeCat() : null;
+    const hold = this._holdWeapon(); // {c, w, kind, angle, charging, power} или null
+    const holdC = hold ? hold.c : null; // кот, который держит оружие (свой ИЛИ враг)
     for (const c of this.cats) {
       const spd = dt > 0 ? Math.hypot(c.x - c._holdX, c.y - c._holdY) / dt : 0;
       c._holdX = c.x; c._holdY = c.y;
-      const want = (c === hold && c.alive && spd <= HOLD_SPD &&
+      const want = (c === holdC && c.alive && spd <= HOLD_SPD &&
         !c.panic && !c.sleeping && c.slipT <= 0 && c.lockT <= 0) ? 1 : 0;
       c.sitT = clamp(c.sitT + (want ? dt : -dt) / HOLD_SIT_T, 0, 1);
-      const wt = (c === hold && kind === 'throw' && this.aim.charging && this.phase === 'aim')
-        ? clamp(this.aim.power / 100, 0, 1) : 0;
+      const wt = (c === holdC && hold.kind === 'throw' && hold.charging && this.phase === 'aim')
+        ? clamp(hold.power / 100, 0, 1) : 0;
       c.windT += (wt - c.windT) * Math.min(1, dt * 12);
       if (c.windT < 0.002) c.windT = 0; // без хвостового остатка (экспонента не доходит до нуля)
       c.throwT = Math.max(0, c.throwT - dt);
@@ -1621,8 +1663,11 @@ class Game {
     if (w.boomerang) Sfx.boomerang(); // свист броска (наблюдатель слышит его из флага bm события 'shot')
     // событие для наблюдателя расширено координатами дула, флагом тяжести и
     // звуком выстрела (старый клиент лишние поля проигнорирует; старый формат
-    // — guard в applySnapshot: без snd он слышит «мяу», как раньше)
-    this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: heavy ? 1 : 0, bm: w.boomerang ? 1 : 0, snd });
+    // — guard в applySnapshot: без snd он слышит «мяу», как раньше).
+    // tw — бросковый жест «оружия в лапах» для наблюдателя: сила запомненного
+    // замаха, если оружие метательное (−1 — не метательное; старый клиент
+    // поле проигнорирует, новый со старым симулятором жест не получит)
+    this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: heavy ? 1 : 0, bm: w.boomerang ? 1 : 0, snd, tw: weaponHoldKind(w) === 'throw' ? Math.round(pw) : -1 });
     return true;
   }
 
@@ -2693,6 +2738,7 @@ class Game {
     this.aim.charging = false;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика с матча не переезжает
     this.dblLock = false; // фиксация двустволки с матча не переезжает
+    this.aiAim = null; this.foeAim = null; // блокировка выстрела ИИ и прицел врага с матча не переезжают
     this.zapPending = null; // зарядка молнии с матча не переезжает
     this.beams = []; this.railCam = null; this.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля — с матча не переезжают
     this.hitmarkers = []; // хит-маркеры «твоё попадание зашло» — с матча не переезжают
@@ -3024,6 +3070,16 @@ class Game {
          Старый клиент лишнее поле проигнорирует; новый со старым хостом
          поля не получит — m.db undefined → false */
       db: this.dblLock ? 1 : 0,
+      /* «оружие в лапах» врага: выбор и прицел СИМУЛЯТОРА (чей ход — того
+         выбор и прицел) — наблюдатель рисует их на активном коте чужой
+         команды: ствол врага идёт за его прицелом. sw — индекс оружия,
+         aa — угол прицела (рад), ap — сила зарядки (−1 — не заряжает).
+         Опциональные поля: старый клиент лишнее проигнорирует; новый со
+         старым хостом полей не получит — guard в applySnapshot оставит
+         foeAim null (враг без оружия, как раньше) */
+      sw: this.selectedWeapon,
+      aa: +this.aim.angle.toFixed(2),
+      ap: this.aim.charging ? Math.round(this.aim.power) : -1,
       /* 9-е поле — dmg: урон, нанесённый котом («MVP матча»). Старый клиент
          лишнее поле проигнорирует; новый со старым хостом a[8] не получит —
          guard в applySnapshot оставит локальное значение */
@@ -3102,6 +3158,12 @@ class Game {
        снапшотов гостя — на случай возврата жетона сторожем). Старый хост
        поля не шлёт — false, как и было */
     this.dblLock = !!m.db;
+    /* прицел врага для «оружия в лапах»: выбор и угол симулятора прилетают
+       полями sw/aa/ap (см. buildSnapshot) — рисуем их на активном коте чужой
+       команды (render._holdWeapon). Старый хост поля не шлёт — guard: foeAim
+       остаётся null, враг без оружия, как раньше. Каждый снапшот обновляет —
+       ствол врага следует за прицелом соперника с частотой снапшотов */
+    if (m.sw !== undefined) this.foeAim = { wi: m.sw | 0, a: m.aa !== undefined ? m.aa : 0, p: m.ap !== undefined ? m.ap : -1 };
     for (const a of m.c) {
       const c = this.catAt(a[0], a[1]);
       if (!c) continue;
@@ -3328,6 +3390,13 @@ class Game {
             const c = this.catAt(e.team, e.idx);
             if (c) { c.recoilT = RECOIL_T; c.recoilA = e.a || 0; }
           }
+        }
+        /* бросковый жест «оружия в лапах»: рука врага домашивает вперёд после
+           отпуска (tw — сила запомненного замаха; −1/отсутствие — не
+           метательное или старый симулятор не шлёт — жеста нет, как раньше) */
+        if (e.tw !== undefined && e.tw >= 0) {
+          const tc = this.catAt(e.team, e.idx);
+          if (tc) { tc.throwT = THROW_T; tc.throwW = clamp(e.tw / 100, 0, 1); }
         }
       } else if (e.k === 'rail') {
         /* Рейлган: наблюдатель проигрывает ВИЗУАЛ — луч, синие искры у дула и
