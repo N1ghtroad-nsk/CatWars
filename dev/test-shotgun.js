@@ -7,9 +7,11 @@
      ходит, другое оружие закрыто (tryFire отказывает, заряд не тратит);
    - дробь: 8 пуль kind 'bullet' с авторством, урон касанию + атрибуция,
      по грунт — мелкие косяки (op [x,y,7,1]);
-   - ВТОРОЙ выстрел: отход открывается (flight + retreatT), заряды 1→0,
+   - ВТОРОЙ выстрел: отход открывается (flight + retreatT), заряд НЕ тратится
+     (1 заряд на ИСПОЛЬЗОВАНИЕ — списан первым выстрелом),
      settle → passTurn → новый ход со сброшенным dblLock;
-   - сухой случай: заряды кончились после первого — отход сразу;
+   - сухой случай: последний заряд — первый ствол его списывает, но второй
+     всё равно бесплатен (отход только после второго);
    - сеть: поле db снапшота, dblLock из снапшота, kind дроби 'bullet' у
      наблюдателя, старый снапшот без db → false;
    - регрессия: мяу-пулемёт (общая ветка пуль burst || shotgun) не сломан.
@@ -124,7 +126,7 @@ t('нет взрыва и кратера (radius/dmg = 0), баллистика 
 t('shotgun пережил JSON round-trip (таблица гостю)',
   ev(`JSON.parse(JSON.stringify(WEAPONS[SG].shotgun)).pellets === 8`));
 t('ИИ не использует двустволку (нет флага ai)', !SW.ai);
-t('заряды: 2 по числу стволов (ammo из таблицы)', SW.ammo === 2);
+t('заряды: 2 (ammo из таблицы; 1 заряд тратится на ИСПОЛЬЗОВАНИЕ — пару стволов)', SW.ammo === 2);
 t('арсеналы: std 1, min 0, rich — 2 (ammo из таблицы, в карты не включён)',
   ev(`ARSENALS.std.shotgun === 1 && ARSENALS.min.shotgun === 0 && ARSENALS.rich.shotgun === undefined`));
 t('unlim: двустволка автоматически ∞ (флаг all)', ev(`arsenalAmmo('unlim')[SG] === Infinity`));
@@ -259,13 +261,13 @@ ev(`
 const s4 = ev('s4');
 t('после первого: aim и без отхода', s4.afterFirst.phase === 'aim' && s4.afterFirst.retreat === 0);
 t('второй выстрел: отход ОТКРЫТ (flight + retreatT > 0)', s4.afterSecond.ok && s4.afterSecond.phase === 'flight' && s4.afterSecond.retreat > 0);
-t('второй выстрел: заряды 1 → 0, веер дописан (всего 16 пуль), фиксация жива',
-  s4.afterSecond.ammo === 0 && s4.afterSecond.n === 16 && s4.afterSecond.lock === true);
+t('второй выстрел: заряд НЕ списан (1 заряд на использование), веер дописан (всего 16 пуль), фиксация жива',
+  s4.afterSecond.ammo === 1 && s4.afterSecond.n === 16 && s4.afterSecond.lock === true);
 t('settle → passTurn: ход перешёл, фаза aim, фиксация сброшена',
   s4.team === 1 && s4.phase === 'aim' && s4.lock === false);
 
 /* =====================================================================
-   6. Сухой случай: заряды кончились после первого выстрела
+   6. Сухой случай: последний заряд — второй ствол всё равно бесплатен
    ===================================================================== */
 ev(`
   globalThis.s5 = (function () {
@@ -273,12 +275,17 @@ ev(`
     mkScene(g);
     g.teamAmmo[0][SG] = 1;              // последний заряд
     g.tryFire(0, 0, 50, SG);
-    return { phase: g.phase, retreat: g.retreatT, lock: g.dblLock, ammo: g.teamAmmo[0][SG] };
+    const afterFirst = { phase: g.phase, retreat: g.retreatT, lock: g.dblLock, ammo: g.teamAmmo[0][SG] };
+    const ok = g.tryFire(0, 0, 50, SG); // второй ствол — бесплатно
+    return { afterFirst, ok, phase: g.phase, retreat: g.retreatT,
+             lock: g.dblLock, ammo: g.teamAmmo[0][SG] };
   })();
 `);
 const s5 = ev('s5');
-t('заряды кончились после первого — отход открывается сразу (flight + retreatT)',
-  s5.phase === 'flight' && s5.retreat > 0 && s5.lock === true && s5.ammo === 0);
+t('последний заряд: первый ствол списывает его, но ход ПРОДОЛЖАЕТСЯ (aim, без отхода)',
+  s5.afterFirst.phase === 'aim' && s5.afterFirst.retreat === 0 && s5.afterFirst.lock === true && s5.afterFirst.ammo === 0);
+t('второй ствол при 0 зарядов выстреливает (бесплатен) — отход открывается',
+  s5.ok === true && s5.phase === 'flight' && s5.retreat > 0 && s5.lock === true && s5.ammo === 0);
 
 /* =====================================================================
    7. Сеть: поле db снапшота и наблюдатель

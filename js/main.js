@@ -673,7 +673,9 @@ function selectWeapon(i) {
      этом полноценно ходит). Ту же проверку держит tryFire на симуляторе */
   if (game.dblLock && !WEAPONS[i].shotgun) { toast('Двустволка: сначала второй ствол!'); return; }
   const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
-  if (c && !(c.ammo[i] > 0)) { toast(WEAPONS[i].name + ' — заряды кончились'); return; }
+  /* двустволка при фиксации доступна и с 0 зарядов: второй ствол бесплатен
+     (заряд списан первым выстрелом) — блок «заряды кончились» её не касается */
+  if (c && !game.dblLock && !(c.ammo[i] > 0)) { toast(WEAPONS[i].name + ' — заряды кончились'); return; }
   // смена оружия снимает выбор квантового котика (кольцо не должно висеть)
   if (game.swapPick || game.swapPickB) { game.swapPick = null; game.swapPickB = null; }
   game.selectedWeapon = i;
@@ -691,8 +693,8 @@ function refreshWeaponBtns() {
      приглушены — выбор недоступен (блок в selectWeapon), выбран только ствол */
   $('wdock').classList.toggle('dbl-lock', !!game.dblLock);
   // выбранное оружие кончилось — автопереход к следующему доступному
-  // (при фиксации двустволки выбор НЕ уводим: ствол остаётся выбран, даже
-  // если заряды кончились — отход и так уже открыт, а nextTurn снимет фиксацию)
+  // (при фиксации двустволки выбор НЕ уводим: ствол остаётся выбран —
+  // второй ствол бесплатен, nextTurn снимет фиксацию)
   if (c && !game.dblLock && !(c.ammo[game.selectedWeapon] > 0)) {
     for (let k = 1; k <= WEAPONS.length; k++) {
       const j = (game.selectedWeapon + k) % WEAPONS.length;
@@ -706,8 +708,9 @@ function refreshWeaponBtns() {
     const ct = items[i].querySelector('.ct');
     if (ct) ct.textContent = n === Infinity ? '∞' : String(Math.max(0, n | 0));
     /* оружие с 0 зарядов прячется из дока целиком (а не тускнеет);
-       бесконечное (рыба, базука) видно всегда */
-    const hidden = !(n === Infinity || n > 0);
+       бесконечное (рыба, базука) видно всегда; двустволка при фиксации
+       видна и с 0 зарядов — второй ствол бесплатен */
+    const hidden = !(n === Infinity || n > 0) && !(game.dblLock && WEAPONS[i].shotgun);
     items[i].style.display = hidden ? 'none' : '';
     if (hidden && tipIdx === i) hideWeaponTip();
   }
