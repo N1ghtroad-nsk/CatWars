@@ -1241,6 +1241,14 @@ game.onRematch = sameMap => {
 };
 
 /* ---------- кнопки меню ---------- */
+
+/* версия в подвале меню (идея бэклога №68): в MP версии сверяются при
+   рукопожатии (Net.verOk) — при несовпадении обе стороны получают
+   «обновите версию» вместо боя, и строчка позволяет сравнить СВОЮ версию
+   с сообщением соперника. Чисто DOM: текст из GAME_VERSION (util.js),
+   протокол не тронут */
+$('menu-version').textContent = 'v' + GAME_VERSION;
+
 $('btn-howto').addEventListener('click', () => {
   $('howto').classList.toggle('hidden');
   Sfx.click();

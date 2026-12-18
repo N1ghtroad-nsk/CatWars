@@ -1,6 +1,9 @@
 /* Headless-проверка сверки версий для мультиплеера:
    грузит js/util.js + js/net.js в vm и проверяет Net.verOk и сценарии
-   рукопожатия (hello от гостя / ver и start от хоста). */
+   рукопожатия (hello от гостя / ver и start от хоста).
+   Плюс структура «версии в подвале меню» (идея №68): строчка есть в
+   index.html и текст пишется из GAME_VERSION в main.js.
+   Достоверность: на HEAD без идеи №68 падают ровно 3 проверки секции 6. */
 'use strict';
 const fs = require('fs');
 const vm = require('vm');
@@ -57,6 +60,14 @@ const mainSrc = fs.readFileSync(path.join(root, 'js', 'main.js'), 'utf8');
 t('hello гостя содержит v: GAME_VERSION', /s:\s*'hello'[^}]*v:\s*GAME_VERSION/.test(mainSrc));
 t('хост отвечает ver с GAME_VERSION', /Net\.send\(\{\s*s:\s*'ver',\s*v:\s*GAME_VERSION\s*\}\)/.test(mainSrc));
 t('start от хоста содержит v (game.js)', /s:\s*'start'[^}]*v:\s*GAME_VERSION/.test(fs.readFileSync(path.join(root, 'js', 'game.js'), 'utf8')));
+
+// 6. Версия в подвале меню (идея №68): диагностика «обновите версию» —
+//    строчка в index.html и текст из GAME_VERSION в main.js (чисто DOM)
+const htmlSrc = fs.readFileSync(path.join(root, 'index.html'), 'utf8');
+const menuHtml = htmlSrc.slice(htmlSrc.indexOf('<div id="menu"'), htmlSrc.indexOf('<!-- ================= LOBBY'));
+t('в index.html есть строчка #menu-version', /<div id="menu-version"/.test(htmlSrc));
+t('строчка версии — внутри панели меню', /<div id="menu-version"/.test(menuHtml));
+t('main.js пишет версию из GAME_VERSION', /\$\('menu-version'\)\.textContent\s*=\s*'v'\s*\+\s*GAME_VERSION/.test(mainSrc));
 
 console.log('\n' + pass + ' PASS, ' + fail + ' FAIL');
 process.exit(fail ? 1 : 0);

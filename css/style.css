@@ -616,6 +616,7 @@ body.compact .drop-list.grid-mode .drop-item { padding: 3px 1px 4px; }
 body.compact .drop-list.grid-mode .drop-item canvas { width: 32px; height: 32px; }
 body.compact .drop-list.grid-mode .di-label { display: none; }
 body.compact .menu-echo { margin: 2px 0 6px; padding: 5px 10px; font-size: 11.5px; border-radius: 8px; }
+body.compact .menu-version { margin-top: 6px; font-size: 10.5px; }
 body.compact .howto-text { margin-top: 6px; padding: 8px 10px; font-size: 11.5px; line-height: 1.45; }
 body.compact .howto-text p { margin: 4px 0; }
 body.compact .status { margin-top: 8px; font-size: 12px; min-height: 16px; }
@@ -807,6 +808,21 @@ body.compact .pause-turn { margin: 0 0 7px; font-size: 12.5px; }
   0%   { opacity: 0; transform: translateY(6px) scale(.97); }
   60%  { opacity: 1; transform: translateY(-1px) scale(1.01); }
   100% { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* ---------- версия в подвале меню (идея бэклога №68) ----------
+   диагностика «обновите версию»: в MP версии сверяются при рукопожатии
+   (Net.verOk), и при несовпадении обе стороны получают сообщение вместо
+   боя — строчка позволяет сравнить свою версию с версией соперника.
+   Тихий мелкий текст в тон подсказкам (.di-hint); текст пишет main.js
+   из GAME_VERSION. Чисто DOM: протокол не тронут */
+.menu-version {
+  margin-top: 12px;
+  font-size: 11.5px;
+  color: #77839f;
+  text-align: center;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 /* ---------- пасхалка «Заголовок отвечает»: реакция на тапы по заголовку ----------
