@@ -1167,9 +1167,12 @@ Game.prototype.drawCats = function (ctx) {
       ctx.textAlign = 'center';
       ctx.lineWidth = 3;
       ctx.strokeStyle = 'rgba(18,12,10,0.78)';
-      ctx.strokeText(c.name, c.x, c.y - 62);
+      /* бэклог №47: hp кота числом к имени (реальный hp, не hpGhost;
+         округление + защита от отрицательных; эмодзи нет — прецедент жука) */
+      const label = c.name + ' · ' + Math.max(0, Math.round(c.hp));
+      ctx.strokeText(label, c.x, c.y - 62);
       ctx.fillStyle = MM_CAT_COL[c.team] || MM_CAT_COL[0];
-      ctx.fillText(c.name, c.x, c.y - 62);
+      ctx.fillText(label, c.x, c.y - 62);
     }
   }
 };

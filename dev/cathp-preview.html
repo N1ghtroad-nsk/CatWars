@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Витрина: hp кота числом над головой</title>
+<style>
+  body { margin: 0; background: #10141f; color: #cfd6e4; font: 14px sans-serif; }
+  canvas { display: block; margin: 8px auto; image-rendering: pixelated; }
+  .cap { text-align: center; opacity: 0.7; }
+  #verdict { text-align: center; font: bold 16px monospace; color: #9fe89f; }
+</style>
+</head>
+<body>
+<div class="cap">Нативный кадр 1280×720: «Имя · hp» в реальной сцене боя (hp отрядов различный)</div>
+<canvas id="game" width="1280" height="720"></canvas>
+<div class="cap">Крупный вид: 2× зум на отряды (image-rendering: pixelated)</div>
+<canvas id="zoom" width="1280" height="720"></canvas>
+<div id="verdict">…</div>
+<script src="../js/util.js"></script>
+<script src="../js/props.js"></script>
+<script src="../js/terrain.js"></script>
+<script src="../js/net.js"></script>
+<script src="../js/weapons.js"></script>
+<script src="../js/game.js"></script>
+<script src="../js/fx.js"></script>
+<script src="../js/ai.js"></script>
+<script src="../js/crates.js"></script>
+<script src="../js/combat.js"></script>
+<script src="../js/render.js"></script>
+<script>
+/* Витрина hp числом над головой (dev/test-cathp.js — headless-проверка).
+   Пиксель-проба — дельта между двумя кадрами ОДНОЙ сцены: (1) метки рисуются,
+   (2) имена очищены (guard drawCats — меток нет). Всё остальное в кадрах
+   идентично, поэтому дельта в полосе над головой = пиксели самих меток,
+   а ноль дельты в контрольной полосе (низ котов) — меток больше нигде нет.
+   Звук глушим (конвенция отладки: in-app браузеры + WebAudio — грабли). */
+Sfx.ensure = function () { return false; };
+
+const g = new Game();
+g.onToast = () => {};
+g.startMatch({
+  mode: 'hotseat', names: ['Домашние', 'Гости'], hats: [1, 3],
+  seed: 4242, weather: 'clear', catsPerTeam: 5, arsenal: 'rich',
+});
+
+/* Отряды в центре карты (спавн — по краям): фото отрядов с РАЗНЫМ hp —
+   числа должны различаться и совпадать с состоянием */
+const tr = g.terrain;
+function groundAt(x) {
+  const gy = tr.groundY(x, 0, WORLD_H);
+  return gy !== null ? gy : WORLD_H * 0.5;
+}
+const team0 = g.cats.filter(c => c.team === 0);
+const team1 = g.cats.filter(c => c.team === 1);
+const HP0 = [100, 87, 55, 32, 7], HP1 = [64, 41, 99, 12, 78];
+const cx = WORLD_W * 0.5;
+team0.forEach((c, i) => {
+  c.x = cx - 260 + i * 90; c.y = groundAt(c.x) - 60; c.vx = 0; c.vy = 0;
+  c.hp = HP0[i];
+});
+team1.forEach((c, i) => {
+  c.x = cx + 160 + i * 90; c.y = groundAt(c.x) - 60; c.vx = 0; c.vy = 0;
+  c.hp = HP1[i];
+});
+/* Пусть коты приземлятся и сцена осядет (физика тикает); hp не меняется —
+   падение с 60 px без урона (порог 820) */
+for (let i = 0; i < 90; i++) g.update(1 / 60);
+
+/* Камера — на отряды */
+const midY = (team0[0].y + team1[0].y) / 2;
+g.cam.x = Math.max(0, Math.min(WORLD_W - VIEW_W, cx - VIEW_W / 2));
+g.cam.y = Math.max(0, Math.min(WORLD_H - VIEW_H, midY - VIEW_H / 2));
+
+const cv = document.getElementById('game');
+const cx2d = cv.getContext('2d');
+
+/* Полосы пробы в ЭКРАННЫХ координатах (коты после оседания физики):
+   labelBand — над головой (_baseline c.y−62, текст 11px вверх: y−76..y−60);
+   ctrlBand — низ котов/грунт под ними (там меток быть не должно НИКОГДА) */
+function bandRects() {
+  const up = [], dn = [];
+  for (const c of g.cats) {
+    if (!c.alive) continue;
+    const sx = c.x - g.cam.x, sy = c.y - g.cam.y;
+    up.push([Math.round(sx - 46), Math.round(sy - 78), 92, 20]);
+    dn.push([Math.round(sx - 46), Math.round(sy + 6), 92, 16]);
+  }
+  return { up, dn };
+}
+function grab(rects) {
+  return rects.map(r => cx2d.getImageData(r[0], r[1], r[2], r[3]).data);
+}
+function diffCount(a, b) {
+  let n = 0;
+  for (let i = 0; i < a.length; i += 4)
+    if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2]) n++;
+  return n;
+}
+
+/* Кадр 1: метки рисуются */
+g.render();
+const rects = bandRects();
+const withLabels = { up: grab(rects.up), dn: grab(rects.dn) };
+
+/* Кадр 2: имена очищены — guard drawCats не рисует ничего (контроль) */
+const savedNames = g.cats.map(c => c.name);
+g.cats.forEach(c => { c.name = ''; });
+g.render();
+const noLabels = { up: grab(rects.up), dn: grab(rects.dn) };
+g.cats.forEach((c, i) => { c.name = savedNames[i]; });
+
+/* Дельты: над головой — пиксели меток (>0 у каждого кота), низ — ноль */
+let upDelta = 0, upCatsWithDelta = 0, dnDelta = 0;
+for (let k = 0; k < rects.up.length; k++) {
+  const d = diffCount(withLabels.up[k], noLabels.up[k]);
+  upDelta += d;
+  if (d > 8) upCatsWithDelta++; // кот с меткой даёт заметно больше пикселей
+}
+for (let k = 0; k < rects.dn.length; k++)
+  dnDelta += diffCount(withLabels.dn[k], noLabels.dn[k]);
+
+/* Крупный вид: 2× зум на отряды (nearest-neighbor), источник — ЭКРАННЫЙ канвас */
+g.render(); // вернуть метки на общем кадре
+const zc = document.getElementById('zoom');
+const zx = zc.getContext('2d');
+zx.imageSmoothingEnabled = false;
+const sw = 640, sh = 360;
+const squadMid = (team0[0].x + team1[team1.length - 1].x) / 2;
+const zx0 = clamp(squadMid - g.cam.x - sw / 2, 0, VIEW_W - sw);
+zx.drawImage(cv, zx0, (VIEW_H - sh) / 2, sw, sh, 0, 0, 1280, 720);
+
+const ok = upCatsWithDelta === g.cats.filter(c => c.alive).length && upDelta > 100 && dnDelta === 0;
+document.getElementById('verdict').textContent =
+  (ok ? 'VERIFY OK' : 'VERIFY FAIL') +
+  '  upDelta=' + upDelta + '  catsWithLabels=' + upCatsWithDelta + '/' + g.cats.filter(c => c.alive).length +
+  '  ctrlDelta=' + dnDelta;
+window.__verdict = document.getElementById('verdict').textContent;
+window.__ready = true;
+</script>
+</body>
+</html>

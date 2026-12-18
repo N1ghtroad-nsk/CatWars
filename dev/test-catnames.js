@@ -1,6 +1,7 @@
-/* Headless-проверка имён котов над головами (render.js drawCats):
-   - каждый ЖИВОЙ кот подписан: fillText(c.name, c.x, …) — текст ВНЕ
-     зеркального трансформата (прецедент Zzz), по центру (textAlign 'center'),
+/* Headless-проверка меток котов над головами (render.js drawCats; бэклог №47 —
+   метка «Имя · hp», голое число без эмодзи):
+   - каждый ЖИВОЙ кот подписан: fillText(label, c.x, …), label = «Имя · hp» —
+     текст ВНЕ зеркального трансформата (прецедент Zzz), по центру (textAlign 'center'),
      НАД всем верхним стеком кота (y ≤ c.y − 60: hp-полоска и золотая стрелка
      активного кота из drawCatOverhead, Zzz/«!»/«ш-ш-ш!» — не перекрещиваются);
    - цвет — цвет команды (MM_CAT_COL, как точки миникарты) + ТЁМНАЯ обводка
@@ -98,6 +99,10 @@ vm.runInContext(`
     g.cats = cats;
     return cats;
   };
+  /* метка кота ровно так, как её строит drawCats (бэклог №47: имя + ' · ' + hp) */
+  globalThis.labelOf = function (c) {
+    return c.name + ' · ' + Math.max(0, Math.round(c.hp));
+  };
   globalThis.findCall = function (calls, op, pred) {
     return calls.find(c => c.op === op && (!pred || pred(c.args)));
   };
@@ -135,37 +140,37 @@ ev(`
   globalThis.g1.drawCats(globalThis.__recCtx);
 `);
 const texts1 = ev(`allCalls(calls, 'fillText').map(c => c.args)`);
-const name0 = ev(`r1[0].name`), name1 = ev(`r1[CATS_PER_TEAM].name`);
+const lab0 = ev(`labelOf(r1[0])`), lab1 = ev(`labelOf(r1[CATS_PER_TEAM])`);
 const y0 = ev(`r1[0].y`), x0 = ev(`r1[0].x`);
 
-const ft0 = texts1.find(a => a[0] === name0);
-const ft1 = texts1.find(a => a[0] === name1);
-t('имена обоих отрядов нарисованы (точное совпадение со c.name)', !!ft0 && !!ft1);
+const ft0 = texts1.find(a => a[0] === lab0);
+const ft1 = texts1.find(a => a[0] === lab1);
+t('метки обоих отрядов нарисованы (точное совпадение с «Имя · hp»)', !!ft0 && !!ft1);
 t('имя — по центру (textAlign center) и НАД верхним стеком кота (y ≤ c.y − 60: hp-полоска и золотая стрелка активного — drawCatOverhead)',
   !!ft0 && ft0[1] === x0 && ft0[2] <= y0 - 60 &&
-  ev(`propOf(calls, allCalls(calls, 'fillText').find(c => c.args[0] === r1[0].name), 'textAlign')`) === 'center');
-t('каждому живому коту — ровно одно имя (без дублей)',
-  texts1.filter(a => a[0] === name0).length === 1 &&
-  texts1.filter(a => a[0] === name1).length === 1);
+  ev(`propOf(calls, allCalls(calls, 'fillText').find(c => c.args[0] === labelOf(r1[0])), 'textAlign')`) === 'center');
+t('каждому живому коту — ровно одна метка (без дублей)',
+  texts1.filter(a => a[0] === lab0).length === 1 &&
+  texts1.filter(a => a[0] === lab1).length === 1);
 
 /* =====================================================================
    2. Цвет — цвет команды + тёмная обводка
    ===================================================================== */
 const col0 = ev(`(function () {
-  const ft = allCalls(calls, 'fillText').find(c => c.args[0] === r1[0].name);
+  const ft = allCalls(calls, 'fillText').find(c => c.args[0] === labelOf(r1[0]));
   return propOf(calls, ft, 'fillStyle');
 })()`);
 const col1 = ev(`(function () {
-  const ft = allCalls(calls, 'fillText').find(c => c.args[0] === r1[CATS_PER_TEAM].name);
+  const ft = allCalls(calls, 'fillText').find(c => c.args[0] === labelOf(r1[CATS_PER_TEAM]));
   return propOf(calls, ft, 'fillStyle');
 })()`);
-t('цвет имени — цвет команды (MM_CAT_COL: красный/синий)',
+t('цвет метки — цвет команды (MM_CAT_COL: красный/синий)',
   col0 === ev(`MM_CAT_COL[0]`) && col1 === ev(`MM_CAT_COL[1]`));
 const stroke = ev(`(function () {
-  const st = allCalls(calls, 'strokeText').find(c => c.args[0] === r1[0].name);
+  const st = allCalls(calls, 'strokeText').find(c => c.args[0] === labelOf(r1[0]));
   return st ? propOf(calls, st, 'strokeStyle') : null;
 })()`);
-t('тёмная обводка под именем (strokeText тем же текстом, тёмный strokeStyle)',
+t('тёмная обводка под меткой (strokeText тем же текстом, тёмный strokeStyle)',
   !!stroke && ev(`isDark(${JSON.stringify(stroke)})`) === true);
 
 /* =====================================================================
@@ -180,11 +185,12 @@ ev(`
   calls.length = 0;
   globalThis.g2.drawCats(globalThis.__recCtx);
 `);
-const deadName = ev(`r2[1].name`);
+const deadLabel = ev(`labelOf(r2[1])`);
 const texts2 = ev(`allCalls(calls, 'fillText').map(c => c.args)`);
-t('мёртвый кот не подписан', !texts2.some(a => a[0] === deadName));
+t('мёртвый кот не подписан', !texts2.some(a => a[0] === deadLabel));
 t('кот с пустым именем не подписан (guard) и не уронил рисование',
-  !texts2.some(a => a[0] === '') && texts2.some(a => a[0] === 'Живой'));
+  !texts2.some(a => typeof a[0] === 'string' && a[0].startsWith(' · ')) &&
+  texts2.some(a => a[0] === ev(`labelOf(r2[CATS_PER_TEAM + 2])`)));
 
 /* =====================================================================
    4. Сосуществование с маркерами: Zzz и '!' + имя — всё рисуется
@@ -199,12 +205,12 @@ ev(`
   globalThis.g3.drawCats(globalThis.__recCtx);
 `);
 const texts3 = ev(`allCalls(calls, 'fillText').map(c => c.args)`);
-t('спящий/испуганный/шипящий коты: имя + маркер нарисованы вместе',
-  texts3.some(a => a[0] === ev(`r3[0].name`)) && texts3.some(a => a[0] === 'Zzz') &&
-  texts3.some(a => a[0] === '!') && texts3.some(a => a[0] === ev(`r3[CATS_PER_TEAM].name`)) &&
+t('спящий/испуганный/шипящий коты: метка + маркер нарисованы вместе',
+  texts3.some(a => a[0] === ev(`labelOf(r3[0])`)) && texts3.some(a => a[0] === 'Zzz') &&
+  texts3.some(a => a[0] === '!') && texts3.some(a => a[0] === ev(`labelOf(r3[CATS_PER_TEAM])`)) &&
   texts3.some(a => a[0] === 'ш-ш-ш!'));
-t('имя спящего — ровно одно (маркеры его не дублируют)',
-  texts3.filter(a => a[0] === ev(`r3[0].name`)).length === 1);
+t('метка спящего — ровно одна (маркеры её не дублируют)',
+  texts3.filter(a => a[0] === ev(`labelOf(r3[0])`)).length === 1);
 
 /* =====================================================================
    5. Смоук: полный ростер, окрасы/шляпы/face/состояния — без ошибок
