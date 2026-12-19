@@ -17,7 +17,7 @@
  * файл при этом не переписывается.
  *
  * Необязательные поля (burst/plane/cluster/field/heal/runner/mine/cuke/ai/
- * zap/teleport/stun/fixedPow/railgun/flame/shotgun/traumat/dockBefore) ставятся только нужному оружию; числовые поля при
+ * zap/teleport/stun/fixedPow/railgun/flame/shotgun/traumat/flak/dockBefore) ставятся только нужному оружию; числовые поля при
  * отсутствии получат нули/единицы в normalizeWeapons (game.js). Индексы
  * таблицы остаются каноническими для статистики и сети; в UI клавиши 1–9
  * листают логические ряды; Shift+9 — старый хоткей 9, 0 (и Shift+0) — старый 0.
@@ -294,6 +294,16 @@ const WEAPONS_DATA = [
      перед пулемётом без изменения индексов таблицы. */
   { key: 'traumat', name: 'Травмат', icon: '🔫', hint: 'резиновая пуля: урон 10, сильная откидка; выстрел по отпусканию', minV: 900, maxV: 900, grav: 0.2, wind: 0, radius: 0, dmg: 10, fuse: 0, bounce: 0, fixedPow: 1, ai: 1, dockBefore: 'mg',
     traumat: { knock: 420, lift: 180, life: 0.75 }, ammo: 3 },
+  /* ФЛАК: гранатомёт с фиксированной максимальной силой и ракетной баллистикой
+     рыбомёта. Обычное попадание — маленький взрыв (урон 20) с сильной откидкой.
+     Повторный клик во время полёта превращает снаряд в веер дроби: 16 пуль
+     (вдвое больше одного выстрела двустволки), разлёт в 1,5 раза шире,
+     центр веера — строго вниз, без автоприцеливания по котам.
+     Дробь создаётся из конфига и индекса двустволки, поэтому её урон, дальность
+     и толчок совпадают с дробью дробовика без дублирования баланса. Запись —
+     В КОНЦЕ таблицы: индексы существующих оружий и хоткеи не сдвигаются. */
+  { key: 'flak', name: 'Флак', icon: '💥', hint: 'макс. сила; клик в полёте — дробь строго вниз', minV: 1500, maxV: 1500, grav: 1.0, wind: 0.6, radius: 30, dmg: 20, fuse: 0, bounce: 0, bazooka: 1, fixedPow: 1,
+    flak: { knock: 900, lift: 360 }, ammo: 3 },
 ];
 
 /* ============================ Логические ряды дока ============================
@@ -304,7 +314,7 @@ const WEAPONS_DATA = [
  * динамит — в мины (по договорённости с владельцем). Все супероружия
  * (arty/railgun/meteor) собраны в отдельный девятый ряд. */
 const WEAPON_GROUPS = [
-  { key: 'launchers', name: 'Гранатомёты', weapons: ['bazooka', 'fishgun'] },
+  { key: 'launchers', name: 'Гранатомёты', weapons: ['bazooka', 'fishgun', 'flak'] },
   { key: 'grenades', name: 'Гранаты', weapons: ['fish', 'cluster', 'yarn', 'rock', 'pot'] },
   { key: 'smallarms', name: 'Стрелковое', weapons: ['traumat', 'mg', 'shotgun', 'flamer'] },
   { key: 'mines', name: 'Мины', weapons: ['mine', 'spring', 'soap', 'molotov', 'dynamite'] },
@@ -347,14 +357,14 @@ const ARSENALS = {
     air: 0, cluster: 0, valerian: 0, balloon: 0, beam: 0, pointer: 0,
     cuke: 0, lava: 0, bug: 0, zap: 0, blackhole: 0, teleport: 0,
     nest: 0, spring: 0, soap: 0, boomerang: 0, swap: 0, snow: 0, dynamite: 0,
-    fishgun: 0, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 0,
+    fishgun: 0, flak: 0, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 0,
   },
   std: {
     yarn: 3, milk: 1, rock: 2, pot: 0, mouse: 1, mint: 0, mine: 1, traumat: 3, mg: 1,
     air: 1, cluster: 2, valerian: 0, balloon: 0, beam: 3, pointer: 0,
     cuke: 0, lava: 0, bug: 2, zap: 1, blackhole: 0, teleport: 1,
     nest: 0, spring: 0, soap: 1, boomerang: 0, swap: 1, snow: 0, dynamite: 1,
-    fishgun: 1, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 1,
+    fishgun: 1, flak: 1, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 1,
   },
   /* полный набор из таблицы, НО секреты (arty/railgun) в нули — убраны из
      «Богатого» по просьбе владельца: только из золотого сундука */

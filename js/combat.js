@@ -848,6 +848,55 @@ Object.assign(Game.prototype, {
     this.pushEvent({ k: 'bugFly' });
   },
 
+  /* летящий «Флак» для повторного клика: только свой снаряд и только в фазе
+     полёта. В guest без жетона запрос нужен и наблюдателю — он отправит хосту
+     fallback, поэтому здесь нет гейта isSim(), а есть гейт локальной команды */
+  flakRunner() {
+    if (this.state !== 'playing' || this.phase !== 'flight') return null;
+    const team = this.localTeam();
+    if (this.turnTeam !== team) return null;
+    return this.projectiles.find(p => {
+      const w = WEAPONS[p.w];
+      return w && w.flak && p.st === 0 && p.owner === team;
+    }) || null;
+  },
+
+  /* повторный клик по «Флаку» в полёте: снаряд исчезает и вместо обычного
+     взрыва рождается ДВОЙНОЙ веер дроби двустволки. Пули берут индекс и конфиг
+     двустволки — урон, жизнь/дальность, гравитация и толчок касанием поэтому
+     совпадают с одним её выстрелом по определению. Разлёт в 1,5 раза шире,
+     центр веера — строго вниз; автоприцеливание по котам отключено.
+     Наблюдатель не симулирует: пули приедут снапшотом, а звук/вспышка — событием */
+  detonateFlak(p) {
+    if (!this.isSim() || this.state !== 'playing' || this.phase !== 'flight' || !p) return false;
+    const w = WEAPONS[p.w];
+    if (!w || !w.flak || p.st !== 0 || p.owner !== this.turnTeam) return false;
+    const at = this.projectiles.indexOf(p);
+    const sgWi = WEAPONS.findIndex(q => q.shotgun);
+    if (at < 0 || sgWi < 0) return false;
+    const sg = WEAPONS[sgWi], sc = sg.shotgun;
+    // Никакого автоприцеливания: веер всегда центрирован строго вниз.
+    const baseAng = Math.PI / 2;
+    const n = (sc.pellets || 8) * 2;
+    const spread = (sc.spread || 0.11) * 1.5;
+    this.projectiles.splice(at, 1);
+    for (let i = 0; i < n; i++) {
+      const sa = baseAng + (n > 1 ? (i / (n - 1) - 0.5) * 2 * spread : 0) + rand(-0.02, 0.02);
+      const sp = sg.maxV * rand(0.94, 1.06);
+      this.projectiles.push({
+        kind: 'bullet', w: sgWi,
+        x: p.x, y: p.y,
+        vx: Math.cos(sa) * sp, vy: Math.sin(sa) * sp,
+        fuse: 0, owner: p.owner, ownerIdx: p.ownerIdx, t: 0, st: 0,
+        life: sc.life || 0.55,
+      });
+    }
+    this.spawnExplosionFx(p.x, p.y, 18);
+    Sfx.bang();
+    this.pushEvent({ k: 'flak', x: p.x | 0, y: p.y | 0 });
+    return true;
+  },
+
   /* мина вонзилась в землю */
   armMine(p, w) {
     p.st = 2;
@@ -1569,9 +1618,12 @@ Object.assign(Game.prototype, {
         /* откидка от центра взрыва; если центр САНАП в кот (прямое попадание),
            atan2(0,0) не определён — берём направление полёта снаряда */
         const ang = d > 1 ? Math.atan2(c.y - y, c.x - x) : (knockAng === undefined ? 0 : knockAng);
-        const kb = 560 * f;
+        /* «Флак» отталкивает сильнее обычного взрыва: свои импульсы в конфиге,
+           остальное оружие использует прежние 560/200 без изменений */
+        const kb = ((w.flak && w.flak.knock) || 560) * f;
+        const lift = ((w.flak && w.flak.lift) || 200) * f;
         c.vx += Math.cos(ang) * kb;
-        c.vy += Math.sin(ang) * kb - 200 * f;
+        c.vy += Math.sin(ang) * kb - lift;
         c.lockT = Math.max(c.lockT, 0.55);
         c.onGround = false;
       }

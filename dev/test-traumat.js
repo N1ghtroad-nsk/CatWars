@@ -188,8 +188,8 @@ t('травмат в таблице: имя, урон 10, fixedPow и резин
   !!TW && TW.name === 'Травмат' && TW.dmg === 10 && TW.fixedPow === 1 &&
   TW.minV === 900 && TW.maxV === 900 && TW.radius === 0 &&
   TW.traumat && TW.traumat.knock === 420 && TW.traumat.lift === 180 && TW.traumat.life === 0.75);
-t('новое оружие в конце таблицы — индексы существующих не сдвинуты',
-  ev(`TI === WEAPONS.length - 1 && WEAPONS.findIndex(w => w.key === 'mg') === 10 && WEAPONS.findIndex(w => w.key === 'shotgun') === 11`));
+t('индексы существующих оружий не сдвинуты после добавления флака в конец',
+  ev(`TI === 36 && WEAPONS.findIndex(w => w.key === 'mg') === 10 && WEAPONS.findIndex(w => w.key === 'shotgun') === 11 && WEAPONS[WEAPONS.length - 1].key === 'flak'`));
 t('dockBefore: в доке травмат непосредственно перед пулемётом',
   ev(`TI >= 0 && WEAPONS[TI].dockBefore === 'mg'`));
 t('конфиг травмата переживает JSON round-trip для гостя',
@@ -197,7 +197,17 @@ t('конфиг травмата переживает JSON round-trip для г�
 t('арсеналы: min/std/rich/unlim = 1/3/3/∞',
   ev(`arsenalAmmo('min')[TI] === 1 && arsenalAmmo('std')[TI] === 3 && arsenalAmmo('rich')[TI] === 3 && arsenalAmmo('unlim')[TI] === Infinity`));
 t('травмат попадает в обычный пул ящиков (конечный, не build/secret)',
-  ev(`(() => { const g = mkGame(); const old = Math.random; Math.random = () => 0.999999; const wi = g._rollCrateWeapon(); Math.random = old; return wi === TI; })()`));
+  ev(`(() => {
+    const g = mkGame();
+    const pool = WEAPONS.map((w, i) => i).filter(i => WEAPONS[i].ammo !== Infinity && !WEAPONS[i].build && !WEAPONS[i].secret);
+    const at = pool.indexOf(TI);
+    if (at < 0) return false;
+    const old = Math.random;
+    Math.random = () => (at + 0.5) / pool.length;
+    const wi = g._rollCrateWeapon();
+    Math.random = old;
+    return wi === TI;
+  })()`));
 t('оружие в лапах: травмат относится к классу gun',
   ev(`weaponHoldKind(WEAPONS[TI]) === 'gun'`));
 

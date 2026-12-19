@@ -91,7 +91,7 @@ vm.runInContext(`
    1. Классификация оружия (weaponHoldKind)
    ===================================================================== */
 const KINDS = {
-  tube: ['bazooka', 'fishgun', 'arty'],
+  tube: ['bazooka', 'fishgun', 'flak', 'arty'],
   gun: ['mg', 'flamer', 'railgun', 'shotgun', 'traumat'],
   radio: ['air', 'lava', 'meteor'],
   throwK: ['fish', 'yarn', 'milk', 'rock', 'pot', 'mouse', 'mint', 'mine', 'cluster',

@@ -34,7 +34,7 @@ const hasDock = !!dockSrc && ev('typeof WEAPON_GROUPS !== "undefined"');
 if (hasDock) vm.runInContext(dockSrc, ctx, { filename: 'main-weapon-groups.js' });
 
 const expected = [
-  ['launchers', ['bazooka', 'fishgun']],
+  ['launchers', ['bazooka', 'fishgun', 'flak']],
   ['grenades', ['fish', 'cluster', 'yarn', 'rock', 'pot']],
   ['smallarms', ['traumat', 'mg', 'shotgun', 'flamer']],
   ['mines', ['mine', 'spring', 'soap', 'molotov', 'dynamite']],
@@ -53,7 +53,7 @@ t('девятый ряд содержит все секретные суперо
   !!superGroup && secretKeys.length === 3 &&
   JSON.stringify(superGroup.items.map(i => weapons[i].key).sort()) === JSON.stringify(secretKeys));
 const flat = groups.reduce((a, g) => a.concat(g.items), []);
-t('каждое из 37 оружий встречается ровно один раз',
+t('каждое из 38 оружий встречается ровно один раз',
   hasDock && flat.length === weapons.length && new Set(flat).size === weapons.length &&
   weapons.every((w, i) => flat.includes(i)));
 t('ширина сетки — шесть колонок', hasDock && ev('weaponDockColumns(weaponDockGroups())') === 6);
@@ -63,7 +63,7 @@ t('выбранное оружие зелёное, супер-оружие зо�
   /\.witem\.golden\s*\{[^}]*border-color:\s*#ffd479/.test(cssSrc) &&
   /\.witem\.golden\.sel\s*\{[^}]*border-color:\s*#70e39a/.test(cssSrc));
 
-const fixedKeys = ['traumat', 'mg', 'shotgun', 'flamer', 'railgun', 'fishgun', 'arty',
+const fixedKeys = ['traumat', 'mg', 'shotgun', 'flamer', 'railgun', 'fishgun', 'flak', 'arty',
   'air', 'lava', 'zap', 'meteor', 'teleport', 'dynamite'];
 t('fixedPow: весь ряд 3, рыбомёт/артобстрел, авиаудары, телепорт и динамит',
   fixedKeys.every(key => {
@@ -92,8 +92,10 @@ const allAmmo = weapons.map(() => 1);
 allAmmo[byKey('bazooka')] = Infinity;
 t('1 из чужого ряда выбирает первую пушку ряда',
   cycle(0, byKey('fish'), allAmmo) === byKey('bazooka'));
-t('повторное 1 листает к следующей пушке ряда',
-  cycle(0, byKey('bazooka'), allAmmo) === byKey('fishgun'));
+t('повторное 1 листает по базуке → рыбомёту → флаку → базуке',
+  cycle(0, byKey('bazooka'), allAmmo) === byKey('fishgun') &&
+  cycle(0, byKey('fishgun'), allAmmo) === byKey('flak') &&
+  cycle(0, byKey('flak'), allAmmo) === byKey('bazooka'));
 t('9 из чужого ряда выбирает первую супер-пушку',
   cycle(8, byKey('fish'), allAmmo) === byKey('arty'));
 t('повторное 9 листает супероружия по кругу',
@@ -104,6 +106,7 @@ t('памяти последнего по ряду нет: из другого �
   cycle(0, byKey('mine'), allAmmo) === byKey('bazooka'));
 const limited = allAmmo.slice();
 limited[byKey('fishgun')] = 0;
+limited[byKey('flak')] = 0;
 limited[byKey('arty')] = 0;
 limited[byKey('railgun')] = 0;
 t('листание пропускает оружие с нулём зарядов',
@@ -187,7 +190,7 @@ if (hasDock) {
   const visibleEmpty = ctx.wdockRows.map(row =>
     row.placeholders.filter(ph => ph.style.display !== 'none').length);
   t('неполные ряды добиваются пустыми ячейками справа',
-    JSON.stringify(visibleEmpty) === JSON.stringify([4, 1, 2, 1, 1, 3, 2, 0, 4]));
+    JSON.stringify(visibleEmpty) === JSON.stringify([3, 1, 2, 1, 1, 3, 2, 0, 4]));
 
   const noAmmo = weapons.map(() => 0);
   noAmmo[byKey('bazooka')] = Infinity;

@@ -645,8 +645,18 @@ const TRAUMAT_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"
   '<circle cx="19" cy="5" r="2" fill="#d98c8c" stroke="#7d4545" stroke-width=".8"/></svg>';
 const TRAUMAT_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(TRAUMAT_SVG);
 
-/* иконка оружия: у жука, рыбного бумеранга, снежного кома, двустволки и
-   травмата — картинка, у остальных — символ эмодзи */
+/* «Флак» для UI: короткий гранатомёт и веер дроби — векторная иконка вместо
+   эмодзи, чтобы не зависеть от шрифта системы */
+const FLAK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+  '<path d="M3 9 H16 V14 H3 Z" fill="#596273" stroke="#272b33" stroke-width="1"/>' +
+  '<path d="M16 8 H21 V15 H16 Z" fill="#8b96a8" stroke="#272b33" stroke-width="1"/>' +
+  '<path d="M5 14 L3 20 H7 L9 14 Z" fill="#6e4623"/>' +
+  '<circle cx="7" cy="11.5" r="1.4" fill="#d7a84e"/>' +
+  '<g fill="#ffd76a"><circle cx="20" cy="4" r="1.2"/><circle cx="22" cy="7" r="1"/><circle cx="18" cy="6" r="1"/></g></svg>';
+const FLAK_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(FLAK_SVG);
+
+/* иконка оружия: у жука, рыбного бумеранга, снежного кома, двустволки,
+   травмата и флака — картинка, у остальных — символ эмодзи */
 function iconHTML(w, cls) {
   const cl = cls ? ' class="' + cls + '"' : '';
   if (w.bug) return '<img' + cl + ' src="' + BUG_ICON_SRC + '" alt="Супер-жук">';
@@ -654,6 +664,7 @@ function iconHTML(w, cls) {
   if (w.snow) return '<img' + cl + ' src="' + SNOW_ICON_SRC + '" alt="Снежный ком">';
   if (w.shotgun) return '<img' + cl + ' src="' + DBL_ICON_SRC + '" alt="Двустволка">';
   if (w.traumat) return '<img' + cl + ' src="' + TRAUMAT_ICON_SRC + '" alt="Травмат">';
+  if (w.flak) return '<img' + cl + ' src="' + FLAK_ICON_SRC + '" alt="Флак">';
   return '<span' + cl + '>' + w.icon + '</span>';
 }
 /* Порядок для Q/E и автоперехода при кончившихся зарядах. Таблица WEAPONS
@@ -1877,6 +1888,15 @@ canvas.addEventListener('pointerdown', e => {
      кому не нужен весь хвост таймера) */
   if (game.phase === 'pointer') {
     if ((game.mode !== 'ai' || game.turnTeam === 0) && game.pointer) game.pointer.t = 0;
+    return;
+  }
+  /* «Флак»: повторное нажатие во время полёта — подрыв дробью. Именно
+     pointerdown, а не pointerup: отпускание после выстрела не должно
+     срабатывать повторно. Гость без жетона шлёт fallback хосту */
+  const flakShot = game.phase === 'flight' && game.flakRunner ? game.flakRunner() : null;
+  if (flakShot) {
+    if (game.isSim()) game.detonateFlak(flakShot);
+    else if (game.mode === 'guest' && Net.connected) Net.send({ s: 'i', k: 'flak' });
     return;
   }
   /* супер-жук: второй клик, пока жук бежит, — взлёт */

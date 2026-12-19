@@ -3153,7 +3153,9 @@ class Game {
       /* У травмата fuse — не отсчёт мины, а точный остаток жизни пули.
          Для него не округляем до десятых: при передаче жетона новый симулятор
          должен продолжить полёт с того же остатка, а не с 0.8 вместо 0.75.
-         Остальные снаряды сохраняют прежний компактный формат fuse. */
+         Дробь флака использует индекс и конфиг двустволки, поэтому её life
+         передаётся тем же 11-м полем. Остальные снаряды сохраняют прежний
+         компактный формат fuse. */
       p: this.projectiles.map(p => {
         const w = WEAPONS[p.w];
         const fuse = p.fuse !== undefined
@@ -3274,7 +3276,7 @@ class Game {
     // производные снаряды (бомбы самолёта, пули, пиксели струи) на госте получают свой kind по оружию
     this.projectiles = m.p.map(a => {
       const ww = WEAPONS[a[0]];
-      // пули пулемёта, дробь двустволки и резиновая пуля травмата — kind 'bullet'
+      // пули пулемёта, дробь двустволки (в т.ч. флака) и резиновая пуля травмата — kind 'bullet'
       const kind = ww.plane ? 'bomb' : (ww.burst || ww.shotgun || ww.traumat ? 'bullet' : (ww.flame ? 'flame' : ww.key));
       const fuse = a[5] >= 0 ? a[5] : undefined;
       /* 10-е поле — ownerIdx (0 тоже валидный индекс, поэтому guard по
@@ -3506,6 +3508,9 @@ class Game {
         // золотой ящик приземляется с интригой (e.g — новый флаг; старый
         // симулятор его не шлёт — обычный тост, совместимость в обе стороны)
         this.toast(e.g ? 'Приземлился ЗОЛОТОЙ ящик — что внутри?' : 'Ящик с патронами приземлился!');
+      } else if (e.k === 'flak') { // подрыв «Флака»: вспышка и хлопок у наблюдателя
+        this.spawnExplosionFx(e.x, e.y, 18);
+        Sfx.bang();
       } else if (e.k === 'bugFly') {
         Sfx.fanfare(); // «ту-ту-ДУ!» — взлёт жука слышен и наблюдателю
         this.toast('Супер-жук в полёте — A/D поворот');
@@ -3639,6 +3644,12 @@ class Game {
           if (this.phase === 'flight') {
             const p = this.projectiles.find(q => WEAPONS[q.w].bug && q.st === 1 && q.owner === 1);
             if (p) this.launchBug(p);
+          }
+        }
+        else if (m.k === 'flak') { // повторный клик гостя: подрыв его летящего «Флака»
+          if (this.phase === 'flight' && this.turnTeam === 1) {
+            const p = this.projectiles.find(q => WEAPONS[q.w] && WEAPONS[q.w].flak && q.st === 0 && q.owner === 1);
+            if (p) this.detonateFlak(p);
           }
         }
         else if (m.k === 'jump') this.net.guestJump = true;
