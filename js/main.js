@@ -553,7 +553,7 @@ const wdockList = $('wdock-list');
    визуальный порядок, индексы/hotkeys таблицы не сдвигаются. */
 let wdockButtons = [];
 /* DOM-ряды дока и количество колонок. Названия групп здесь не хранятся:
-   они нужны только внутренней навигации по клавишам 1–8. */
+   они нужны только внутренней навигации по клавишам 1–9. */
 let wdockRows = [];
 let wdockCols = 6;
 /* подсказка к оружию: появляется при наведении на ячейку, живёт слева от дока */
@@ -703,7 +703,7 @@ function weaponDockColumns(groups) {
   groups.forEach(g => { if (g.items.length > cols) cols = g.items.length; });
   return cols;
 }
-/* Клавиши 1–8: повторное нажатие листает доступные стволы своего ряда.
+/* Клавиши 1–9: повторное нажатие листает доступные стволы своего ряда.
    Памяти последнего выбранного по ряду нет: если текущая пушка из другого
    ряда, сразу берём первую доступную в этом ряду. */
 function cycleWeaponGroup(groupIndex, dir) {
@@ -743,8 +743,8 @@ function buildWeaponDock() {
        показываем; служебный ряд other получает нейтральный маркер. */
     const number = document.createElement('span');
     number.className = 'wgroup-num';
-    number.textContent = groupIndex < 8 ? String(groupIndex + 1) : '•';
-    if (groupIndex < 8) number.title = 'Клавиша ' + String(groupIndex + 1);
+    number.textContent = groupIndex < 9 ? String(groupIndex + 1) : '•';
+    if (groupIndex < 9) number.title = 'Клавиша ' + String(groupIndex + 1);
     row.appendChild(number);
     const items = document.createElement('div');
     items.className = 'wgroup-items';
@@ -757,7 +757,7 @@ function buildWeaponDock() {
       // ячейка появляется — золотая рамка и свечение выделяют её
       b.className = 'witem' + (w.secret ? ' golden' : '');
       b.dataset.weaponIndex = String(i);
-      /* Цифры 1–8 относятся к рядам, а не к позициям таблицы, поэтому
+      /* Цифры 1–9 относятся к рядам, а не к позициям таблицы, поэтому
          старые подсказки на отдельных ячейках больше не показываем. */
       b.innerHTML = iconHTML(w, 'ic') + '<b class="ct"></b>';
       b.addEventListener('click', () => selectWeapon(i));
@@ -1731,12 +1731,16 @@ window.addEventListener('keydown', e => {
     // прыжок шлём и в «отходе» (гость без жетона — запасной ввод хосту)
     if (game.mode === 'guest' && Net.connected && game.canMoveLocal()) Net.send({ s: 'i', k: 'jump' });
   }
-  /* 1–8 — ряды дока: повторное нажатие листает доступные стволы внутри
+  /* 1–9 — ряды дока: повторное нажатие листает доступные стволы внутри
      соответствующего ряда. Если выбранная пушка из другого ряда, первый
      нажатие выбирает первую доступную в этом ряду (памяти по рядам нет).
-     9/0 оставлены как старые прямые хоткеи для совместимости. */
-  if (isNew && /^Digit[1-8]$/.test(c)) cycleWeaponGroup(+c.slice(5) - 1, 1);
-  if (isNew && (c === 'Digit9' || c === 'Digit0')) selectWeapon(c === 'Digit0' ? 9 : 8);
+     Shift+9 — старый хоткей 9, 0 (и Shift+0) — старый хоткей 0. */
+  if (isNew && /^Digit[1-9]$/.test(c) && !(c === 'Digit9' && e.shiftKey)) {
+    cycleWeaponGroup(+c.slice(5) - 1, 1);
+  }
+  if (isNew && (c === 'Digit0' || (c === 'Digit9' && e.shiftKey))) {
+    selectWeapon(c === 'Digit0' ? 9 : 8);
+  }
   /* Q/E листают оружие ЦИКЛОМ ПО ДОСТУПНЫМ: с нулём зарядов ячейка в доке
      спрятана, и раньше листание упиралось в неё тостом «заряды кончились»
      (секретное оружие в конце таблицы — частый случай); теперь пустые

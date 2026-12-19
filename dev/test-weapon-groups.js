@@ -1,4 +1,4 @@
-/* Headless-проверка логических рядов дока и клавиш 1–8.
+/* Headless-проверка логических рядов дока и клавиш 1–9.
  * Грузит weapons.js и реальные функции weaponDockGroups/cycleWeaponGroup
  * из main.js в vm; DOM для проверки раскладки — лёгкая заглушка.
  * Достоверность: фичевые проверки зависят от WEAPON_GROUPS и новых функций
@@ -34,18 +34,24 @@ const hasDock = !!dockSrc && ev('typeof WEAPON_GROUPS !== "undefined"');
 if (hasDock) vm.runInContext(dockSrc, ctx, { filename: 'main-weapon-groups.js' });
 
 const expected = [
-  ['launchers', ['bazooka', 'fishgun', 'arty']],
+  ['launchers', ['bazooka', 'fishgun']],
   ['grenades', ['fish', 'cluster', 'yarn', 'rock', 'pot']],
-  ['smallarms', ['traumat', 'mg', 'shotgun', 'flamer', 'railgun']],
+  ['smallarms', ['traumat', 'mg', 'shotgun', 'flamer']],
   ['mines', ['mine', 'spring', 'soap', 'molotov', 'dynamite']],
   ['exotic', ['mouse', 'bug', 'nest', 'boomerang', 'snow']],
-  ['air', ['air', 'lava', 'zap', 'meteor']],
+  ['air', ['air', 'lava', 'zap']],
   ['mobility', ['beam', 'teleport', 'swap', 'milk']],
   ['behavior', ['cuke', 'valerian', 'blackhole', 'mint', 'pointer', 'balloon']],
+  ['superweapons', ['arty', 'railgun', 'meteor']],
 ];
 const groups = hasDock ? ev('weaponDockGroups()') : [];
 const actual = groups.map(g => [g.key, g.items.map(i => weapons[i].key)]);
-t('восемь логических рядов с заданным составом', JSON.stringify(actual) === JSON.stringify(expected));
+t('девять логических рядов с заданным составом', JSON.stringify(actual) === JSON.stringify(expected));
+const superGroup = groups.find(g => g.key === 'superweapons');
+const secretKeys = weapons.filter(w => w.secret).map(w => w.key).sort();
+t('девятый ряд содержит все секретные супероружия и только их',
+  !!superGroup && secretKeys.length === 3 &&
+  JSON.stringify(superGroup.items.map(i => weapons[i].key).sort()) === JSON.stringify(secretKeys));
 const flat = groups.reduce((a, g) => a.concat(g.items), []);
 t('каждое из 37 оружий встречается ровно один раз',
   hasDock && flat.length === weapons.length && new Set(flat).size === weapons.length &&
@@ -65,7 +71,7 @@ t('fixedPow: весь ряд 3, рыбомёт/артобстрел, авиау�
     return !!w && w.fixedPow === 1;
   }) && !weapons[byKey('bazooka')].fixedPow && !weapons[byKey('fish')].fixedPow);
 
-// ---- Цикличность 1–8: реальная функция, не копия её логики ----
+// ---- Цикличность 1–9: реальная функция, не копия её логики ----
 const inv = { ammo: weapons.map(() => 1) };
 const game = {
   cats: [{}], selectedWeapon: byKey('fish'), dblLock: false,
@@ -88,21 +94,24 @@ t('1 из чужого ряда выбирает первую пушку ряд�
   cycle(0, byKey('fish'), allAmmo) === byKey('bazooka'));
 t('повторное 1 листает к следующей пушке ряда',
   cycle(0, byKey('bazooka'), allAmmo) === byKey('fishgun'));
-t('листание доходит до последней пушки ряда',
-  cycle(0, byKey('fishgun'), allAmmo) === byKey('arty'));
-t('листание зациклено на первой пушке',
-  cycle(0, byKey('arty'), allAmmo) === byKey('bazooka'));
+t('9 из чужого ряда выбирает первую супер-пушку',
+  cycle(8, byKey('fish'), allAmmo) === byKey('arty'));
+t('повторное 9 листает супероружия по кругу',
+  cycle(8, byKey('arty'), allAmmo) === byKey('railgun') &&
+  cycle(8, byKey('railgun'), allAmmo) === byKey('meteor') &&
+  cycle(8, byKey('meteor'), allAmmo) === byKey('arty'));
 t('памяти последнего по ряду нет: из другого ряда снова первая',
   cycle(0, byKey('mine'), allAmmo) === byKey('bazooka'));
 const limited = allAmmo.slice();
 limited[byKey('fishgun')] = 0;
 limited[byKey('arty')] = 0;
+limited[byKey('railgun')] = 0;
 t('листание пропускает оружие с нулём зарядов',
   cycle(0, byKey('fish'), limited) === byKey('bazooka') &&
-  cycle(0, byKey('bazooka'), limited) === byKey('bazooka'));
+  cycle(0, byKey('bazooka'), limited) === byKey('bazooka') &&
+  cycle(8, byKey('fish'), limited) === byKey('meteor'));
 const emptyAmmo = weapons.map(() => 0);
 messages.length = 0;
-const beforeEmpty = game.selectedWeapon;
 const emptyResult = cycle(0, byKey('fish'), emptyAmmo);
 t('пустой ряд не меняет выбор и показывает только общий текст',
   emptyResult === byKey('fish') && messages.length === 1 &&
@@ -171,14 +180,14 @@ if (hasDock) {
     vm.runInContext(buildSrc + '\n' + refreshSrc, ctx, { filename: 'main-dock-dom.js' });
     ev('buildWeaponDock(); refreshWeaponBtns();');
   }
-  t('DOM содержит восемь рядов, цифры 1–8 и без названий групп',
-    !!buildSrc && ctx.wdockRows.length === 8 &&
+  t('DOM содержит девять рядов, цифры 1–9 и без названий групп',
+    !!buildSrc && ctx.wdockRows.length === 9 &&
     ctx.wdockRows.every((row, i) => row.number.textContent === String(i + 1)) &&
     !/group\.name|keyHint/.test(buildSrc));
   const visibleEmpty = ctx.wdockRows.map(row =>
     row.placeholders.filter(ph => ph.style.display !== 'none').length);
   t('неполные ряды добиваются пустыми ячейками справа',
-    JSON.stringify(visibleEmpty) === JSON.stringify([3, 1, 1, 1, 1, 3, 2, 0]));
+    JSON.stringify(visibleEmpty) === JSON.stringify([4, 1, 2, 1, 1, 3, 2, 0, 4]));
 
   const noAmmo = weapons.map(() => 0);
   noAmmo[byKey('bazooka')] = Infinity;
@@ -194,7 +203,7 @@ if (hasDock) {
   t('при частичном расходе заглушки пересчитываются',
     ctx.wdockRows[0].placeholders.filter(ph => ph.style.display !== 'none').length === 5);
 } else {
-  t('DOM содержит восемь рядов, цифры 1–8 и без названий групп', false);
+  t('DOM содержит девять рядов, цифры 1–9 и без названий групп', false);
   t('неполные ряды добиваются пустыми ячейками справа', false);
   t('ряд без доступных стволов полностью скрыт', false);
   t('при частичном расходе заглушки пересчитываются', false);

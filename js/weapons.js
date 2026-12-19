@@ -19,8 +19,8 @@
  * Необязательные поля (burst/plane/cluster/field/heal/runner/mine/cuke/ai/
  * zap/teleport/stun/fixedPow/railgun/flame/shotgun/traumat/dockBefore) ставятся только нужному оружию; числовые поля при
  * отсутствии получат нули/единицы в normalizeWeapons (game.js). Индексы
- * таблицы остаются каноническими для статистики и сети; в UI клавиши 1–8
- * листают логические ряды, а 9/0 сохранены как старые прямые хоткеи.
+ * таблицы остаются каноническими для статистики и сети; в UI клавиши 1–9
+ * листают логические ряды; Shift+9 — старый хоткей 9, 0 (и Shift+0) — старый 0.
  * Поле field принимает 'pull' (тянет к меня), 'push' (распихивает) и 'suck'
  * (чёрная дыра: тянет К ЦЕНТРУ и притягивает ящики припасов). fixedPow означает
  * «силу не регулируем»: прицел и tryFire используют фиксированный максимум,
@@ -301,16 +301,18 @@ const WEAPONS_DATA = [
  * показываем. Порядок ключей задаёт порядок ячеек внутри ряда; индексы
  * WEAPONS_DATA при этом не меняются и хоткеи таблицы не сдвигаются.
  * Молоко — в мобильность, мыльный пузырь — в модификаторы поведения,
- * динамит — в мины (по договорённости с владельцем). */
+ * динамит — в мины (по договорённости с владельцем). Все супероружия
+ * (arty/railgun/meteor) собраны в отдельный девятый ряд. */
 const WEAPON_GROUPS = [
-  { key: 'launchers', name: 'Гранатомёты', weapons: ['bazooka', 'fishgun', 'arty'] },
+  { key: 'launchers', name: 'Гранатомёты', weapons: ['bazooka', 'fishgun'] },
   { key: 'grenades', name: 'Гранаты', weapons: ['fish', 'cluster', 'yarn', 'rock', 'pot'] },
-  { key: 'smallarms', name: 'Стрелковое', weapons: ['traumat', 'mg', 'shotgun', 'flamer', 'railgun'] },
+  { key: 'smallarms', name: 'Стрелковое', weapons: ['traumat', 'mg', 'shotgun', 'flamer'] },
   { key: 'mines', name: 'Мины', weapons: ['mine', 'spring', 'soap', 'molotov', 'dynamite'] },
   { key: 'exotic', name: 'Экзотика', weapons: ['mouse', 'bug', 'nest', 'boomerang', 'snow'] },
-  { key: 'air', name: 'Авиаудары', weapons: ['air', 'lava', 'zap', 'meteor'] },
+  { key: 'air', name: 'Авиаудары', weapons: ['air', 'lava', 'zap'] },
   { key: 'mobility', name: 'Мобильность', weapons: ['beam', 'teleport', 'swap', 'milk'] },
   { key: 'behavior', name: 'Модификаторы поведения', weapons: ['cuke', 'valerian', 'blackhole', 'mint', 'pointer', 'balloon'] },
+  { key: 'superweapons', name: 'Супероружие', weapons: ['arty', 'railgun', 'meteor'] },
 ];
 
 /* ============================ Стартовые арсеналы ============================

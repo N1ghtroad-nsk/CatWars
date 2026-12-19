@@ -727,8 +727,8 @@ if (TI >= 0 && pointerDownSrc) {
 }
 
 /* =====================================================================
-   9. Горячие клавиши: Q/E идут по ПОКАЗУЕМОМУ порядку дока, а цифры по-прежнему
-   адресуют канонические индексы WEAPONS (новое оружие в конце таблицы).
+   9. Горячие клавиши: Q/E идут по ПОКАЗУЕМОМУ порядку дока, цифры 1–9 — по
+   логическим рядам, а Shift+9 и 0 сохраняют старые прямые индексы WEAPONS.
    ===================================================================== */
 const keyDownStart = mainSrc.lastIndexOf("window.addEventListener('keydown'");
 const keyDownEnd = mainSrc.indexOf("\nwindow.addEventListener('keyup'", keyDownStart);
@@ -762,8 +762,8 @@ function makeKeyHarness(selected) {
   return { keyCtx, listeners, game };
 }
 
-function fireKey(h, code) {
-  const event = { code, repeat: false, target: { tagName: 'DIV' }, preventDefault() {} };
+function fireKey(h, code, shiftKey) {
+  const event = { code, repeat: false, shiftKey: !!shiftKey, target: { tagName: 'DIV' }, preventDefault() {} };
   for (const fn of h.listeners.keydown || []) fn(event);
 }
 
@@ -782,17 +782,27 @@ if (TI >= 0 && dockOrderSrc && keyDownSrc) {
   t('Q/E: E от травмата ведёт к пулемёту, индексы таблицы не меняются', false);
 }
 
-/* Цифры — регрессия канонических индексов, она должна проходить и на HEAD
-   без травмата; поэтому проверка не зависит от наличия новой ячейки дока. */
+/* Цифры 1–9 — логические ряды; Shift+9 и 0/Shift+0 — старые прямые
+   хоткеи таблицы. Проверяем реальный keydown, а не копию его логики. */
 if (keyDownSrc) {
   const digits = makeKeyHarness(0);
+  const arty = ev('WEAPONS.findIndex(w => w.key === "arty")');
+  const railgun = ev('WEAPONS.findIndex(w => w.key === "railgun")');
+  fireKey(digits, 'Digit9');
+  const digit9 = digits.game.selectedWeapon;
+  fireKey(digits, 'Digit9');
+  const digit9Again = digits.game.selectedWeapon;
+  fireKey(digits, 'Digit9', true);
+  const shift9 = digits.game.selectedWeapon;
   fireKey(digits, 'Digit0');
   const digit0 = digits.game.selectedWeapon;
   fireKey(digits, 'Digit1');
-  t('цифры: 0 и 1 по-прежнему выбирают индексы 9 и 0 таблицы',
-    digit0 === 9 && digits.game.selectedWeapon === 0);
+  const digit1 = digits.game.selectedWeapon;
+  t('цифры: 9 листает девятый ряд, Shift+9 и 0 — старые индексы',
+    digit9 === arty && digit9Again === railgun &&
+    shift9 === 8 && digit0 === 9 && digit1 === 0);
 } else {
-  t('цифры: 0 и 1 по-прежнему выбирают индексы 9 и 0 таблицы', false);
+  t('цифры: 9 листает девятый ряд, Shift+9 и 0 — старые индексы', false);
 }
 
 console.log('\nИтого: ' + pass + ' PASS, ' + fail + ' FAIL');
