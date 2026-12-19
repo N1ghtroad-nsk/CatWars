@@ -395,7 +395,7 @@ function soapSpread() {
 function weaponHoldKind(w) {
   if (!w) return null;
   if (w.bazooka) return 'tube';
-  if (w.burst || w.flame || w.railgun || w.shotgun) return 'gun';
+  if (w.burst || w.flame || w.railgun || w.shotgun || w.traumat) return 'gun';
   if (w.plane || w.lava || w.meteor) return 'radio';
   if ((w.minV || 0) > 0) return 'throw';
   return null;
@@ -1574,6 +1574,37 @@ class Game {
       }
       Sfx.hiss();   // фитиль зашипел (наблюдатель слышит его из флага dy события 'shot')
       this.pushEvent({ k: 'shot', team, idx: c.idx, dy: 1 });
+      return true;
+    }
+
+    /* ТРАВМАТ: пистолет с ОДНОЙ резиновой пулей. Снаряд — тот же kind
+       'bullet', что у пуль пулемёта/дроби, но свой конфиг: урон берётся из
+       верхнего dmg (10), гравитация — из верхнего grav, а сильная откидка —
+       из traumat.knock/lift. Взрыва и кратера при попадании нет; заряд тратится
+       один, как у любого выстрела. fixedPow: выстрел по клику, скорость всегда
+       maxV, набор силы не участвует. fuse — остаток жизни пули и едет в
+       снапшоте; life — локальная копия для симулятора/ручных вызовов. */
+    if (w.traumat) {
+      const tc = w.traumat;
+      const v = w.maxV;
+      const mx = c.x + Math.cos(angle) * 24, my = c.y - 4 + Math.sin(angle) * 24;
+      const life = tc.life || 0.75;
+      this.projectiles.push({
+        kind: 'bullet', w: weaponIdx,
+        x: mx, y: my,
+        vx: Math.cos(angle) * v, vy: Math.sin(angle) * v,
+        fuse: life, owner: team, ownerIdx: c.idx, t: 0, st: 0,
+        life: life,
+      });
+      c.face = Math.cos(angle) >= 0 ? 1 : -1;
+      c.recoilT = RECOIL_T; c.recoilA = angle; // отдача — чистый визуал
+      this.spawnMuzzleFx(mx, my, angle, false);
+      Sfx.bang();
+      this.phase = 'flight'; this.waitT = 0;
+      this.aim.charging = false; this.aim.power = 0;
+      this.openRetreat(c);
+      /* rc — отдельный флаг отдачи: hv включал бы ещё и тяжёлый выстрел */
+      this.pushEvent({ k: 'shot', team, idx: c.idx, x: mx | 0, y: my | 0, a: +angle.toFixed(2), hv: 0, rc: 1, snd: 'g' });
       return true;
     }
 
@@ -2844,7 +2875,7 @@ class Game {
     for (const p of this.projectiles) {
       const w = WEAPONS[p.w];
       if (!w) continue;
-      const fly = (p.st === 0 && !w.burst && !w.shotgun && !w.flame)
+      const fly = (p.st === 0 && !w.burst && !w.shotgun && !w.flame && !w.traumat)
         || (p.st === 2 && w.bug); // жук в режимном полёте — такой же выстрел
       if (!fly) continue;
       p._stp = (p._stp || 0) - dt;
@@ -3106,12 +3137,31 @@ class Game {
          лишнее поле проигнорирует; новый со старым хостом a[8] не получит —
          guard в applySnapshot оставит локальное значение */
       c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0, Math.round(c.dmg)]),
-      /* 8-е поле — owner (команда): гостю нужен для bugRunner()'а
-         (второй клик — взлёт жука) и прочих фильтров по стороне;
-         9-е — fuseT: десятые остатка замедлителя мины (−1 = не заведена;
-         старый клиент лишнее поле проигнорирует, новый со старым хостом
-         поля не получит — у наблюдателя просто не будет отсчёта) */
-      p: this.projectiles.map(p => [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), p.fuse !== undefined ? +p.fuse.toFixed(1) : -1, p.st || 0, p.owner | 0, p.fuseT > 0 ? +p.fuseT.toFixed(1) : -1]),
+      /* Базовые 9 полей снаряда не меняются: owner — 8-е, fuseT — 9-е.
+         10-е опциональное поле — ownerIdx кота-автора: без него после передачи
+         жетона личный урон/MVP терялся бы (team урон ещё приходил). −1 — среда
+         или неизвестный автор. 11-е опциональное поле — остаток life у пуль:
+         fuse у MG/дроби по-прежнему 0, поэтому старый клиент не увидит лишний
+         счётчик, а новый симулятор не начнёт полёт заново. Старый клиент
+         лишние поля игнорирует, новый со старым хостом использует fallback. */
+      /* У травмата fuse — не отсчёт мины, а точный остаток жизни пули.
+         Для него не округляем до десятых: при передаче жетона новый симулятор
+         должен продолжить полёт с того же остатка, а не с 0.8 вместо 0.75.
+         Остальные снаряды сохраняют прежний компактный формат fuse. */
+      p: this.projectiles.map(p => {
+        const w = WEAPONS[p.w];
+        const fuse = p.fuse !== undefined
+          ? (w && w.traumat ? p.fuse : +p.fuse.toFixed(1))
+          : -1;
+        const row = [p.w, Math.round(p.x), Math.round(p.y), Math.round(p.vx), Math.round(p.vy), fuse, p.st || 0, p.owner | 0, p.fuseT > 0 ? +p.fuseT.toFixed(1) : -1,
+          p.ownerIdx !== undefined && p.ownerIdx !== null ? p.ownerIdx | 0 : -1];
+        if (p.kind === 'bullet') {
+          const life = p.life !== undefined ? p.life
+            : (w && w.traumat && p.fuse !== undefined ? p.fuse : -1);
+          row.push(life);
+        }
+        return row;
+      }),
       /* 8-е поле — x СЛЕДУЮЩЕЙ точки сброса самолёта развозки (золотое кольцо
          на миникарте наблюдателя: место приземления ящика известно с рождения
          самолёта, SUPPLY_FLY_T 2 с; чёрточка самолёта показывает лишь, ГДЕ
@@ -3218,9 +3268,17 @@ class Game {
     // производные снаряды (бомбы самолёта, пули, пиксели струи) на госте получают свой kind по оружию
     this.projectiles = m.p.map(a => {
       const ww = WEAPONS[a[0]];
-      // дробь двустволки — те же пули, что и у мяу-пулемёта (kind 'bullet')
-      const kind = ww.plane ? 'bomb' : (ww.burst || ww.shotgun ? 'bullet' : (ww.flame ? 'flame' : ww.key));
-      return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: a[5] >= 0 ? a[5] : undefined, st: a[6] || 0, owner: a[7] | 0, fuseT: a[8] !== undefined && a[8] > 0 ? a[8] : undefined };
+      // пули пулемёта, дробь двустволки и резиновая пуля травмата — kind 'bullet'
+      const kind = ww.plane ? 'bomb' : (ww.burst || ww.shotgun || ww.traumat ? 'bullet' : (ww.flame ? 'flame' : ww.key));
+      const fuse = a[5] >= 0 ? a[5] : undefined;
+      /* 10-е поле — ownerIdx (0 тоже валидный индекс, поэтому guard по
+         undefined, а не по truthy); 11-е — точный остаток life пули.
+         Со старым хостом полей нет: traumat берёт остаток из fuse, MG/дробь
+         получат привычный fallback при первом симуляционном тике. */
+      const life = kind === 'bullet' && a[10] !== undefined && a[10] >= 0
+        ? a[10]
+        : (ww.traumat && fuse !== undefined ? fuse : undefined);
+      return { kind: kind, w: a[0], x: a[1], y: a[2], vx: a[3], vy: a[4], t: 0, fuse: fuse, life: life, st: a[6] || 0, owner: a[7] | 0, ownerIdx: a[9] !== undefined ? a[9] | 0 : undefined, fuseT: a[8] !== undefined && a[8] > 0 ? a[8] : undefined };
     });
     /* dropX — x следующей точки сброса развозки (8-е поле pl снапшота;
        золотое кольцо на миникарте наблюдателя — см. drawMinimap). −1/отсутствие
@@ -3407,8 +3465,8 @@ class Game {
         if (e.dy) Sfx.hiss(); // динамит: фитиль зашипел (старый симулятор флаг не шлёт)
         if (e.x !== undefined) {
           this.spawnMuzzleFx(e.x, e.y, e.a || 0, !!e.hv);
-          if (e.hv) {
-            Sfx.heavyShot();
+          if (e.hv) Sfx.heavyShot();
+          if (e.hv || e.rc) {
             const c = this.catAt(e.team, e.idx);
             if (c) { c.recoilT = RECOIL_T; c.recoilA = e.a || 0; }
           }
@@ -3530,6 +3588,9 @@ class Game {
         const c = this.catAt(e.team, e.idx);
         if (c) this.addFloater(c.x, c.y - 40, 'Поймал!', '#ffd76e');
         Sfx.boomerangCatch();
+      } else if (e.k === 'rubber') { // резиновая пуля: puff и мягкий хлопок
+        this.spawnParticles('puff', e.x, e.y, 4);
+        Sfx.bounce();
       } else if (e.k === 'splat') { // снежный ком: белый пух и мягкий «пх»
         // слышит и видит наблюдатель (шлепок по коту: урон/откидка прилетят
         // снапшотом — кот поедет лерпом; e.melt — ком растаял: «Растаял…»)

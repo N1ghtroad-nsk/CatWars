@@ -17,7 +17,7 @@
  * файл при этом не переписывается.
  *
  * Необязательные поля (burst/plane/cluster/field/heal/runner/mine/cuke/ai/
- * zap/teleport/stun/fixedPow/railgun/flame/shotgun) ставятся только нужному оружию; числовые поля при
+ * zap/teleport/stun/fixedPow/railgun/flame/shotgun/traumat/dockBefore) ставятся только нужному оружию; числовые поля при
  * отсутствии получат нули/единицы в normalizeWeapons (game.js). Горячие
  * клавиши 1–9, 0 — это позиции в таблице. Поле field принимает 'pull'
  * (тянет к меня), 'push' (распихивает) и 'suck' (чёрная дыра: тянет К ЦЕНТРУ
@@ -278,12 +278,22 @@ const WEAPONS_DATA = [
   { key: 'flamer', name: 'Огнемёт', icon: '🔥', hint: 'струя огня: жжёт котов и поджигает землю (горит 3 хода)', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0,
     flame: { count: 34, rate: 0.05, spread: 0.14, speed: 430, grav: 0.35, drag: 2.1, life: 0.8, minSpeed: 90,
              dmg: 7, cd: 0.45, knock: 130, burn: 3, burnDmg: 11, burnKnock: 190, dedupe: 26, selfGuard: 34, reach: 170, turn: 3.2 }, ammo: 2 },
+  /* ТРАВМАТ: пистолет с ОДНОЙ резиновой пулей. Урон — 10, откидка сильная
+     (knock/lift в конфиге), взрыва и кратера при попадании нет. Выстрел по
+     клику, сила не регулируется (fixedPow, как у рыбомёта): скорость всегда
+     maxV. life — время полёта пули; оно едет в снапшоте полем fuse, поэтому
+     наблюдатель и новый симулятор после передачи жетона видят одинаковый
+     остаток жизни. Стоит В КОНЦЕ таблицы: индексы существующих оружий и
+     хоткеи не сдвигаются. В доке `dockBefore: 'mg'` ставит его непосредственно
+     перед пулемётом без изменения индексов таблицы. */
+  { key: 'traumat', name: 'Травмат', icon: '🔫', hint: 'резиновая пуля: урон 10, сильная откидка; выстрел по клику', minV: 900, maxV: 900, grav: 0.2, wind: 0, radius: 0, dmg: 10, fuse: 0, bounce: 0, fixedPow: 1, ai: 1, dockBefore: 'mg',
+    traumat: { knock: 420, lift: 180, life: 0.75 }, ammo: 3 },
 ];
 
 /* ============================ Стартовые арсеналы ============================
  * Выбор в меню («Арсенал», localStorage catz-arsenal; порядок кнопок —
- * min → std → rich → unlim): 'min' — минимум для боя (базука/рыба + молоко и
- * пулемёт по одному); 'std' — урезанный стартовый набор; 'rich' — полный
+ * min → std → rich → unlim): 'min' — минимум для боя (базука/рыба + молоко,
+ * пулемёт и травмат по одному); 'std' — урезанный стартовый набор; 'rich' — полный
  * набор из таблицы WEAPONS_DATA; 'unlim' — «Безлимитный»: ВСЁ оружие
  * бесконечно. Карта ниже переопределяет СТАРТОВЫЕ заряды по weapon.key
  * (game.js arsenalAmmo → startMatch → teamAmmo); оружия нет в карте — берут
@@ -295,7 +305,8 @@ const WEAPONS_DATA = [
  * 'std'/'min', в 'rich' — 3 (ammo из таблицы, в карты не включён). Огнемёт —
  * по одному заряду в 'std'/'min', в 'rich' — 2 (ammo из таблицы, в карты не
  * включён). Двустволка — 1 заряд в 'std', 0 в 'min' (в таблице 2), в 'rich' —
- * 2 (ammo из таблицы, в карты не включён).
+ * 2 (ammo из таблицы, в карты не включён). Травмат — 1 заряд в 'min', 3 в
+ * 'std' и 'rich' (ammo из таблицы), в 'unlim' — бесконечно.
  * 'unlim' — ОСОБЫЙ ключ: в карте флаг {all: true}, arsenalAmmo по нему
  * заполняет ВЕСЬ пул Infinity (секреты включительно); новое оружие в
  * WEAPONS_DATA попадает в «Безлимитный» автоматически — ключи перечислять
@@ -307,14 +318,14 @@ const WEAPONS_DATA = [
  * в start-сообщении); валидация ключей — по этой таблице (ARSENALS[k]). */
 const ARSENALS = {
   min: {
-    yarn: 0, milk: 1, rock: 0, pot: 0, mouse: 0, mint: 0, mine: 0, mg: 1,
+    yarn: 0, milk: 1, rock: 0, pot: 0, mouse: 0, mint: 0, mine: 0, traumat: 1, mg: 1,
     air: 0, cluster: 0, valerian: 0, balloon: 0, beam: 0, pointer: 0,
     cuke: 0, lava: 0, bug: 0, zap: 0, blackhole: 0, teleport: 0,
     nest: 0, spring: 0, soap: 0, boomerang: 0, swap: 0, snow: 0, dynamite: 0,
     fishgun: 0, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 0,
   },
   std: {
-    yarn: 3, milk: 1, rock: 2, pot: 0, mouse: 1, mint: 0, mine: 1, mg: 1,
+    yarn: 3, milk: 1, rock: 2, pot: 0, mouse: 1, mint: 0, mine: 1, traumat: 3, mg: 1,
     air: 1, cluster: 2, valerian: 0, balloon: 0, beam: 3, pointer: 0,
     cuke: 0, lava: 0, bug: 2, zap: 1, blackhole: 0, teleport: 1,
     nest: 0, spring: 0, soap: 1, boomerang: 0, swap: 1, snow: 0, dynamite: 1,

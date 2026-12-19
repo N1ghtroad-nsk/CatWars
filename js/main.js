@@ -549,6 +549,9 @@ game.onToast = toast;
 
 /* ---------- оружие: док-меню справа (сетка ячеек) ---------- */
 const wdockList = $('wdock-list');
+/* Кнопки по ИНДЕКСАМ таблицы, а не по позиции в DOM: док может показывать
+   «Травмат» перед пулемётом, а индексы/hotkeys при этом не сдвигаются. */
+let wdockButtons = [];
 /* подсказка к оружию: появляется при наведении на ячейку, живёт слева от дока */
 const wdockTip = document.createElement('div');
 wdockTip.id = 'wdock-tip';
@@ -628,25 +631,56 @@ const DBL_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
   '<circle cx="10" cy="16" r="1.7" fill="none" stroke="#272b33" stroke-width="1.1"/></svg>';
 const DBL_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(DBL_SVG);
 
-/* иконка оружия: у жука, рыбного бумеранга, снежного кома и двустволки —
-   картинка, у остальных — символ эмодзи */
+/* травмат для UI: компактный пистолет с резиновой пулей — отдельная SVG,
+   чтобы не путать его с 🔫 у пулемёта и двустволки */
+const TRAUMAT_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">' +
+  '<path d="M4 7 H18 V11 H12 L11 14 H8 L7 20 H3 L4 11 Z" fill="#596273" stroke="#272b33" stroke-width="1"/>' +
+  '<rect x="15" y="8" width="6" height="3" rx="1" fill="#8b96a8"/>' +
+  '<path d="M8 12 L11 12 L10 16 L7 16 Z" fill="#272b33"/>' +
+  '<path d="M5 8 H14" stroke="#aab4c4" stroke-width="1"/>' +
+  '<circle cx="19" cy="5" r="2" fill="#d98c8c" stroke="#7d4545" stroke-width=".8"/></svg>';
+const TRAUMAT_ICON_SRC = 'data:image/svg+xml,' + encodeURIComponent(TRAUMAT_SVG);
+
+/* иконка оружия: у жука, рыбного бумеранга, снежного кома, двустволки и
+   травмата — картинка, у остальных — символ эмодзи */
 function iconHTML(w, cls) {
   const cl = cls ? ' class="' + cls + '"' : '';
   if (w.bug) return '<img' + cl + ' src="' + BUG_ICON_SRC + '" alt="Супер-жук">';
   if (w.boomerang) return '<img' + cl + ' src="' + BOOM_ICON_SRC + '" alt="Рыбный бумеранг">';
   if (w.snow) return '<img' + cl + ' src="' + SNOW_ICON_SRC + '" alt="Снежный ком">';
   if (w.shotgun) return '<img' + cl + ' src="' + DBL_ICON_SRC + '" alt="Двустволка">';
+  if (w.traumat) return '<img' + cl + ' src="' + TRAUMAT_ICON_SRC + '" alt="Травмат">';
   return '<span' + cl + '>' + w.icon + '</span>';
+}
+/* Порядок ПОКАЗА в доке. Таблица WEAPONS остаётся канонической для индексов,
+   статистики и хоткеев: weapon.dockBefore лишь переносит ячейку перед якорем.
+   Так «Травмат» стоит непосредственно перед пулемётом, а существующие индексы
+   не сдвигаются (инвариант добавления оружия в конец таблицы). */
+function weaponDockOrder() {
+  const order = WEAPONS.map((w, i) => i);
+  for (let i = 0; i < WEAPONS.length; i++) {
+    const anchorKey = WEAPONS[i].dockBefore;
+    if (!anchorKey) continue;
+    const anchor = WEAPONS.findIndex(w => w.key === anchorKey);
+    const from = order.indexOf(i);
+    if (anchor < 0 || anchor === i || from < 0) continue;
+    order.splice(from, 1);
+    order.splice(order.indexOf(anchor), 0, i);
+  }
+  return order;
 }
 function buildWeaponDock() {
   hideWeaponTip();
   wdockList.innerHTML = '';
-  WEAPONS.forEach((w, i) => {
+  wdockButtons = [];
+  weaponDockOrder().forEach(i => {
+    const w = WEAPONS[i];
     const b = document.createElement('button');
     // секретное оружие (флаг secret) — золотая ячейка: в доке её не видно,
     // пока зарядов 0 (refreshWeaponBtns прячет пустые); после золотого ящика
     // ячейка появляется — золотая рамка и свечение выделяют её
     b.className = 'witem' + (w.secret ? ' golden' : '');
+    b.dataset.weaponIndex = String(i);
     const keyHint = i < 9 ? String(i + 1) : (i === 9 ? '0' : '');
     b.innerHTML = iconHTML(w, 'ic') +
       '<b class="ct"></b>' +
@@ -654,6 +688,7 @@ function buildWeaponDock() {
     b.addEventListener('click', () => selectWeapon(i));
     b.addEventListener('mouseenter', () => showWeaponTip(i, b));
     b.addEventListener('mouseleave', hideWeaponTip);
+    wdockButtons[i] = b;
     wdockList.appendChild(b);
   });
 }
@@ -696,22 +731,25 @@ function refreshWeaponBtns() {
   // (при фиксации двустволки выбор НЕ уводим: ствол остаётся выбран —
   // второй ствол бесплатен, nextTurn снимет фиксацию)
   if (c && !game.dblLock && !(c.ammo[game.selectedWeapon] > 0)) {
-    for (let k = 1; k <= WEAPONS.length; k++) {
-      const j = (game.selectedWeapon + k) % WEAPONS.length;
+    const order = weaponDockOrder();
+    const at = order.indexOf(game.selectedWeapon);
+    for (let k = 1; k <= order.length; k++) {
+      const j = order[(at + k + order.length) % order.length];
       if (c.ammo[j] > 0) { game.selectedWeapon = j; updateBeamSpin(); break; }
     }
   }
-  const items = wdockList.children;
-  for (let i = 0; i < items.length; i++) {
-    items[i].classList.toggle('sel', i === game.selectedWeapon);
+  for (let i = 0; i < WEAPONS.length; i++) {
+    const item = wdockButtons[i];
+    if (!item) continue;
+    item.classList.toggle('sel', i === game.selectedWeapon);
     const n = c ? c.ammo[i] : WEAPONS[i].ammo;
-    const ct = items[i].querySelector('.ct');
+    const ct = item.querySelector('.ct');
     if (ct) ct.textContent = n === Infinity ? '∞' : String(Math.max(0, n | 0));
     /* оружие с 0 зарядов прячется из дока целиком (а не тускнеет);
        бесконечное (рыба, базука) видно всегда; двустволка при фиксации
        видна и с 0 зарядов — второй ствол бесплатен */
     const hidden = !(n === Infinity || n > 0) && !(game.dblLock && WEAPONS[i].shotgun);
-    items[i].style.display = hidden ? 'none' : '';
+    item.style.display = hidden ? 'none' : '';
     if (hidden && tipIdx === i) hideWeaponTip();
   }
   const w = WEAPONS[game.selectedWeapon];
@@ -1598,9 +1636,12 @@ window.addEventListener('keydown', e => {
   if (isNew && (c === 'KeyQ' || c === 'KeyE')) {
     const dir = c === 'KeyE' ? 1 : -1;
     const inv = game.cats.length ? game.invCat() : null;
+    const order = weaponDockOrder();
+    let at = order.indexOf(game.selectedWeapon);
     let j = game.selectedWeapon;
-    for (let k = 0; k < WEAPONS.length; k++) {
-      j = (j + dir + WEAPONS.length) % WEAPONS.length;
+    for (let k = 0; k < order.length; k++) {
+      at = (at + dir + order.length) % order.length;
+      j = order[at];
       if (!inv || inv.ammo[j] > 0) break;
     }
     selectWeapon(j);
@@ -1698,8 +1739,9 @@ window.addEventListener('pointermove', e => {
  * заряд НЕ набирается, общий pointermove ведёт aim.screen, и камера фазы
  * прицела едет за серединой «кот + точка прицела». Чтобы выстрелить: тап по
  * экрану (взводит следующий press на TAP_ARM_MS), затем снова нажатие+таскание
- * — это обычный жест «заряд-довёл-отпустил». Тап-оружия (swap/build/pointer)
- * работают ОДИН тап без взвода: они срабатывают на нажатии, а последующее
+ * — это обычный жест «заряд-довёл-отпустил». Тап-оружия
+ * (swap/build/pointer/fixedPow — включая рыбомёт и травмат) работают ОДИН тап
+ * без взвода: они срабатывают на нажатии, а последующее
  * таскание лишь прокручивает. Тап-жест выстрела, закончившийся тапом (без
  * таскания), «нулевого» выстрела не даёт (pointerup ниже). */
 const TAP_ARM_MS = 1200;     // окно между тапом-взводом и нажатием выстрела
@@ -1806,10 +1848,10 @@ canvas.addEventListener('pointerdown', e => {
     }
     return;
   }
-  /* РЫБОМЁТ: выстрел по нажатию — сила не регулируется (всегда максимум:
-     minV = maxV в таблице), набор силы не нужен, как у указки. Гость без
-     жетона шлёт угол хосту (pw:100 — на стороне хоста скорость от силы всё
-     равно не зависит). Рейлган здесь НЕ участвует: прицел у него общий —
+  /* РЫБОМЁТ и ТРАВМАТ: выстрел по нажатию — сила не регулируется (всегда
+     максимум), набор силы не нужен, как у указки. Гость без жетона шлёт угол
+     хосту (pw:100 — на стороне хоста скорость от силы всё равно не зависит).
+     Рейлган здесь НЕ участвует: прицел у него общий —
      заряд удержанием (стрелка как у базуки), выстрел по отпусканию; сила на
      урон лучу не влияет, но набор силы и подсказка — как у всех баллистов */
   if (WEAPONS[game.selectedWeapon].fixedPow) {

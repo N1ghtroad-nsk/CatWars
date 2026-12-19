@@ -92,7 +92,7 @@ vm.runInContext(`
    ===================================================================== */
 const KINDS = {
   tube: ['bazooka', 'fishgun', 'arty'],
-  gun: ['mg', 'flamer', 'railgun', 'shotgun'],
+  gun: ['mg', 'flamer', 'railgun', 'shotgun', 'traumat'],
   radio: ['air', 'lava', 'meteor'],
   throwK: ['fish', 'yarn', 'milk', 'rock', 'pot', 'mouse', 'mint', 'mine', 'cluster',
     'valerian', 'balloon', 'cuke', 'bug', 'blackhole', 'nest', 'spring', 'soap',

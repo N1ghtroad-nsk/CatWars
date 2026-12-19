@@ -280,6 +280,26 @@ const wstatsOf = B => { try { return JSON.parse(B.store.get('catz-wstats')) || [
     arr.length === safeGet(B, `WEAPONS.length`) && arr[0] === 1 && arr[arr.length - 1] === 1);
 }
 
+/* Старый 36-элементный массив: без маркера переносим по key (shotgun был
+   в хвосте старой таблицы), с маркером — читаем как текущий порядок и
+   дополняем новый хвост травмата нулём. */
+{
+  const old = new Array(36).fill(0);
+  old[0] = 7; old[10] = 4; old[35] = 5;
+  const B = bootB(new Map([['catz-wstats', JSON.stringify(old)]]));
+  const a = safeGet(B, `wstatsLoad()`);
+  t('S3c: старый массив без маркера переносится по key, новый хвост — нули',
+    Array.isArray(a) && a.length === 37 && a[0] === 7 && a[10] === 4 && a[11] === 5 && a[36] === 0);
+}
+{
+  const current = new Array(36).fill(0);
+  current[0] = 3; current[35] = 6;
+  const B = bootB(new Map([['catz-wstats', JSON.stringify(current)], ['catz-wstats-v', '2']]));
+  const a = safeGet(B, `wstatsLoad()`);
+  t('S3d: старый массив с маркером сохраняет индексы, новый хвост — нули',
+    Array.isArray(a) && a.length === 37 && a[0] === 3 && a[35] === 6 && a[36] === 0);
+}
+
 /* ==================================================================
    S4: интеграция tryFire/placeBeam (ai-режим) — гейт localTeam
    ================================================================== */

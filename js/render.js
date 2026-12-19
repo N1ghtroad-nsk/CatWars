@@ -1513,12 +1513,12 @@ Game.prototype._drawHoldTube = function (ctx, c, hw, s, furD) {
   this._holdArm(ctx, furD, 3, 2, fx, fy);
 };
 
-/* ПУШКА (мяу-пулемёт/огнемёт/рейлган) — нормальное огнестрельное оружие в
-   передней лапе: ствол, приёмник, деревянная рукоять, скоба спусковой
-   скобы. Ствол поднимается от низкого «у бока» к углу прицела вместе с
-   посадкой. Детали по оружию: пулемёт — перфорированный кожух и магазин;
-   огнемёт — раструб и поджигающее пламя у дула; рейлган — гладкий ствол
-   с синим сердечником и эмиттерами */
+/* ПУШКА (мяу-пулемёт/огнемёт/рейлган/травмат) — нормальное огнестрельное
+   оружие в передней лапе: ствол, приёмник, рукоять, скоба спусковой скобы.
+   Ствол поднимается от низкого «у бока» к углу прицела вместе с посадкой.
+   Детали по оружию: пулемёт — перфорированный кожух и магазин; огнемёт —
+   раструб и поджигающее пламя у дула; рейлган — гладкий ствол с синим
+   сердечником и эмиттерами; травмат — отдельный компактный пистолет */
 Game.prototype._drawHoldGun = function (ctx, c, hw, s, furD) {
   const w = hw.w;
   const la = this._holdAimAngle(c, hw.angle);
@@ -1529,7 +1529,23 @@ Game.prototype._drawHoldGun = function (ctx, c, hw, s, furD) {
   ctx.translate(px, py);
   ctx.rotate(ang);
   const steel = '#3c414d', steelD = '#272b33', steelL = '#6a7280';
-  if (w.railgun) {
+  if (w.traumat) {
+    /* травмат: компактный пистолет, а не длинный ствол пулемёта. Короткий
+       затвор, наклонная рукоять, скоба и красная резиновая пуля в каморе —
+       все детали векторные, без эмодзи на canvas */
+    ctx.fillStyle = '#596273'; ctx.fillRect(-5, -3.5, 20, 7);
+    ctx.fillStyle = '#8b96a8'; ctx.fillRect(-3, -3, 13, 1.6);
+    ctx.fillStyle = steelD; ctx.fillRect(13, -2.5, 7, 5);
+    ctx.fillStyle = '#d98c8c';
+    ctx.beginPath(); ctx.arc(18, -4.2, 1.4, 0, TAU); ctx.fill();
+    ctx.fillRect(1, -1, 3, 2); // резиновая пуля в каморе
+    ctx.save(); ctx.translate(-1, 2); ctx.rotate(0.35);
+    ctx.fillStyle = '#3f4652'; ctx.fillRect(-2, 0, 5, 10);
+    ctx.fillStyle = '#596273'; ctx.fillRect(-1, 1, 2, 7);
+    ctx.restore();
+    ctx.strokeStyle = steelD; ctx.lineWidth = 1.3;
+    ctx.beginPath(); ctx.arc(4, 4, 3, -0.5, Math.PI * 0.85); ctx.stroke();
+  } else if (w.railgun) {
     ctx.fillStyle = steel; ctx.fillRect(-5, -3, 27, 6);
     ctx.fillStyle = steelD; ctx.fillRect(18, -4.5, 5, 9);
     const glow = 0.5 + 0.5 * Math.sin(this.time * 6);
@@ -1898,7 +1914,7 @@ Game.prototype.drawProjectiles = function (ctx) {
        от fuse), бейдж был бы шумом; у пикселей огненной струи fuse —
        остаток жизни пикселя, а их десятки в одной струе: цифры на каждом
        превратили бы огонь в табло */
-    if (p.fuse !== undefined && p.fuse > 0 && !(w.hive && p.st === 4) && !w.snow && !w.flame) this.drawFuseBadge(ctx, p);
+    if (p.fuse !== undefined && p.fuse > 0 && !(w.hive && p.st === 4) && !w.snow && !w.flame && !w.traumat) this.drawFuseBadge(ctx, p);
 
     /* кольцо поля мятного шарика / пузыря / воронка чёрной дыры */
     if (w.field && p.st === 3) {
@@ -1940,6 +1956,19 @@ Game.prototype.drawProjectiles = function (ctx) {
          «догорает»), мерцание — от this.time и позиции, поэтому обе стороны
          MP видят одинаковый огонь */
       this.drawFlamePixel(ctx, p, w);
+      ctx.restore();
+      continue;
+    }
+    if (p.kind === 'bullet' && w.traumat) {
+      /* резиновая пуля — отдельный векторный арт: красноватый овал по
+         направлению полёта и короткий мягкий след, не жёлтая пуля MG */
+      ctx.rotate(Math.atan2(p.vy || 0, p.vx || 1));
+      ctx.strokeStyle = 'rgba(217,140,140,0.35)'; ctx.lineWidth = 2; ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(-13, 0); ctx.lineTo(-4, 0); ctx.stroke();
+      ctx.fillStyle = '#d98c8c'; ctx.strokeStyle = '#7d4545'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.ellipse(0, 0, 4.2, 2.6, 0, 0, TAU); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f4c4c4';
+      ctx.beginPath(); ctx.arc(1.5, -0.8, 0.8, 0, TAU); ctx.fill();
       ctx.restore();
       continue;
     }
@@ -3140,8 +3169,8 @@ Game.prototype.drawAimUI = function (ctx) {
   const c = this.activeCat();
   if (!c || !c.alive) return;
   const w = WEAPONS[this.selectedWeapon];
-  /* Рыбомёт (fixedPow): сила не регулируется — стрелка и подсказка траектории
-     ВСЕГДА на максимуме (скорость у него и так не зависит от набора) */
+  /* fixedPow (рыбомёт/травмат): сила не регулируется — стрелка и подсказка
+     траектории ВСЕГДА на максимуме (скорость не зависит от набора) */
   const power = w.fixedPow ? 100 : (this.aim.charging ? this.aim.power : 50);
   const a = this.aim.angle;
 

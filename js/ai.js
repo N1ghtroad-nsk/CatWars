@@ -329,7 +329,7 @@ Object.assign(Game.prototype, {
     if (!best) best = { a: -45, p: 60 };
     const noise = bestD < 70 ? 2.5 : 6;
     const a = (best.a + rand(-noise, noise)) * Math.PI / 180;
-    const pw = clamp(best.p + rand(-6, 6), 15, 100);
+    const pw = w.fixedPow ? 100 : clamp(best.p + rand(-6, 6), 15, 100);
     return { wi: wi, a: a, pw: pw, threatX: threatX, target: target };
   },
 
@@ -350,15 +350,21 @@ Object.assign(Game.prototype, {
   },
 
   simShotDistance(cat, target, angle, power, w) {
-    const v = lerp(w.minV, w.maxV, power / 100);
+    const v = w.fixedPow ? w.maxV : lerp(w.minV, w.maxV, power / 100);
     let x = cat.x + Math.cos(angle) * 24, y = cat.y - 4 + Math.sin(angle) * 24;
     let vx = Math.cos(angle) * v, vy = Math.sin(angle) * v;
     const dt = 1 / 30;
+    /* у травмата пуля гаснет через traumat.life: ИИ не должен выбирать
+       цель, до которой резиновая пуля просто не долетит */
+    const life = w.traumat ? (w.traumat.life || 0.75) : Infinity;
+    let elapsed = 0;
     let best = dist(x, y, target.x, target.y);
     for (let i = 0; i < 240; i++) {
+      if (elapsed >= life) break;
       vx += this.wind * 30 * w.wind * dt;
       vy += GRAV * w.grav * dt;
       x += vx * dt; y += vy * dt;
+      elapsed += dt;
       const d = dist(x, y, target.x, target.y);
       if (d < best) best = d;
       if (best < 8) return best;

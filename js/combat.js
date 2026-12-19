@@ -654,10 +654,16 @@ Object.assign(Game.prototype, {
         continue;
       }
 
-      /* пуля пулемёта (и дробь двустволки — тот же kind 'bullet', конфиг
-         берётся из burst || shotgun: grav/dmg у обоих вложенные) */
+      /* пуля пулемёта и дробь двустволки — тот же kind 'bullet'. Резиновая
+         пуля травмата использует тот же kind, но отдельный подшаговый путь:
+         она не косит землю и должна честно встречать ящики и воду. */
       if (p.kind === 'bullet') {
+        if (w.traumat) {
+          if (this.updateRubberBullet(p, w, dt)) this.projectiles.splice(i, 1);
+          continue;
+        }
         const bc = w.burst || w.shotgun;
+        if (p.life === undefined) p.life = bc.life || (w.shotgun ? 0.55 : 0.8);
         p.vy += GRAV * bc.grav * dt;
         p.x += p.vx * dt;
         p.y += p.vy * dt;
@@ -1311,12 +1317,106 @@ Object.assign(Game.prototype, {
     }
   },
 
+  /* Полёт резиновой пули травмата. Отдельный подшаговый путь нужен потому,
+     что общая ветка пуль косит землю и не проверяет ящики/воду: пуля же
+     только отскакивает puff'ом, а в открытой воде тонет без взрыва. Возврат
+     true — снаряд нужно удалить из this.projectiles. */
+  updateRubberBullet(p, w, dt) {
+    const tc = w.traumat || {};
+    if (p.fuse === undefined) p.fuse = p.life !== undefined ? p.life : (tc.life || 0.75);
+    p.fuse -= dt;
+    p.life = p.fuse; // локальная копия для старых вызовов/тестов
+    if (p.fuse <= 0) return true;
+
+    const speed = Math.hypot(p.vx, p.vy);
+    const steps = clamp(Math.ceil(speed * dt / 7), 1, 26);
+    const sdt = dt / steps;
+    for (let s = 0; s < steps; s++) {
+      p.vx += this.wind * 30 * w.wind * sdt;
+      p.vy += GRAV * w.grav * sdt;
+      const ox = p.x, oy = p.y;
+      const nx = ox + p.vx * sdt, ny = oy + p.vy * sdt;
+      p.x = nx; p.y = ny;
+
+      for (const c of this.cats) {
+        if (c.alive && dist(p.x, p.y, c.x, c.y) < c.r + 3) {
+          this.rubberHit(c, p, w);
+          return true;
+        }
+      }
+      let crateHit = -1;
+      for (let ci = 0; ci < this.crates.length; ci++) {
+        if (dist(p.x, p.y, this.crates[ci].x, this.crates[ci].y) < 26) {
+          crateHit = ci;
+          break;
+        }
+      }
+      if (crateHit >= 0) {
+        this.crateBoom(crateHit); // содержимое детонирует, сама пуля погасла
+        return true;
+      }
+      if (p.y > OCEAN_Y + 6 && this._inWater(p.x, p.y)) {
+        this.spawnWaterSplashFx(p.x, OCEAN_Y + 4);
+        Sfx.splash();
+        this.pushEvent({ k: 'splash', x: p.x | 0 });
+        return true;
+      }
+      if (this.terrain.isSolid(nx, ny) || this.terrain.isSolid(nx, oy) || this.terrain.isSolid(ox, ny)) {
+        /* резиновая пуля не разбирает землю: только мягкий puff,
+           без terrain.explode и сетевой операции о кратере */
+        this.spawnParticles('puff', clamp(p.x, 0, WORLD_W), clamp(p.y, 0, WORLD_H), 4);
+        Sfx.bounce();
+        this.pushEvent({ k: 'rubber', x: p.x | 0, y: p.y | 0 });
+        return true;
+      }
+      if (p.x < -60 || p.x > WORLD_W + 60 || p.y < -260 || p.y > WORLD_H + 60) return true;
+    }
+    return false;
+  },
+
+  /* Резиновая пуля: урон без взрыва, сильная откидка и мягкий puff.
+     Вызывается из bullet-ветки и при детонации содержимого ящика. Авторство
+     сохраняется (у ящика owner=-1 — среда, статистика не начисляется). */
+  rubberHit(c, p, w) {
+    const tc = w.traumat || {};
+    this.damageCat(c, w.dmg, p.owner, undefined, p.ownerIdx);
+    if (c.alive) {
+      const dir = p.vx ? Math.sign(p.vx) : (c.x >= p.x ? 1 : -1);
+      c.vx += dir * (tc.knock || 420);
+      c.vy -= tc.lift || 180;
+      c.onGround = false;
+    }
+    this.spawnParticles('puff', p.x, p.y, 4);
+    this.pushEvent({ k: 'rubber', x: p.x | 0, y: p.y | 0 });
+  },
+
   impactProjectile(p, hitCat) {
     const w = WEAPONS[p.w];
     // направление полёта — для откидки при попадании в центр кота (atan2(0,0))
     const knockAng = (p.vx || p.vy) ? Math.atan2(p.vy, p.vx) : undefined;
     if (w.key === 'milk') { this.milkSplash(p.x, p.y, w); return; }
     if (w.key === 'valerian') { this.gasSplash(p.x, p.y, w); return; }
+    if (w.traumat) {
+      /* Содержимое ящика с травматом детонирует как резиновая пуля, а не
+         как взрыв radius=0: бьёт ближайшего кота вблизи ящика (или прямой
+         хитбокс), урон 10 и сильная откидка, без кратера и атрибуции ящику. */
+      let target = hitCat && hitCat.alive ? hitCat : null;
+      if (!target) {
+        let bd = 90;
+        for (const c of this.cats) {
+          if (!c.alive) continue;
+          const d = dist(p.x, p.y, c.x, c.y);
+          if (d < bd) { bd = d; target = c; }
+        }
+      }
+      if (target) this.rubberHit(target, p, w);
+      else {
+        this.spawnParticles('puff', p.x, p.y, 5);
+        Sfx.bounce();
+        this.pushEvent({ k: 'rubber', x: p.x | 0, y: p.y | 0 });
+      }
+      return;
+    }
     if (w.hive) { // «Осиное гнездо» лопается роем ос — без взрыва и кратера
       this.releaseHornets(p.x, p.y, p.w, p.owner, p.ownerIdx);
       return;
