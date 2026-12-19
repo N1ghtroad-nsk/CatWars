@@ -708,6 +708,7 @@ function makeKeyHarness(selected) {
   const keyCtx = vm.createContext({
     console,
     WEAPONS: ev('WEAPONS'),
+    WEAPON_GROUPS: ev('WEAPON_GROUPS'),
     game,
     window: { addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); } },
     Sfx: { ensure() {} },

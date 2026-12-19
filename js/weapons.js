@@ -18,10 +18,11 @@
  *
  * Необязательные поля (burst/plane/cluster/field/heal/runner/mine/cuke/ai/
  * zap/teleport/stun/fixedPow/railgun/flame/shotgun/traumat/dockBefore) ставятся только нужному оружию; числовые поля при
- * отсутствии получат нули/единицы в normalizeWeapons (game.js). Горячие
- * клавиши 1–9, 0 — это позиции в таблице. Поле field принимает 'pull'
- * (тянет к меня), 'push' (распихивает) и 'suck' (чёрная дыра: тянет К ЦЕНТРУ
- * и притягивает ящики припасов). */
+ * отсутствии получат нули/единицы в normalizeWeapons (game.js). Индексы
+ * таблицы остаются каноническими для статистики и сети; в UI клавиши 1–8
+ * листают логические ряды, а 9/0 сохранены как старые прямые хоткеи.
+ * Поле field принимает 'pull' (тянет к меня), 'push' (распихивает) и 'suck'
+ * (чёрная дыра: тянет К ЦЕНТРУ и притягивает ящики припасов). */
 
 const WEAPONS_DATA = [
   // базука — ПЕРВАЯ позиция (дефолтное оружие), заряды бесконечны:
@@ -288,6 +289,23 @@ const WEAPONS_DATA = [
      перед пулемётом без изменения индексов таблицы. */
   { key: 'traumat', name: 'Травмат', icon: '🔫', hint: 'резиновая пуля: урон 10, сильная откидка; выстрел по клику', minV: 900, maxV: 900, grav: 0.2, wind: 0, radius: 0, dmg: 10, fuse: 0, bounce: 0, fixedPow: 1, ai: 1, dockBefore: 'mg',
     traumat: { knock: 420, lift: 180, life: 0.75 }, ammo: 3 },
+];
+
+/* ============================ Логические ряды дока ============================
+ * Названия здесь только для внутренней навигации/тестов: в интерфейсе их не
+ * показываем. Порядок ключей задаёт порядок ячеек внутри ряда; индексы
+ * WEAPONS_DATA при этом не меняются и хоткеи таблицы не сдвигаются.
+ * Молоко — в мобильность, мыльный пузырь — в модификаторы поведения,
+ * динамит — в мины (по договорённости с владельцем). */
+const WEAPON_GROUPS = [
+  { key: 'launchers', name: 'Гранатомёты', weapons: ['bazooka', 'fishgun', 'arty'] },
+  { key: 'grenades', name: 'Гранаты', weapons: ['fish', 'cluster', 'yarn', 'rock', 'pot'] },
+  { key: 'smallarms', name: 'Стрелковое', weapons: ['traumat', 'mg', 'shotgun', 'flamer', 'railgun'] },
+  { key: 'mines', name: 'Мины', weapons: ['mine', 'spring', 'soap', 'molotov', 'dynamite'] },
+  { key: 'exotic', name: 'Экзотика', weapons: ['mouse', 'bug', 'nest', 'boomerang', 'snow'] },
+  { key: 'air', name: 'Авиаудары', weapons: ['air', 'lava', 'zap', 'meteor'] },
+  { key: 'mobility', name: 'Мобильность', weapons: ['beam', 'teleport', 'swap', 'milk'] },
+  { key: 'behavior', name: 'Модификаторы поведения', weapons: ['cuke', 'valerian', 'blackhole', 'mint', 'pointer', 'balloon'] },
 ];
 
 /* ============================ Стартовые арсеналы ============================
