@@ -1848,10 +1848,12 @@ window.addEventListener('pointermove', e => {
  * прицела едет за серединой «кот + точка прицела». Чтобы выстрелить: тап по
  * экрану (взводит следующий press на TAP_ARM_MS), затем снова нажатие+таскание
  * — это обычный жест «заряд-довёл-отпустил». Тап-оружия
- * (swap/build/pointer/fixedPow — включая рыбомёт и травмат) работают ОДИН тап
- * без взвода: они срабатывают на нажатии, а последующее
- * таскание лишь прокручивает. Тап-жест выстрела, закончившийся тапом (без
- * таскания), «нулевого» выстрела не даёт (pointerup ниже). */
+ * (swap/build/pointer) работают ОДИН тап без взвода: они срабатывают на
+ * нажатии, а последующее таскание лишь прокручивает. fixedPow (рыбомёт,
+ * травмат, стрелковое, авиаудары, телепорт) удерживает кнопку до отпускания;
+ * на тач один тап тоже стреляет при отпускании, без предварительного взвода.
+ * Простой тап обычного зарядного оружия «нулевого» выстрела не даёт
+ * (pointerup ниже). */
 const TAP_ARM_MS = 1200;     // окно между тапом-взводом и нажатием выстрела
 const TOUCH_SLOP = 10;       // px: таскание дальше — это прокрутка, не тап
 const TOUCH_TAP_MS = 250;    // нажатие короче этого и без slop — тап
@@ -1956,24 +1958,11 @@ canvas.addEventListener('pointerdown', e => {
     }
     return;
   }
-  /* РЫБОМЁТ и ТРАВМАТ: выстрел по нажатию — сила не регулируется (всегда
-     максимум), набор силы не нужен, как у указки. Гость без жетона шлёт угол
-     хосту (pw:100 — на стороне хоста скорость от силы всё равно не зависит).
-     Рейлган здесь НЕ участвует: прицел у него общий —
-     заряд удержанием (стрелка как у базуки), выстрел по отпусканию; сила на
-     урон лучу не влияет, но набор силы и подсказка — как у всех баллистов */
-  if (WEAPONS[game.selectedWeapon].fixedPow) {
-    if (game.isSim()) {
-      game.tryFire(game.turnTeam, game.aim.angle, 100, game.selectedWeapon);
-    } else if (game.mode === 'guest' && Net.connected) {
-      Net.send({
-        s: 'i', k: 'fire',
-        a: +(game.aim.angle * 180 / Math.PI).toFixed(1), pw: 100,
-        w: game.selectedWeapon,
-      });
-    }
-    return;
-  }
+  /* fixedPow (стрелковое, рыбомёт, артобстрел, авиаудары, телепорт):
+     сила не регулируется, но кнопка удерживается до ОТПУСКАНИЯ. Не возвращаемся
+     здесь: общий блок ниже включает charging/capture, а pointerup стреляет с
+     pw=100. Указка/балка/квантовый котик имеют отдельные клики выше и не
+     относятся к этой ветке. */
   if (WEAPONS[game.selectedWeapon].plane || WEAPONS[game.selectedWeapon].lava || WEAPONS[game.selectedWeapon].zap || WEAPONS[game.selectedWeapon].teleport || WEAPONS[game.selectedWeapon].meteor) game.airTarget = clampAimPoint(toWorld(e));
   game.aim.charging = true;
   game.aim.power = 0;
@@ -1996,10 +1985,20 @@ window.addEventListener('pointerup', e => {
     if (tap) tapArmedUntil = performance.now() + TAP_ARM_MS; // тап взводит выстрел
     return;
   }
-  if (tap && game.aim.charging) { game.aim.charging = false; game.aim.power = 0; }
+  /* Обычный зарядный выстрел простым тапом не стреляет (защита от нулевой
+     силы). fixedPow на тач, наоборот, отпускается сразу: один тап = нажатие +
+     отпускание, поэтому фиксированную силу не сбрасываем. */
+  const fixedPowTap = WEAPONS[game.selectedWeapon] && WEAPONS[game.selectedWeapon].fixedPow;
+  if (tap && game.aim.charging && !fixedPowTap) { game.aim.charging = false; game.aim.power = 0; }
 });
-window.addEventListener('pointercancel', () => {
-  if (touchGest && touchGest.mode === 'fire') { game.aim.charging = false; game.aim.power = 0; }
+window.addEventListener('pointercancel', e => {
+  /* Отмена жеста не должна превращаться в выстрел при последующем
+     pointerup. Это важно и для мыши: touchGest у неё null, поэтому прежний
+     гейт по mode:'fire' пропускал pointercancel мыши. */
+  if (game.aim.charging && (!isTouchPtr(e) || !touchGest || touchGest.mode === 'fire')) {
+    game.aim.charging = false;
+    game.aim.power = 0;
+  }
   touchGest = null;
 });
 
@@ -2010,14 +2009,16 @@ window.addEventListener('pointerup', () => {
   game.aim.power = 0;
   if (!game.terrain || game.state !== 'playing' || game.phase !== 'aim' || !game.canLocalControl()) return;
   const angle = game.aim.angle;
+  const w = WEAPONS[game.selectedWeapon];
+  const shotPower = w && w.fixedPow ? 100 : Math.max(MIN_POWER, power);
   if (game.isSim()) {
     // жетон у нас — выстрел сразу в локальной симуляции, без ожидания хоста
-    game.tryFire(game.turnTeam, angle, Math.max(MIN_POWER, power), game.selectedWeapon);
+    game.tryFire(game.turnTeam, angle, shotPower, game.selectedWeapon);
   } else if (game.mode === 'guest' && Net.connected) {
     Net.send({
       s: 'i', k: 'fire',
       a: +(angle * 180 / Math.PI).toFixed(1),
-      pw: Math.round(Math.max(MIN_POWER, power)),
+      pw: Math.round(shotPower),
       w: game.selectedWeapon,
       tg: game.airTarget ? [Math.round(game.airTarget.x), Math.round(game.airTarget.y)] : null,
     });
@@ -2233,8 +2234,8 @@ function frame(now) {
      chargeStart/charge/chargeStop идемпотентны. Голос звучит ТОЛЬКО у
      оружия, реально использующего силу (пулемёт, ОГНЕМЁТ, авиа-группа plane/lava/zap/
      teleport/meteor, fixedPow, swap/build/pointer — их сила на выстрел не
-     влияет, и тянущееся «натяжение» им бы врали; рейлган набор силы ведёт
-     как обычное оружие — голос звучит, но выстрел от силы не зависит); высоту ведёт aim.power,
+     влияет, и тянущееся «натяжение» им бы врали; у fixedPow, включая рейлган,
+     голос набора силы тоже не включается); высоту ведёт aim.power,
      который наполняют updateCharge (симулятор) и updateGuest (гость с жетоном) */
   if (game.aim.charging) {
     const wS = WEAPONS[game.selectedWeapon];

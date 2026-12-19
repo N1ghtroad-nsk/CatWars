@@ -604,7 +604,7 @@ class Game {
     // ввод
     this.keyDir = 0; this.keyJump = false;
     this.aim = { angle: -Math.PI / 4, charging: false, power: 0, chargeDir: 1, screen: null };
-    this.airTarget = null; // авиаудар: цель, выбранная кликом по карте
+    this.airTarget = null; // авиаудар: цель, выбранная курсором по карте
     this.selectedWeapon = 0;
     // строительная балка: превью у курсора и поворот A/D
     this.beamAng = 0; this.beamSpin = 0; this.beamAt = null;
@@ -1104,7 +1104,7 @@ class Game {
       const want = (c === holdC && c.alive && spd <= HOLD_SPD &&
         !c.panic && !c.sleeping && c.slipT <= 0 && c.lockT <= 0) ? 1 : 0;
       c.sitT = clamp(c.sitT + (want ? dt : -dt) / HOLD_SIT_T, 0, 1);
-      const wt = (c === holdC && hold.kind === 'throw' && hold.charging && this.phase === 'aim')
+      const wt = (c === holdC && hold.kind === 'throw' && hold.charging && this.phase === 'aim' && !hold.w.fixedPow)
         ? clamp(hold.power / 100, 0, 1) : 0;
       c.windT += (wt - c.windT) * Math.min(1, dt * 12);
       if (c.windT < 0.002) c.windT = 0; // без хвостового остатка (экспонента не доходит до нуля)
@@ -1325,7 +1325,10 @@ class Game {
       this.toast('Двустволка: сначала второй ствол!');
       return false;
     }
-    const pw = clamp(power, MIN_POWER, 100);
+    /* fixedPow — сила не регулируется: даже прямой вызов с низким pw
+       даёт фиксированный максимум. Ввод отпускания поэтому не зависит от
+       того, как быстро кнопка была отпущена. */
+    const pw = w.fixedPow ? 100 : clamp(power, MIN_POWER, 100);
 
     /* квантовый котик: пара проверяется ДО списания заряда — промах мимо
        котов выстрел не тратит; невалидная пара заодно снимает выбор */
@@ -1481,7 +1484,7 @@ class Game {
       return true;
     }
     /* молния: разряд бьёт с неба в САМУЮ ВЫСОКУЮ точку окрестности ±w.radius
-       по X от выбранной цели (airTarget ставит main.js по клику либо берём
+       по X от выбранной цели (airTarget ставит main.js при отпускании либо берём
        ближайшего врага) — под землёй и под навесом накрыть нельзя (zapStrikePoint).
        Ландшафт цел; во что попал разряд — тем он и резолвится: коты вокруг
        точки удара бьются и оглушаются, ящик детонирует, голая земля остаётся
@@ -1508,7 +1511,7 @@ class Game {
       return true;
     }
     /* телепорт: кот мгновенно переносится к точке на карте (цель — как у
-       авиаудара; без клика — на 300 px в сторону прицела) */
+       авиаудара; без отпускания — на 300 px в сторону прицела) */
     if (w.teleport) {
       const tgt = this.airTarget || { x: c.x + Math.cos(angle) * 300, y: c.y - 4 + Math.sin(angle) * 300 };
       this.airTarget = null;
@@ -1523,8 +1526,8 @@ class Game {
       return true;
     }
     /* КОТАКЛИЗМ (секретное оружие): с неба падает метеорит в точку прицела
-       (airTarget ставит main.js кликом, как у авиаудара; без клика —
-       ближайший враг). Скорость решена баллистически (dropMeteor): ветер
+       (airTarget ставит main.js при отпускании, как у авиаудара; без
+       отпускания — ближайший враг). Скорость решена баллистически (dropMeteor): ветер
        метеорит не сносит (w.wind = 0), поэтому попадание в цель гарантировано —
        если по пути не встретятся грунт/кот/ящик (и это честно: метеорит
        взрывается о всё, что закроет дорогу). Событие 'shot' с флагом mt:
@@ -1581,8 +1584,8 @@ class Game {
        'bullet', что у пуль пулемёта/дроби, но свой конфиг: урон берётся из
        верхнего dmg (10), гравитация — из верхнего grav, а сильная откидка —
        из traumat.knock/lift. Взрыва и кратера при попадании нет; заряд тратится
-       один, как у любого выстрела. fixedPow: выстрел по клику, скорость всегда
-       maxV, набор силы не участвует. fuse — остаток жизни пули и едет в
+       один, как у любого выстрела. fixedPow: выстрел по отпусканию, скорость
+       всегда maxV, набор силы не участвует. fuse — остаток жизни пули и едет в
        снапшоте; life — локальная копия для симулятора/ручных вызовов. */
     if (w.traumat) {
       const tc = w.traumat;
@@ -1724,7 +1727,7 @@ class Game {
     this.pushEvent({ k: 'retreat', team: c.team, idx: c.idx });
   }
 
-  /* цель авиаудара без клика: ближайший враг */
+  /* цель авиаудара без выбранной точки: ближайший враг */
   fallbackAirTarget(team, c) {
     let best = null, bd = Infinity;
     for (const k of this.cats) {
@@ -2307,6 +2310,9 @@ class Game {
   /* Пинг-понг силы 0..100 (используется и хостом, и гостем) */
   updateCharge(dt) {
     if (!this.aim.charging) return;
+    /* fixedPow удерживает кнопку до отпускания, но силу не набирает:
+       прицел и выстрел всегда используют фиксированное значение. */
+    if (WEAPONS[this.selectedWeapon] && WEAPONS[this.selectedWeapon].fixedPow) return;
     this.aim.power += this.aim.chargeDir * CHARGE_SPEED * dt;
     if (this.aim.power >= 100) { this.aim.power = 100; this.aim.chargeDir = -1; }
     if (this.aim.power <= 0) { this.aim.power = 0; this.aim.chargeDir = 1; }

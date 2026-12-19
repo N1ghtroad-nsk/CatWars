@@ -1,9 +1,9 @@
-/* Headless-проверка оружия «Травмат»: таблица/арсеналы, выстрел по клику
+/* Headless-проверка оружия «Травмат»: таблица/арсеналы, выстрел по отпусканию
    (fixedPow), резиновая пуля, откидка, ящики/вода, снапшоты и статистика.
    Грузит классические скрипты в vm без зависимостей; DOM/canvas — заглушки.
-   Достоверность: на HEAD без фичи ровно 45 FAIL / 7 PASS. Семь PASS —
-   независимые регрессии секции 0 и канонические хоткеи; фичевые проверки
-   падают без крашей. С фичей — 52 PASS, 0 FAIL. Отдельно проверен
+   Достоверность: на HEAD без этого изменения ввода ровно 5 FAIL / 51 PASS —
+   остальные проверки независимые регрессии и канонические хоткеи; фичевые
+   проверки падают без крашей. С фичей — 56 PASS, 0 FAIL. Отдельно проверен
    прямой путь reclaimToken для личного урона/MVP и остатка life MG/shotgun. */
 'use strict';
 const fs = require('fs');
@@ -593,8 +593,9 @@ t('фактический порядок дока: травмат сразу п�
 
 t('main.js: отдельная SVG-иконка травмата',
   /const TRAUMAT_SVG =/.test(mainSrc) && /if \(w\.traumat\) return '<img'/.test(mainSrc));
-t('main.js: fixedPow стреляет нажатием, а не отпусканием заряда',
-  TI >= 0 && /if \(WEAPONS\[game\.selectedWeapon\]\.fixedPow\) \{[\s\S]{0,500}?game\.tryFire\(game\.turnTeam, game\.aim\.angle, 100, game\.selectedWeapon\)/.test(mainSrc));
+t('main.js: fixedPow не стреляет на pointerdown, а отпускание даёт pw=100',
+  TI >= 0 && !/if \(WEAPONS\[game\.selectedWeapon\]\.fixedPow\) \{[\s\S]{0,500}?game\.tryFire\(game\.turnTeam, game\.aim\.angle, 100, game\.selectedWeapon\)/.test(mainSrc) &&
+  /const shotPower = w && w\.fixedPow \? 100 : Math\.max\(MIN_POWER, power\)/.test(mainSrc));
 t('main.js: тач также распознаёт fixedPow как оружие одного тапа',
   TI >= 0 && /wsel\.swap \|\| wsel\.build \|\| wsel\.pointer \|\| wsel\.fixedPow/.test(mainSrc));
 t('main.js: док использует отдельный порядок и кнопки по индексам таблицы',
@@ -604,16 +605,17 @@ t('render.js: отдельная векторная модель пистоле�
 
 /* =====================================================================
    8. Поведение ввода: выполняем реальные обработчики main.js в лёгком
-   DOM-стенде. Это не regex-проверка: fixedPow должен стрелять именно на
-   pointerdown, а тач не требует предварительного тапа-взвода.
+   DOM-стенде. Это не regex-проверка: fixedPow не стреляет на pointerdown,
+   а стреляет на pointerup; тач один тап отпускает фиксированную силу.
    ===================================================================== */
 const pointerDownStart = mainSrc.indexOf("canvas.addEventListener('pointerdown'");
-const pointerDownEnd = mainSrc.indexOf('\n/* Конец тач-жеста', pointerDownStart);
+const pointerDownEnd = mainSrc.indexOf('\n/* Правый клик', pointerDownStart);
 const pointerDownSrc = pointerDownStart >= 0 && pointerDownEnd > pointerDownStart
   ? mainSrc.slice(pointerDownStart, pointerDownEnd) : '';
 
 function makePointerHarness(pointerType, sim) {
   const listeners = {};
+  const winListeners = {};
   const shots = [];
   const sent = [];
   const cat = { alive: true, lockT: 0 };
@@ -636,10 +638,12 @@ function makePointerHarness(pointerType, sim) {
     WEAPONS: ev('WEAPONS'),
     game,
     canvas,
+    window: { addEventListener(type, fn) { (winListeners[type] = winListeners[type] || []).push(fn); } },
     Sfx: { ensure() {} },
     lastPtrTouch: pointerType !== 'mouse',
     touchGest: null,
     tapArmedUntil: 0,
+    TAP_ARM_MS: 1200, TOUCH_SLOP: 10, TOUCH_TAP_MS: 250,
     performance: { now: () => 1000 },
     isTouchPtr: e => !!(e.pointerType && e.pointerType !== 'mouse'),
     updateAimFromPointer: () => { game.aim.angle = 0; },
@@ -649,42 +653,77 @@ function makePointerHarness(pointerType, sim) {
     $: () => dock,
     toast() {},
   });
-  vm.runInContext(pointerDownSrc, inputCtx, { filename: 'main-pointerdown.js' });
-  return { inputCtx, listeners, shots, sent, game };
+  vm.runInContext(pointerDownSrc, inputCtx, { filename: 'main-pointer-input.js' });
+  return { inputCtx, listeners, winListeners, shots, sent, game };
 }
 
-function firePointer(h, pointerType) {
-  const event = {
+function pointerEvent(pointerType) {
+  return {
     button: 0, pointerType, pointerId: 1, clientX: 400, clientY: 300,
     preventDefault() {},
   };
+}
+
+function firePointerDown(h, pointerType) {
+  const event = pointerEvent(pointerType);
   for (const fn of h.listeners.pointerdown || []) fn(event);
+}
+
+function firePointerUp(h, pointerType) {
+  const event = pointerEvent(pointerType);
+  for (const fn of h.winListeners.pointerup || []) fn(event);
+}
+
+function firePointerCancel(h, pointerType) {
+  const event = pointerEvent(pointerType);
+  for (const fn of h.winListeners.pointercancel || []) fn(event);
 }
 
 if (TI >= 0 && pointerDownSrc) {
   const mouseInput = makePointerHarness('mouse', true);
-  firePointer(mouseInput, 'mouse');
-  t('мышь: fixedPow стреляет на pointerdown с силой 100, без зарядки',
+  firePointerDown(mouseInput, 'mouse');
+  t('мышь: fixedPow не стреляет на pointerdown, а удерживает кнопку',
+    mouseInput.shots.length === 0 && mouseInput.game.aim.charging === true);
+  firePointerUp(mouseInput, 'mouse');
+  t('мышь: fixedPow стреляет на pointerup с силой 100',
     mouseInput.shots.length === 1 && mouseInput.shots[0][2] === 100 &&
     mouseInput.shots[0][3] === TI && mouseInput.game.aim.charging === false);
 
+  const cancelInput = makePointerHarness('mouse', true);
+  firePointerDown(cancelInput, 'mouse');
+  firePointerCancel(cancelInput, 'mouse');
+  firePointerUp(cancelInput, 'mouse');
+  t('мышь: pointercancel отменяет fixedPow и последующий pointerup не стреляет',
+    cancelInput.shots.length === 0 && cancelInput.game.aim.charging === false &&
+    cancelInput.game.aim.power === 0);
+
   const touchInput = makePointerHarness('touch', true);
-  firePointer(touchInput, 'touch');
-  t('тач: fixedPow стреляет одним тапом без предварительного взвода',
+  firePointerDown(touchInput, 'touch');
+  t('тач: fixedPow не требует предварительного взвода и ждёт отпускания',
+    touchInput.shots.length === 0 && touchInput.game.aim.charging === true &&
+    touchInput.inputCtx.touchGest && touchInput.inputCtx.touchGest.mode === 'fire');
+  firePointerUp(touchInput, 'touch');
+  t('тач: один тап отпускает fixedPow с силой 100',
     touchInput.shots.length === 1 && touchInput.shots[0][2] === 100 &&
-    touchInput.game.aim.charging === false && touchInput.inputCtx.touchGest &&
-    touchInput.inputCtx.touchGest.mode === 'fire');
+    touchInput.game.aim.charging === false);
 
   const guestInput = makePointerHarness('mouse', false);
-  firePointer(guestInput, 'mouse');
-  t('гость без жетона: клик отправляет хосту fire с pw=100 и индексом травмата',
+  firePointerDown(guestInput, 'mouse');
+  t('гость без жетона: pointerdown не отправляет выстрел',
+    guestInput.sent.length === 0 && guestInput.game.aim.charging === true);
+  firePointerUp(guestInput, 'mouse');
+  t('гость без жетона: pointerup отправляет хосту fire с pw=100 и индексом травмата',
     guestInput.sent.length === 1 && guestInput.sent[0].k === 'fire' &&
     guestInput.sent[0].pw === 100 && guestInput.sent[0].w === TI &&
     guestInput.game.aim.charging === false);
 } else {
-  t('мышь: fixedPow стреляет на pointerdown с силой 100, без зарядки', false);
-  t('тач: fixedPow стреляет одним тапом без предварительного взвода', false);
-  t('гость без жетона: клик отправляет хосту fire с pw=100 и индексом травмата', false);
+  t('мышь: fixedPow не стреляет на pointerdown, а удерживает кнопку', false);
+  t('мышь: fixedPow стреляет на pointerup с силой 100', false);
+  t('мышь: pointercancel отменяет fixedPow и последующий pointerup не стреляет', false);
+  t('тач: fixedPow не требует предварительного взвода и ждёт отпускания', false);
+  t('тач: один тап отпускает fixedPow с силой 100', false);
+  t('гость без жетона: pointerdown не отправляет выстрел', false);
+  t('гость без жетона: pointerup отправляет хосту fire с pw=100 и индексом травмата', false);
 }
 
 /* =====================================================================

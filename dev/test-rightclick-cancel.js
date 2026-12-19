@@ -44,7 +44,8 @@ t('main.js: отмена сбрасывает charging/power и тостит «�
 t('main.js: контекстное меню канваса по-прежнему подавлено',
   /canvas\.addEventListener\('contextmenu', e => e\.preventDefault\(\)\)/.test(mainSrc));
 t('main.js: выстрел по pointerup не тронут (регрессия структуры)',
-  /game\.tryFire\(game\.turnTeam, angle, Math\.max\(MIN_POWER, power\), game\.selectedWeapon\)/.test(mainSrc));
+  /game\.tryFire\(game\.turnTeam, angle, shotPower, game\.selectedWeapon\)/.test(mainSrc) &&
+  /const shotPower = w && w\.fixedPow \? 100 : Math\.max\(MIN_POWER, power\)/.test(mainSrc));
 
 /* ---------- vm: DOM-заглушки ---------- */
 function mkClassList() {

@@ -142,6 +142,17 @@ t('двустволка в пуле ящиков (конечное, не build/s
   })()`));
 t('weaponHoldKind: двустволка — «gun» (ствол в лапах, не метательное)',
   ev(`weaponHoldKind(WEAPONS[SG]) === 'gun'`));
+t('fixedPow: сила не регулируется, дробь всегда летит с maxV',
+  SW.fixedPow === 1 && ev(`(() => {
+    const oldRandom = Math.random;
+    Math.random = () => 0.5; // убрать случайный разброс: сравниваем только силу
+    const a = mkGame(); mkScene(a); a.tryFire(0, 0, 15, SG);
+    const b = mkGame(); mkScene(b); b.tryFire(0, 0, 100, SG);
+    Math.random = oldRandom;
+    const pa = a.projectiles[0], pb = b.projectiles[0];
+    return !!pa && !!pb && pa.vx === pb.vx && pa.vy === pb.vy &&
+      Math.abs(Math.hypot(pa.vx, pa.vy) - WEAPONS[SG].maxV) < 0.001;
+  })()`));
 
 /* =====================================================================
    2. ПЕРВЫЙ выстрел: ход НЕ завершён

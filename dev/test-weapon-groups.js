@@ -57,6 +57,14 @@ t('выбранное оружие зелёное, супер-оружие зо�
   /\.witem\.golden\s*\{[^}]*border-color:\s*#ffd479/.test(cssSrc) &&
   /\.witem\.golden\.sel\s*\{[^}]*border-color:\s*#70e39a/.test(cssSrc));
 
+const fixedKeys = ['traumat', 'mg', 'shotgun', 'flamer', 'railgun', 'fishgun', 'arty',
+  'air', 'lava', 'zap', 'meteor', 'teleport', 'dynamite'];
+t('fixedPow: весь ряд 3, рыбомёт/артобстрел, авиаудары, телепорт и динамит',
+  fixedKeys.every(key => {
+    const w = weapons[byKey(key)];
+    return !!w && w.fixedPow === 1;
+  }) && !weapons[byKey('bazooka')].fixedPow && !weapons[byKey('fish')].fixedPow);
+
 // ---- Цикличность 1–8: реальная функция, не копия её логики ----
 const inv = { ammo: weapons.map(() => 1) };
 const game = {
