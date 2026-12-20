@@ -992,7 +992,7 @@ function updateHUD() {
   const sig = [
     game.names.join('|'), game.mode, game.turnTeam, game.turnIdx, game.phase,
     Math.ceil(game.timer), game.retreatT > 0 ? Math.ceil(game.retreatT) : 0,
-    game.wind.toFixed(1), game.selectedWeapon, game.dblLock ? 1 : 0,
+    game.timerStarted ? 1 : 0, game.wind.toFixed(1), game.selectedWeapon, game.dblLock ? 1 : 0,
     game.cats.map(c => (c.alive ? '' : 'x') + c.hp + (c.dmg > 0 ? ':' + Math.round(c.dmg) : '')).join(','),
     game.cats.map(c => c.ammo.join('.')).join('|'),
   ].join('#');
@@ -1095,7 +1095,7 @@ function updateHUD() {
   const tl = Math.max(0, Math.ceil(game.timer));
   // в «отходе» таймер показывает остаток секунд свободной ходьбы, а не ходовой таймер
   els.turnTimer.textContent = game.phase === 'aim' ? tl : (game.retreatT > 0 ? Math.max(0, Math.ceil(game.retreatT)) : '—');
-  els.turnTimer.classList.toggle('urgent', game.phase === 'aim' && tl <= 10);
+  els.turnTimer.classList.toggle('urgent', game.phase === 'aim' && game.timerStarted && tl <= 10);
 
   els.btnSkip.disabled = !game.canLocalControl() || game.phase !== 'aim';
   refreshWeaponBtns();
@@ -1431,6 +1431,7 @@ function backToMenu() {
   Net.reset();
   game.state = 'menu';
   game.paused = false;
+  game.timerStarted = false;
   game.terrain = null;
   game.weather = 'clear'; // дождь прошлой партии в меню не продолжаем
   clearTimeout(echoTimer); // вчерашний шёпот в свежее меню не тащим

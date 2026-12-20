@@ -569,6 +569,10 @@ class Game {
     this._flameRoarOn = false; // рёв огненной струи огнемёта (луп Sfx.flameRoar)
     this.turnTeam = 0; this.turnIdx = 0;
     this.timer = TURN_TIME;
+    /* Таймер хода не сгорает, пока игрок только осматривается или изучает
+       инвентарь: он запускается первым действием — ходьбой/прыжком или
+       успешным выстрелом. nextTurn сбрасывает флаг для каждого нового хода. */
+    this.timerStarted = false;
     this.lastIdx = [-1, -1];
     this.pendingOver = -1;       // победитель определён, ждём падения снарядов
     this.overDelay = 0;
@@ -711,6 +715,7 @@ class Game {
     this.net.tokenToGuest = false; this.net.tkAt = performance.now(); this.guestHasToken = false; // жетон симуляции — у хоста
     this.wind = 0; this._windLvl = -1; this._windPan = 0; this._windBoost = 0; this.pendingOver = -1; this.overDelay = 0; this.waitT = 0; this.holdT = 0; this.camFree = false; this.camFollowT = 0;
     this.retreatT = 0; this._rtX = 0; // «отход» прошлой партии в новую не переезжает
+    this.timerStarted = false; // первый ход новой партии тоже ждёт действия игрока
     this.dblLock = false; // фиксация двустволки прошлой партии в новую не переезжает
     this.paused = false;
     this.lastIdx = [-1, -1];
@@ -967,6 +972,7 @@ class Game {
        CAM_FOLLOW_T секунд камера держит кота, потом прицел отпускается */
     this.camFollowT = CAM_FOLLOW_T;
     this.timer = TURN_TIME;
+    this.timerStarted = false; // осмотр и инвентарь до первого действия не сжигают время
     this.wind = (Math.random() * 2 - 1) * WIND_MAX;
     this.aim.charging = false; this.aim.power = 0;
     this.airTarget = null;
@@ -1025,6 +1031,13 @@ class Game {
 
   canLocalControl() {
     return this.state === 'playing' && this.phase === 'aim' && this.localTeam() === this.turnTeam;
+  }
+
+  /* Запуск таймера — только по реальному действию хода. Прицеливание,
+     прокрутка камеры, выбор оружия и открытие инвентаря этот метод не зовут:
+     они не должны сжигать время на раздумья. */
+  startTurnTimer() {
+    if (this.state === 'playing' && this.phase === 'aim') this.timerStarted = true;
   }
 
   /* локальный игрок МОЖЕТ ХОДИТЬ: в фазе прицела и в «отходе» (окно
@@ -1357,6 +1370,10 @@ class Game {
        localTeam — бот и чужая команда «не мои»); счётчик локален, протокол
        не тронут (в снапшоты/события не идёт) */
     if (team === this.localTeam()) wstatsBump(weaponIdx);
+    /* Выстрел — первое действие, которое запускает отсчёт. Здесь, после всех
+       проверок и списания заряда: отказ (нет зарядов, невалидная пара) таймер
+       не запускает. */
+    this.startTurnTimer();
 
     /* пулемёт: очередь пуль вместо снаряда (owner/ownerIdx несут авторы —
        урон пуль атрибутируется и команде, и коту для «MVP матча») */
@@ -2216,12 +2233,15 @@ class Game {
   updateSim(dt) {
     // ИИ: думает и движется, пока тикает aiT; по его истечении — выстрел
     if (this.mode === 'ai' && this.turnTeam === 1 && this.phase === 'aim') {
+      /* Бот действует автоматически, поэтому его ход не должен зависеть от
+         ожидания «игрока»: первый тик ИИ сам запускает его таймер. */
+      this.startTurnTimer();
       this.aiThink(dt);
       this.aiT -= dt;
       if (this.aiT <= 0) this.aiShoot();
     }
-    // таймер хода
-    if (this.phase === 'aim') {
+    // таймер хода: до первого действия игрока (или автономного действия бота) стоит
+    if (this.phase === 'aim' && this.timerStarted) {
       this.timer -= dt;
       if (this.timer <= 0) { this.timer = 0; this.skipTurn(true); }
     }
@@ -2346,6 +2366,10 @@ class Game {
        о землю); ствол при этом медленно доворачивается за мышью
        (updateSprays). Очередь из ящика (owner undefined) — среда, не жмёт */
     if (this._mgFiring(c)) { dir = 0; jump = false; c.jumpBufT = 0; }
+    /* Ходьба и прыжок — первое действие игрока. Смотрим на уже отфильтрованный
+       ввод (lockT/паника/очередь выстрела), поэтому прицеливание мышью или
+       поворот балки таймер не запускают. */
+    if (this.phase === 'aim' && (dir !== 0 || jump)) this.startTurnTimer();
     /* скользкое мыло: кот почти не слушается — слабая доводка к нажатию,
        а без нажатия скользит по инерции (трение на мыле тоже почти нулевое) */
     if (c.slipT > 0 && c.onGround) {
@@ -2794,6 +2818,7 @@ class Game {
     if (this.state === 'over') return;
     this.state = 'over';
     this.phase = 'over';
+    this.timerStarted = false;
     this.aim.charging = false;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика с матча не переезжает
     this.dblLock = false; // фиксация двустволки с матча не переезжает
@@ -3119,6 +3144,10 @@ class Game {
       ph: this.phase,
       tt: this.turnTeam, ti: this.turnIdx,
       tl: Math.max(0, Math.ceil(this.timer)),
+      /* ts — таймер уже запущен первым действием. Опциональное поле:
+         старый клиент лишнее игнорирует, новый со старым хостом выводит
+         состояние из tl/фазы (см. applySnapshot). */
+      ts: this.timerStarted ? 1 : 0,
       po: this.pendingOver,
       hd: this.holdT > 0 ? 1 : 0, // камера держит между ходами — гость морозит тоже
       cf: this.camFree ? 1 : 0,   // камера свободна (стоит на месте взрыва)
@@ -3227,6 +3256,11 @@ class Game {
       if (this.swapPick || this.swapPickB) { this.swapPick = null; this.swapPickB = null; }
     }
     this.timer = m.tl;
+    /* Новый симулятор передаёт флаг запуска отдельно: без него после возврата
+       жетона хост мог бы принять полный таймер за «ещё не начатый» ход.
+       Со старым хостом поля ts нет — мягкий fallback по остатку и фазе. */
+    if (m.ts !== undefined) this.timerStarted = !!m.ts;
+    else this.timerStarted = this.phase !== 'aim' || this.timer < TURN_TIME;
     this.pendingOver = m.po;
     // задержка камеры между ходами синхронизируется с хоста: пока hd=1,
     // камера гостя стоит на месте, иначе она перескочила бы на следующего кота

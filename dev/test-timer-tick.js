@@ -256,6 +256,8 @@ vm.runInContext(`
     g.guestHasToken = false;
     mkRoster(g);
     g.timer = opts.timer !== undefined ? opts.timer : TURN_TIME;
+    /* Эти сценарии проверяют тиканье уже запущенного отсчёта. */
+    g.timerStarted = opts.timerStarted !== undefined ? opts.timerStarted : true;
     return g;
   };
 `, ctxB);
@@ -350,6 +352,11 @@ const step = (g, n) => { for (let i = 0; i < n; i++) g.update(1 / 60); };
     g.onToast = () => {};
     g.startMatch({ mode: 'ai', seed: 777, turnTime: 10 });
     tickLastAtStart = g._tickLast;
+    /* Первое действие игрока запускает новый таймер; на старом коде
+       это просто один кадр ходьбы, поведение сгорания не меняется. */
+    g.keyDir = 1;
+    g.update(1 / 60);
+    g.keyDir = 0;
     step(g, 620);
   } catch (e) { err = e; }
   t('Смоук: startMatch (turnTime 10, бот) + 620 кадров — без исключений', err === null);

@@ -157,6 +157,9 @@ vm.runInContext(`
     g.guestHasToken = !!opts.guestHasToken;
     mkRoster(g);
     g.timer = opts.timer !== undefined ? opts.timer : TURN_TIME;
+    /* Сценарии сгорания проверяют уже ЗАПУЩЕННЫЙ таймер. Отдельный тест
+       timer-start проверяет, что до действия он стоит. */
+    g.timerStarted = opts.timerStarted !== undefined ? opts.timerStarted : true;
     return g;
   };
   globalThis.__toasts = [];
@@ -247,6 +250,11 @@ const step = (g, n) => { for (let i = 0; i < n; i++) g.update(1 / 60); };
       globalThis.__smoke = new Game();
       __smoke.onToast = (m) => { globalThis.__toasts.push(m); };
       __smoke.startMatch({ mode: 'ai', seed: 777, turnTime: 10 });
+      /* Новая механика: для сгорания нужно первое действие игрока.
+         Один кадр ходьбы запускает таймер; на старом коде это просто движение. */
+      __smoke.keyDir = 1;
+      __smoke.update(1 / 60);
+      __smoke.keyDir = 0;
     `);
     const g = get(`__smoke`);
     step(g, 620);

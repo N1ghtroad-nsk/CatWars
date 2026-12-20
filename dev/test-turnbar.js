@@ -270,7 +270,7 @@ function bar() {
 
 /* --- регрессия: sig-проверка и текст таймера не тронуты --- */
 {
-  const urgent = /els\.turnTimer\.classList\.toggle\('urgent', game\.phase === 'aim' && tl <= 10\);/.test(mainSrc);
+  const urgent = /els\.turnTimer\.classList\.toggle\('urgent', game\.phase === 'aim' && game\.timerStarted && tl <= 10\);/.test(mainSrc);
   const sigTimer = /Math\.ceil\(game\.timer\), game\.retreatT > 0 \? Math\.ceil\(game\.retreatT\) : 0,/.test(mainSrc);
   t('регрессия: .urgent-число и сигнатура (целые секунды) не тронуты', urgent && sigTimer);
 }
