@@ -803,6 +803,8 @@ window.addEventListener('pointerdown', e => { lastPtrTouch = e.pointerType !== '
 
 function selectWeapon(i) {
   i = clamp(i, 0, WEAPONS.length - 1);
+  const active = game.cats.length ? game.activeCat() : null;
+  if (active && active.jetActive) { toast('Ранец включён — завершите ход (Enter)'); return; }
   /* двустволка: после первого выстрела ход НЕ завершён, но выбор зафиксирован
      — сменить оружие в этом ходу нельзя (доступен только второй ствол; кот при
      этом полноценно ходит). Ту же проверку держит tryFire на симуляторе */
@@ -821,6 +823,8 @@ function selectWeapon(i) {
   if (lastPtrTouch) hideWeaponTip();
   refreshWeaponBtns();
   updateBeamSpin();
+  applyJetpackInput();
+  applyKeyDir(); // гость без жетона сразу передаёт хосту снятие обычной ходьбы
 }
 function refreshWeaponBtns() {
   const c = game.cats.length ? game.invCat() : null; // инвентарь локального игрока
@@ -1087,6 +1091,7 @@ function updateHUD() {
   if (game.phase === 'flight' && game.retreatT > 0) tn = (active ? active.name + ' — ' : '') + 'отход…';
   // двустволка: первый выстрел был — ход продолжается, зафиксирован второй ствол
   if (game.dblLock && game.phase === 'aim') tn += ' — второй ствол';
+  if (active && active.jetActive && game.phase === 'aim') tn += ' — ранец · топливо ' + Math.ceil(active.jetFuel) + '%';
   if (game.mode === 'ai' && game.turnTeam === 1 && game.phase === 'aim') tn += ' думает…';
   if (game.mode === 'guest' && game.turnTeam === 1 && game.phase === 'aim') tn += ' (ты)';
   if (game.mode === 'host' && game.turnTeam === 0 && game.phase === 'aim') tn += ' (ты)';
@@ -1453,6 +1458,7 @@ function backToMenu() {
   toastReset(); // тосты прошлой партии (и очередь) в меню не тащим
   game.swapPick = null; game.swapPickB = null; // выбор квантового котика в меню не тащим
   game.dblLock = false; // фиксация двустволки в меню не тащим
+  game._resetJetpackTurn(); // режим ранца и остаток бака в меню не тащим
   game.zapPending = null; // зарядка молнии в меню не тащим
   game.beams = []; game.railCam = null; game.molotovDrops = []; // лучи, показ рейлгана и капельки коктейля в меню не тащим
   game.hitmarkers = []; // хит-маркеры «твоё попадание зашло» в меню не тащим
@@ -1667,6 +1673,7 @@ const keysDown = new Set();
    клавиатурами в keyDirFromKeys — клавиатура и тач-контролы не мешают друг
    другу; blur сбрасывает (палец мог «уехать» вместе со сворачиванием окна) */
 let touchDir = 0;
+let touchJetUp = false; // тач-кнопка вверх работает как тяга ранца, а не прыжок
 
 function buildSelected() {
   const w = WEAPONS[game.selectedWeapon];
@@ -1674,6 +1681,8 @@ function buildSelected() {
 }
 
 function keyDirFromKeys() {
+  // Ранец занимает все направления: обычная ходьба не смешивается с тягой.
+  if (game.jetpackMode()) return 0;
   // пока держим балку, A/D крутят её, а кот ходит стрелками; летящий
   // супер-жук забирает A/D на рульёж — в «отходе» кот при нём тоже ходит
   // стрелками (иначе WASD и поворот жука дрались бы за одну клавишу)
@@ -1682,6 +1691,37 @@ function keyDirFromKeys() {
   if (keysDown.has('ArrowLeft') || (wasd && keysDown.has('KeyA'))) d -= 1;
   if (keysDown.has('ArrowRight') || (wasd && keysDown.has('KeyD'))) d += 1;
   return d;
+}
+
+/* Вектор тяги ранца: WASD и стрелки, диагональ нормализована. Направление
+   само ранец не включает: первичное включение — только нажатие выстрела. */
+function keyThrustFromKeys() {
+  if (!game.jetpackMode()) return { x: 0, y: 0 };
+  let x = touchDir, y = touchJetUp ? -1 : 0;
+  if (keysDown.has('ArrowLeft') || keysDown.has('KeyA')) x -= 1;
+  if (keysDown.has('ArrowRight') || keysDown.has('KeyD')) x += 1;
+  if (keysDown.has('ArrowUp') || keysDown.has('KeyW')) y -= 1;
+  if (keysDown.has('ArrowDown') || keysDown.has('KeyS')) y += 1;
+  const len = Math.hypot(x, y);
+  if (len > 1) { x /= len; y /= len; }
+  return { x, y };
+}
+
+function sendGuestJetMove(x, y) {
+  if (game.mode === 'guest' && Net.connected && !game.isSim()) {
+    Net.send({ s: 'i', k: 'jetMove', x, y });
+  }
+}
+
+/* Пересчёт тяги после клавиш/тача. Направления только синхронизируют вектор:
+   первичное включение ранца выполняется нажатием выстрела в pointerdown,
+   поэтому статистика выстрелов и wstats остаются нетронутыми. Гость без
+   жетона передаёт вектор хосту (запасной путь симуляции). */
+function applyJetpackInput() {
+  const v = keyThrustFromKeys();
+  const changed = v.x !== game.keyThrustX || v.y !== game.keyThrustY;
+  game.keyThrustX = v.x; game.keyThrustY = v.y;
+  if (changed) sendGuestJetMove(v.x, v.y);
 }
 
 /* пересчёт game.keyDir после ЛЮБОГО изменения ввода (клавиши, тач-кнопки)
@@ -1726,7 +1766,7 @@ window.addEventListener('keydown', e => {
   if (tag === 'INPUT' || tag === 'TEXTAREA') return;
   Sfx.ensure();
   const c = e.code;
-  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'Space'].includes(c)) e.preventDefault();
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(c)) e.preventDefault();
   const isNew = !e.repeat;
   /* Esc: снятие/установка паузы (в мультиплеере — подсказка). Работает
      всегда, пока идёт бой; остальные клавиши на паузе игру не тревожат */
@@ -1736,9 +1776,10 @@ window.addEventListener('keydown', e => {
   updateBeamSpin();
   updateBugSteer();
 
+  applyJetpackInput();
   applyKeyDir();
 
-  if (isNew && (c === 'KeyW' || c === 'ArrowUp' || c === 'Space')) {
+  if (isNew && !game.jetpackMode() && (c === 'KeyW' || c === 'ArrowUp' || c === 'Space')) {
     game.keyJump = true;
     // прыжок шлём и в «отходе» (гость без жетона — запасной ввод хосту)
     if (game.mode === 'guest' && Net.connected && game.canMoveLocal()) Net.send({ s: 'i', k: 'jump' });
@@ -1782,15 +1823,20 @@ window.addEventListener('keyup', e => {
   keysDown.delete(e.code);
   updateBeamSpin();
   updateBugSteer();
+  applyJetpackInput();
   applyKeyDir();
 });
 
 window.addEventListener('blur', () => {
   keysDown.clear();
   touchDir = 0;
+  touchJetUp = false;
   updateBeamSpin();
   updateBugSteer();
+  applyJetpackInput();
   game.keyDir = 0;
+  game.keyThrustX = 0; game.keyThrustY = 0;
+  sendGuestJetMove(0, 0);
   game.aim.charging = false;
   /* автопауза: окно потеряло фокус (alt-tab, звонок на телефоне) — в
      одиночных режимах замораживаем бой, чтобы таймер хода не сгорел, пока
@@ -1913,6 +1959,15 @@ canvas.addEventListener('pointerdown', e => {
   if (!game.canLocalControl()) return;
   const c = game.activeCat();
   if (!c || !c.alive || c.lockT > 0) return;
+  if (c.jetActive) { toast('Ранец включён — полёт вместо выстрела (Enter завершает ход)'); return; }
+  /* Первичное включение ранца — именно нажатие выстрела (pointerdown),
+     а не направление и не отпускание: снаряд и выстрел не создаются. */
+  if (WEAPONS[game.selectedWeapon].jetpack) {
+    if (c.jetUsed) { toast('Реактивный ранец уже использован в этом ходу'); return; }
+    if (game.isSim()) game.activateJetpack(c, 0, 0);
+    else if (game.mode === 'guest' && Net.connected) Net.send({ s: 'i', k: 'jet', x: 0, y: 0 });
+    return;
+  }
   /* тач-гейт (см. TAP_ARM_MS выше): без взвода нажатие заряжающегося оружия
      — это прокрутка камеры, а не заряд; взвод снимается этим нажатием */
   if (isTouchPtr(e)) {
@@ -2073,6 +2128,7 @@ canvas.addEventListener('contextmenu', e => e.preventDefault());
    на кнопке, даже если палец уехал в сторону */
 function tcHold(d) {
   touchDir = d;
+  applyJetpackInput();
   applyKeyDir();
   updateBugSteer(); // тач-кнопки рулят и летящим жуком (см. updateBugSteer)
 }
@@ -2090,10 +2146,25 @@ $('tc-jump').addEventListener('pointerdown', e => {
   e.preventDefault();
   Sfx.ensure();
   if (game.paused) return;
+  if (game.jetpackMode()) {
+    touchJetUp = true;
+    applyJetpackInput();
+    applyKeyDir();
+    return;
+  }
   game.keyJump = true;
   // прыжок шлём и в «отходе» (гость без жетона — запасной ввод хосту)
   if (game.mode === 'guest' && Net.connected && game.canMoveLocal()) Net.send({ s: 'i', k: 'jump' });
 });
+const tcJumpUp = () => {
+  if (!touchJetUp) return;
+  touchJetUp = false;
+  applyJetpackInput();
+  applyKeyDir();
+};
+$('tc-jump').addEventListener('pointerup', tcJumpUp);
+$('tc-jump').addEventListener('pointercancel', tcJumpUp);
+$('tc-jump').addEventListener('pointerleave', tcJumpUp);
 
 /* ============================ Сеть: сценарии ============================ */
 
@@ -2251,6 +2322,11 @@ function frame(now) {
   lastT = now;
   if (!(dt > 0)) dt = 0.016;
   if (dt > 0.05) dt = 0.05;
+  /* Пересчитываем удерживаемые клавиши каждый кадр: после пустого бака
+     обычная ходьба должна вернуться без повторного нажатия. Первичное включение
+     ранца по-прежнему остаётся только за нажатием выстрела. */
+  applyJetpackInput();
+  applyKeyDir();
   game.update(dt);
   game.render();
   /* Сторож голоса набора силы («тетива»): заряд снимается откуда угодно

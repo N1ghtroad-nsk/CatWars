@@ -110,8 +110,8 @@ t('флак в таблице: гранатомёт с малым взрывом
   FW.flak && FW.flak.knock > 560 && FW.flak.lift > 200);
 t('флак стреляет как рыбомёт: fixedPow и одинаковые minV/maxV 1500',
   FW.fixedPow === 1 && FW.minV === 1500 && FW.maxV === 1500 && FW.bazooka === 1);
-t('флак стоит в первом ряду гранатомётов, а не сдвигает старые индексы',
-  ev(`WEAPON_GROUPS[0].weapons.includes('flak') && WEAPONS.findIndex(w => w.key === 'mg') === 10 && WEAPONS.findIndex(w => w.key === 'shotgun') === 11 && WEAPONS[WEAPONS.length - 1].key === 'flak'`));
+t('флак стоит в первом ряду гранатомётов, а новые оружия добавлены в конец',
+  ev(`WEAPON_GROUPS[0].weapons.includes('flak') && WEAPONS.findIndex(w => w.key === 'mg') === 10 && WEAPONS.findIndex(w => w.key === 'shotgun') === 11 && WEAPONS.findIndex(w => w.key === 'flak') === 37 && WEAPONS[WEAPONS.length - 1].key === 'jetpack'`));
 t('конфиг флака переживает JSON round-trip для гостя',
   ev(`JSON.parse(JSON.stringify(WEAPONS[FI].flak)).knock === WEAPONS[FI].flak.knock`));
 t('арсеналы: min/std/rich/unlim = 0/1/3/∞',

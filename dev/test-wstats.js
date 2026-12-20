@@ -289,7 +289,7 @@ const wstatsOf = B => { try { return JSON.parse(B.store.get('catz-wstats')) || [
   const B = bootB(new Map([['catz-wstats', JSON.stringify(old)]]));
   const a = safeGet(B, `wstatsLoad()`);
   t('S3c: старый массив без маркера переносится по key, новый хвост — нули',
-    Array.isArray(a) && a.length === 38 && a[0] === 7 && a[10] === 4 && a[11] === 5 && a[36] === 0 && a[37] === 0);
+    Array.isArray(a) && a.length === 39 && a[0] === 7 && a[10] === 4 && a[11] === 5 && a[36] === 0 && a[37] === 0 && a[38] === 0);
 }
 {
   const current = new Array(36).fill(0);
@@ -297,7 +297,7 @@ const wstatsOf = B => { try { return JSON.parse(B.store.get('catz-wstats')) || [
   const B = bootB(new Map([['catz-wstats', JSON.stringify(current)], ['catz-wstats-v', '2']]));
   const a = safeGet(B, `wstatsLoad()`);
   t('S3d: старый массив с маркером сохраняет индексы, новый хвост — нули',
-    Array.isArray(a) && a.length === 38 && a[0] === 3 && a[35] === 6 && a[36] === 0 && a[37] === 0);
+    Array.isArray(a) && a.length === 39 && a[0] === 3 && a[35] === 6 && a[36] === 0 && a[37] === 0 && a[38] === 0);
 }
 
 /* ==================================================================

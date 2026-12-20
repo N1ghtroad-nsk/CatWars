@@ -188,8 +188,8 @@ t('травмат в таблице: имя, урон 10, fixedPow и резин
   !!TW && TW.name === 'Травмат' && TW.dmg === 10 && TW.fixedPow === 1 &&
   TW.minV === 900 && TW.maxV === 900 && TW.radius === 0 &&
   TW.traumat && TW.traumat.knock === 420 && TW.traumat.lift === 180 && TW.traumat.life === 0.75);
-t('индексы существующих оружий не сдвинуты после добавления флака в конец',
-  ev(`TI === 36 && WEAPONS.findIndex(w => w.key === 'mg') === 10 && WEAPONS.findIndex(w => w.key === 'shotgun') === 11 && WEAPONS[WEAPONS.length - 1].key === 'flak'`));
+t('индексы существующих оружий не сдвинуты после добавления новых в конец',
+  ev(`TI === 36 && WEAPONS.findIndex(w => w.key === 'mg') === 10 && WEAPONS.findIndex(w => w.key === 'shotgun') === 11 && WEAPONS.findIndex(w => w.key === 'flak') === 37 && WEAPONS[WEAPONS.length - 1].key === 'jetpack'`));
 t('dockBefore: в доке травмат непосредственно перед пулемётом',
   ev(`TI >= 0 && WEAPONS[TI].dockBefore === 'mg'`));
 t('конфиг травмата переживает JSON round-trip для гостя',
@@ -753,6 +753,7 @@ function makeKeyHarness(selected) {
     aim: { charging: false, power: 0 },
     canLocalControl: () => true,
     invCat: () => null,
+    jetpackMode: () => false,
   };
   const keyCtx = vm.createContext({
     console,
@@ -762,7 +763,7 @@ function makeKeyHarness(selected) {
     window: { addEventListener(type, fn) { (listeners[type] = listeners[type] || []).push(fn); } },
     Sfx: { ensure() {} },
     keysDown: new Set(),
-    updateBeamSpin() {}, updateBugSteer() {}, applyKeyDir() {},
+    updateBeamSpin() {}, updateBugSteer() {}, applyJetpackInput() {}, applyKeyDir() {},
     selectWeapon(i) { game.selectedWeapon = i; },
     Net: { connected: false },
     toast() {}, togglePause() {}, toggleMuteUI() {},

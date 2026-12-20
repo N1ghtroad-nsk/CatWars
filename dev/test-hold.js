@@ -97,7 +97,7 @@ const KINDS = {
   throwK: ['fish', 'yarn', 'milk', 'rock', 'pot', 'mouse', 'mint', 'mine', 'cluster',
     'valerian', 'balloon', 'cuke', 'bug', 'blackhole', 'nest', 'spring', 'soap',
     'boomerang', 'snow', 'molotov'],
-  none: ['beam', 'pointer', 'zap', 'teleport', 'swap', 'dynamite'],
+  none: ['beam', 'pointer', 'zap', 'teleport', 'swap', 'dynamite', 'jetpack'],
 };
 /* Количество оружия НЕ хардкодим: после каждого нового оружия в таблице
    правки этого файла не нужны (грабля двустволки: 36-е оружие прошло мимо

@@ -40,7 +40,7 @@ const expected = [
   ['mines', ['mine', 'spring', 'soap', 'molotov', 'dynamite']],
   ['exotic', ['mouse', 'bug', 'nest', 'boomerang', 'snow']],
   ['air', ['air', 'lava', 'zap']],
-  ['mobility', ['beam', 'teleport', 'swap', 'milk']],
+  ['mobility', ['beam', 'teleport', 'swap', 'milk', 'jetpack']],
   ['behavior', ['cuke', 'valerian', 'blackhole', 'mint', 'pointer', 'balloon']],
   ['superweapons', ['arty', 'railgun', 'meteor']],
 ];
@@ -53,7 +53,7 @@ t('девятый ряд содержит все секретные суперо
   !!superGroup && secretKeys.length === 3 &&
   JSON.stringify(superGroup.items.map(i => weapons[i].key).sort()) === JSON.stringify(secretKeys));
 const flat = groups.reduce((a, g) => a.concat(g.items), []);
-t('каждое из 38 оружий встречается ровно один раз',
+t('каждое из 39 оружий встречается ровно один раз',
   hasDock && flat.length === weapons.length && new Set(flat).size === weapons.length &&
   weapons.every((w, i) => flat.includes(i)));
 t('ширина сетки — шесть колонок', hasDock && ev('weaponDockColumns(weaponDockGroups())') === 6);
@@ -190,7 +190,7 @@ if (hasDock) {
   const visibleEmpty = ctx.wdockRows.map(row =>
     row.placeholders.filter(ph => ph.style.display !== 'none').length);
   t('неполные ряды добиваются пустыми ячейками справа',
-    JSON.stringify(visibleEmpty) === JSON.stringify([3, 1, 2, 1, 1, 3, 2, 0, 4]));
+    JSON.stringify(visibleEmpty) === JSON.stringify([3, 1, 2, 1, 1, 3, 1, 0, 4]));
 
   const noAmmo = weapons.map(() => 0);
   noAmmo[byKey('bazooka')] = Infinity;

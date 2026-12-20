@@ -32,7 +32,7 @@ t('game.js: таймер вычитается только после timerStart
 t('game.js: успешный выстрел зовёт startTurnTimer после проверок',
   /tryFire\(team, angle, power, weaponIdx, swapB\)[\s\S]{0,5000}?this\.startTurnTimer\(\);/.test(gameSrc));
 t('game.js: движение и прыжок зовут startTurnTimer из applyCatControl',
-  /applyCatControl\(dt\)[\s\S]{0,2500}?dir !== 0 \|\| jump\)\) this\.startTurnTimer\(\);/.test(gameSrc));
+  /applyCatControl\(dt\) \{[\s\S]{0,5000}?dir !== 0 \|\| jump\)\) this\.startTurnTimer\(\);/.test(gameSrc));
 t('main.js: прицеливание/инвентарь не имеют отдельного запуска таймера',
   !/startTurnTimer/.test(mainSrc));
 t('протокол: ts — опциональное поле, tl остаётся на месте',

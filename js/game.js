@@ -36,6 +36,11 @@ const CAM_FOLLOW_T = 0.5;
    (иначе отход срывал бы камеру с точки удара до него) */
 const RETREAT_T = 3.0;
 const WALK_SPEED = 150;
+/* Реактивный ранец: баланс живёт в WEAPONS_DATA (jetpack.fuel/thrust/burn/
+   maxSpeed), здесь только fallback для старой таблицы хоста. Тяга не включает
+   отдельную фазу flight: ход остаётся в aim, поэтому Enter/таймер могут
+   завершить полёт, а после пустого бака кот снова управляется обычным образом. */
+const JET_FALLBACK = { fuel: 100, thrust: 1500, burn: 25, maxSpeed: 700 };
 const JUMP_VY = -430;
 const COYOTE_T = 0.12;         // льгота прыжка после схода с края/склона (сек)
 const JUMP_BUF_T = 0.15;       // буфер нажатия: прыжок чуть раньше приземления тоже засчитается
@@ -247,6 +252,7 @@ let WEAPONS = normalizeWeapons(typeof WEAPONS_DATA !== 'undefined' ? WEAPONS_DAT
    сдвинуться; обновляются при подмене таблицы хоста */
 let BEAM_WI = WEAPONS.findIndex(w => w.build);
 let MILK_WI = WEAPONS.findIndex(w => w.heal);
+let JETPACK_WI = WEAPONS.findIndex(w => w.jetpack);
 /* индекс КОТАКЛИЗМА — секретного оружия с флагом meteor (-1 — если в таблице
    его нет: золотые ящики не падают, выдать секрет некому). Именно его
    проверяет пасхалка «Золотой след»; золотой ящик же выдаёт СЛУЧАЙНЫЙ секрет
@@ -260,6 +266,7 @@ function setWeaponsTable(data) {
   WEAPONS = normalizeWeapons(data);
   BEAM_WI = WEAPONS.findIndex(w => w.build);
   MILK_WI = WEAPONS.findIndex(w => w.heal);
+  JETPACK_WI = WEAPONS.findIndex(w => w.jetpack);
   SECRET_WI = WEAPONS.findIndex(w => w.secret && w.meteor);
 }
 
@@ -449,6 +456,16 @@ class Cat {
     this.hp = 100; this.alive = true;
     this.face = team === 0 ? 1 : -1;
     this.onGround = false;
+    /* Реактивный ранец: jetActive — режим полёта на текущий ход, jetUsed —
+       заряд уже списан в этом ходу (повторный взлёт запрещён), jetFuel —
+       остаток бака. jetThrustX/Y — текущий вектор тяги для физики и сети.
+       Все поля сбрасываются в nextTurn/passTurn; по сети едут опциональным
+       верхнеуровневым полем jp, чтобы не менять канонические 9 полей кота. */
+    this.jetActive = false;
+    this.jetUsed = false;
+    this.jetFuel = 0;
+    this.jetThrustX = 0;
+    this.jetThrustY = 0;
     this.coyoteT = 0;       // сколько ещё можно прыгнуть после схода с земли
     this.jumpBufT = 0;      // буфер «запомненного» нажатия прыжка
     this.hurtT = 0;         // мигание после урона
@@ -607,6 +624,7 @@ class Game {
     this.shakeOn = true; // тряска камеры: настройка машины (чекбокс в меню, catz-shake); чтение при старте main.js
     // ввод
     this.keyDir = 0; this.keyJump = false;
+    this.keyThrustX = 0; this.keyThrustY = 0; // непрерывная тяга ранца (WASD/стрелки)
     this.aim = { angle: -Math.PI / 4, charging: false, power: 0, chargeDir: 1, screen: null };
     this.airTarget = null; // авиаудар: цель, выбранная курсором по карте
     this.selectedWeapon = 0;
@@ -622,6 +640,7 @@ class Game {
     this.swapPickB = null;
     // сеть
     this.net = { pendingOps: [], pendingEvents: [], pendingAmmo: [], snapT: 0, guestDir: 0, guestJump: false,
+      guestThrustX: 0, guestThrustY: 0, // запасной ввод тяги гостя без жетона
       tokenToGuest: false, tkAt: 0 }; // жетон симуляции: у гостя ли он, и когда хост последний раз слышал гостя
     this.guestHasToken = false;        // гость: жетон симуляции у меня ли
     // коллбэки (вешает main.js)
@@ -717,6 +736,8 @@ class Game {
     this.retreatT = 0; this._rtX = 0; // «отход» прошлой партии в новую не переезжает
     this.timerStarted = false; // первый ход новой партии тоже ждёт действия игрока
     this.dblLock = false; // фиксация двустволки прошлой партии в новую не переезжает
+    this.keyThrustX = 0; this.keyThrustY = 0;
+    this.net.guestThrustX = 0; this.net.guestThrustY = 0;
     this.paused = false;
     this.lastIdx = [-1, -1];
     this.aiDir = 0; this.aiJump = false; this.aiStuckT = 0; this.aiLastW = -1;
@@ -891,6 +912,111 @@ class Game {
     if (this.mode === 'guest') return this.cats[CATS_PER_TEAM];
     return this.activeCat();
   }
+
+  /* ---------- реактивный ранец ---------- */
+
+  jetpackConfig(w) {
+    const cfg = (w && w.jetpack && typeof w.jetpack === 'object') ? w.jetpack : {};
+    return {
+      fuel: cfg.fuel > 0 ? cfg.fuel : JET_FALLBACK.fuel,
+      thrust: cfg.thrust > 0 ? cfg.thrust : JET_FALLBACK.thrust,
+      burn: cfg.burn > 0 ? cfg.burn : JET_FALLBACK.burn,
+      maxSpeed: cfg.maxSpeed > 0 ? cfg.maxSpeed : JET_FALLBACK.maxSpeed,
+    };
+  }
+
+  /* true, пока выбран ранец с доступным зарядом ИЛИ уже идёт полёт. После
+     пустого бака jetUsed=true, поэтому обычная ходьба снова разрешена даже
+     если ячейка ранца осталась выбранной (бесконечный арсенал). */
+  jetpackMode(wi) {
+    const c = this.activeCat();
+    if (!c || !c.alive) return false;
+    if (c.jetActive) return true;
+    /* На чужом ходу хост не знает локальный выбор гостя: до сообщения `jet`
+       он не должен отключать fallback-ходьбу из-за своего selectedWeapon.
+       Включение гостя приходит отдельным сообщением, после него jetActive=true.
+       У бота свой selectedWeapon игрока тоже не должен блокировать его ход. */
+    if ((this.mode === 'host' || this.mode === 'ai') && this.turnTeam === 1) return false;
+    if (wi === undefined) wi = this.selectedWeapon;
+    const w = WEAPONS[wi];
+    return !!(w && w.jetpack && !c.jetUsed && c.ammo[wi] > 0);
+  }
+
+  /* Включение — отдельное действие, а не tryFire-выстрел: stats.shots и
+     wstats не трогаются. Первичное включение вызывается нажатием выстрела
+     (pointerdown). Заряд списывается один раз, бак заполняется целиком.
+     x/y — необязательный первый вектор тяги для сетевого fallback; клик
+     по полю передаёт 0/0 и начинает полёт без расхода до направления. */
+  activateJetpack(c, x, y) {
+    if (this.state !== 'playing' || this.phase !== 'aim' || !c || !c.alive || c !== this.activeCat()) return false;
+    if (c.lockT > 0 || c.panic || this._mgFiring(c) || c.jetActive || c.jetUsed || this.dblLock) return false;
+    const wi = JETPACK_WI;
+    if (wi < 0 || !WEAPONS[wi] || !(c.ammo[wi] > 0)) {
+      this.toast('Реактивный ранец — заряды кончились');
+      return false;
+    }
+    let tx = Number(x) || 0, ty = Number(y) || 0;
+    const len = Math.hypot(tx, ty);
+    if (len > 1) { tx /= len; ty /= len; }
+    const cfg = this.jetpackConfig(WEAPONS[wi]);
+    c.jetActive = true;
+    c.jetUsed = true;
+    c.jetFuel = cfg.fuel;
+    c.jetThrustX = tx;
+    c.jetThrustY = ty;
+    /* Небольшой отрыв от земли: даже горизонтальная тяга не превращается
+       в обычную ходьбу. Дальше гравитация и инерция работают как обычно. */
+    c.onGround = false;
+    c.vy = Math.min(c.vy, -180);
+    c.jumpBufT = 0;
+    this.keyJump = false; this.net.guestJump = false; this.aiJump = false;
+    c.ammo[wi]--;
+    if (c.ammo[wi] !== Infinity) this.net.pendingAmmo.push([c.team * CATS_PER_TEAM + c.idx, wi, c.ammo[wi]]);
+    this.aim.charging = false;
+    this.aim.power = 0;
+    this.startTurnTimer();
+    Sfx.whoosh();
+    this.pushEvent({ k: 'jetStart', team: c.team, idx: c.idx });
+    return true;
+  }
+
+  stopJetpack(c) {
+    if (!c) return;
+    c.jetActive = false;
+    c.jetFuel = 0;
+    c.jetThrustX = 0;
+    c.jetThrustY = 0;
+    // jetUsed остаётся true до конца хода: второй бак в том же ходу не выдаём
+  }
+
+  _resetJetpackTurn() {
+    for (const c of this.cats) {
+      c.jetActive = false;
+      c.jetUsed = false;
+      c.jetFuel = 0;
+      c.jetThrustX = 0;
+      c.jetThrustY = 0;
+    }
+    this.keyThrustX = 0; this.keyThrustY = 0;
+    this.net.guestThrustX = 0; this.net.guestThrustY = 0;
+  }
+
+  /* Опциональное верхнеуровневое поле jp снапшота. Канонические 9 полей
+     кота не меняются: старый клиент просто игнорирует jp, а новый со старым
+     хостом просто не получит его и оставит локальное состояние. */
+  applyJetSnapshot(m) {
+    if (!Array.isArray(m.jp)) return;
+    for (const a of m.jp) {
+      const c = this.catAt(a[0] | 0, a[1] | 0);
+      if (!c) continue;
+      c.jetActive = !!a[2];
+      c.jetUsed = !!a[3];
+      c.jetFuel = Math.max(0, Number(a[4]) || 0);
+      c.jetThrustX = Number(a[5]) || 0;
+      c.jetThrustY = Number(a[6]) || 0;
+    }
+  }
+
   pushEvent(e) { this.net.pendingEvents.push(e); }
   toast(msg) { if (this.onToast) this.onToast(msg); }
 
@@ -918,6 +1044,7 @@ class Game {
      ящиком); ход начинается, когда ящик упал. Коты в это время не ходят
      и таймер не тикает: applyCatControl/tryFire/таймер закрыты фазой aim. */
   passTurn() {
+    this._resetJetpackTurn(); // остаток бака и режим полёта не переезжают в следующий ход
     this.retreatT = 0; // «отход» живёт до передачи хода (и у гостя с жетоном — до returnToken)
     this.railCam = null; // показ рейлгана закончен — камера свободна (развозка/новый ход)
     /* гость с жетоном ход НЕ водит локально: turnCount/crateWait/развозка —
@@ -955,6 +1082,7 @@ class Game {
   nextTurn(first) {
     // гость с жетоном следующий ход не считает — это делает хост (после 'ret')
     if (this.mode === 'guest' && this.guestHasToken) return;
+    this._resetJetpackTurn(); // новый ход — новый полный бак только после нового включения
     let team = first ? 0 : 1 - this.turnTeam;
     if (!first && !this.cats.some(c => c.team === team && c.alive)) team = this.turnTeam;
     let idx = -1;
@@ -1251,6 +1379,7 @@ class Game {
 
   /* гость вернул жетон: ход закончен, хост посчитает следующий */
   returnToken(sk) {
+    this._resetJetpackTurn(); // гость возвращает жетон — полёт и остаток бака заканчиваются
     this.guestHasToken = false;
     this.retreatT = 0; // «отход» чужого хода гостю не нужен (passTurn до guard'а не дошёл)
     if (Net.connected) Net.send({ s: 'i', k: 'ret', sk: sk ? 1 : 0 });
@@ -1331,6 +1460,17 @@ class Game {
     if (!c || !c.alive || c.lockT > 0) return false;
     weaponIdx = clamp(weaponIdx | 0, 0, WEAPONS.length - 1);
     const w = WEAPONS[weaponIdx];
+    /* Ранец — не выстрел: нажатие выстрела включает полный бак и возвращает
+       true без stats.shots/wstats. Пока полёт активен, обычные выстрелы
+       запрещены: ход продолжается управлением тяги или Enter/таймером. */
+    if (c.jetActive) {
+      this.toast('Ранец включён — полёт вместо выстрела (Enter завершает ход)');
+      return false;
+    }
+    if (w.jetpack) {
+      if (c.jetUsed) { this.toast('Реактивный ранец уже использован в этом ходу'); return false; }
+      return this.activateJetpack(c, 0, 0);
+    }
     /* двустволка: после первого выстрела ход НЕ завершён, но выбор оружия
        ЗАФИКСИРОВАН — в этом ходу доступен только второй ствол (кот при этом
        полноценно ходит; см. ветку w.shotgun ниже и selectWeapon в main.js) */
@@ -2344,47 +2484,75 @@ class Game {
     if (this.phase !== 'aim' && !(this.phase === 'flight' && this.retreatT > 0)) return;
     const c = this.activeCat();
     if (!c || !c.alive) return;
-    if (c.panic) { this.keyJump = false; this.net.guestJump = false; return; } // в панике кот не слушается
-    let dir = 0, jump = false;
+    if (c.panic) {
+      this.keyJump = false; this.net.guestJump = false;
+      this.keyThrustX = 0; this.keyThrustY = 0;
+      c.jetThrustX = 0; c.jetThrustY = 0;
+      return; // в панике кот не слушается
+    }
+    let dir = 0, jump = false, tx = 0, ty = 0;
     const t = this.turnTeam;
     if (this.mode === 'ai') {
-      if (t === 0) { dir = this.keyDir; jump = this.keyJump; }
-      else { dir = this.aiDir; jump = this.aiJump; } // ИИ ходит сам (aiThink)
+      if (t === 0) { dir = this.keyDir; jump = this.keyJump; tx = this.keyThrustX; ty = this.keyThrustY; }
+      else { dir = this.aiDir; jump = this.aiJump; } // ИИ ходит сам (aiThink), ранец не использует
     }
-    else if (this.mode === 'hotseat') { dir = this.keyDir; jump = this.keyJump; }
+    else if (this.mode === 'hotseat') { dir = this.keyDir; jump = this.keyJump; tx = this.keyThrustX; ty = this.keyThrustY; }
     else if (this.mode === 'guest') {
       // жетон у гостя — он симулирует свой ход, ввод локальный (без задержки сети)
-      dir = this.keyDir; jump = this.keyJump;
+      dir = this.keyDir; jump = this.keyJump; tx = this.keyThrustX; ty = this.keyThrustY;
     }
     else if (this.mode === 'host') {
-      if (t === 0) { dir = this.keyDir; jump = this.keyJump; }
-      else { dir = this.net.guestDir; jump = this.net.guestJump; } // guestDir — запасной путь (жетон вернулся хосту)
+      if (t === 0) { dir = this.keyDir; jump = this.keyJump; tx = this.keyThrustX; ty = this.keyThrustY; }
+      else {
+        dir = this.net.guestDir; jump = this.net.guestJump; // запасной путь без жетона
+        tx = this.net.guestThrustX; ty = this.net.guestThrustY;
+      }
     }
-    if (c.lockT > 0) { dir = 0; jump = false; }
+    if (c.lockT > 0) { dir = 0; jump = false; tx = 0; ty = 0; }
     /* пулемёт: пока идёт очередь этого кота, он ПРИЖАТ к месту — не ходит
        и не прыгает (отложенный прыжок не копится, инерция гасится трением
        о землю); ствол при этом медленно доворачивается за мышью
        (updateSprays). Очередь из ящика (owner undefined) — среда, не жмёт */
-    if (this._mgFiring(c)) { dir = 0; jump = false; c.jumpBufT = 0; }
-    /* Ходьба и прыжок — первое действие игрока. Смотрим на уже отфильтрованный
-       ввод (lockT/паника/очередь выстрела), поэтому прицеливание мышью или
-       поворот балки таймер не запускают. */
+    if (this._mgFiring(c)) { dir = 0; jump = false; tx = 0; ty = 0; c.jumpBufT = 0; }
+    /* Пока выбран ранец с зарядом ИЛИ идёт полёт, обычная ходьба и прыжок
+       отключены. После пустого бака jetUsed остаётся true, но jetActive уже
+       false — обычное управление возвращается. У бота свой выбранный ствол
+       игрока не должен отключать его обычную ходьбу. */
+    const jetSelected = (this.mode !== 'ai' || t === 0) && this.jetpackMode();
+    const jetMode = c.jetActive || jetSelected;
+    if (jetMode) { dir = 0; jump = false; c.jumpBufT = 0; }
+    /* Ходьба и прыжок — первое действие игрока. dir/jump уже отфильтрованы
+       lockT, паникой, очередью выстрела и режимом ранца. */
     if (this.phase === 'aim' && (dir !== 0 || jump)) this.startTurnTimer();
-    /* скользкое мыло: кот почти не слушается — слабая доводка к нажатию,
-       а без нажатия скользит по инерции (трение на мыле тоже почти нулевое) */
-    if (c.slipT > 0 && c.onGround) {
-      if (dir !== 0) c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, 10 * SLIP_CONTROL_K * dt);
+    if (c.jetActive) {
+      const len = Math.hypot(tx, ty);
+      if (len > 1) { tx /= len; ty /= len; }
+      c.jetThrustX = tx; c.jetThrustY = ty;
+      if (tx !== 0 || ty !== 0) this.startTurnTimer();
+      if (tx !== 0) c.face = tx > 0 ? 1 : -1;
     } else {
-      c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, (c.onGround ? 10 : 3) * dt);
+      c.jetThrustX = 0; c.jetThrustY = 0;
     }
-    if (dir !== 0) c.face = dir;
-    // буфер нажатия + coyote time: на склоне кот часто «микро-в воздухе»,
-    // и прежнее «if (jump && c.onGround)» съедало нажатие — прыжок срывался
-    if (jump) c.jumpBufT = JUMP_BUF_T;
-    if (c.jumpBufT > 0 && (c.onGround || c.coyoteT > 0)) {
-      c.vy = JUMP_VY; c.onGround = false; c.coyoteT = 0; c.jumpBufT = 0;
-      Sfx.meow(1.6, 0.13, 0.12); // короткий «мяу» при отрыве (был почти неслышен)
-      this.pushEvent({ k: 'jump', team: c.team, idx: c.idx }); // наблюдателю тоже слышен прыжок противника
+    /* Если ранец ещё не включён, dir уже обнулён, но обычная доводка к нулю
+       остаётся: иначе выбранный ранец оставлял бы кота скользить по инерции.
+       Во время активного полёта эта ветка полностью отключена. */
+    if (!c.jetActive) {
+      /* скользкое мыло: кот почти не слушается — слабая доводка к нажатию,
+         а без нажатия скользит по инерции (трение на мыле тоже почти нулевое) */
+      if (c.slipT > 0 && c.onGround) {
+        if (dir !== 0) c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, 10 * SLIP_CONTROL_K * dt);
+      } else {
+        c.vx += (dir * WALK_SPEED - c.vx) * Math.min(1, (c.onGround ? 10 : 3) * dt);
+      }
+      if (dir !== 0) c.face = dir;
+      // буфер нажатия + coyote time: на склоне кот часто «микро-в воздухе»,
+      // и прежнее «if (jump && c.onGround)» съедало нажатие — прыжок срывался
+      if (jump) c.jumpBufT = JUMP_BUF_T;
+      if (c.jumpBufT > 0 && (c.onGround || c.coyoteT > 0)) {
+        c.vy = JUMP_VY; c.onGround = false; c.coyoteT = 0; c.jumpBufT = 0;
+        Sfx.meow(1.6, 0.13, 0.12); // короткий «мяу» при отрыве
+        this.pushEvent({ k: 'jump', team: c.team, idx: c.idx }); // наблюдателю тоже слышен прыжок противника
+      }
     }
     this.keyJump = false; this.net.guestJump = false; this.aiJump = false;
   }
@@ -2439,7 +2607,42 @@ class Game {
         }
       }
 
+      /* Реактивный ранец работает только на активном коте и только в фазе
+         aim. При переходе хода в flight тяга не должна держать кота в воздухе
+         и блокировать settle. Тяга действует только при нажатом направлении,
+         топливо горит только во время тяги; без нажатия — гравитация и инерция.
+         При нулевом баке режим выключается, но jetUsed не сбрасывается до конца
+         хода — второй полный бак в том же ходу не выдаём. */
+      const jetFlying = c.jetActive && this.phase === 'aim' && this.activeCat() === c;
+      if (c.jetActive && !jetFlying) this.stopJetpack(c);
+      if (jetFlying) {
+        const cfg = this.jetpackConfig(WEAPONS[JETPACK_WI]);
+        let tx = Number(c.jetThrustX) || 0, ty = Number(c.jetThrustY) || 0;
+        const len = Math.hypot(tx, ty);
+        if (len > 1) { tx /= len; ty /= len; }
+        c.jetThrustX = tx; c.jetThrustY = ty;
+        if (c.jetFuel <= 0) {
+          this.stopJetpack(c);
+        } else if (tx !== 0 || ty !== 0) {
+          if (c.onGround) { c.onGround = false; c.vy = Math.min(c.vy, -120); }
+          const burnRate = cfg.burn * dt;
+          const burn = Math.min(c.jetFuel, burnRate);
+          const k = burnRate > 0 ? burn / burnRate : 0;
+          c.vx += tx * cfg.thrust * dt * k;
+          c.vy += ty * cfg.thrust * dt * k;
+          c.jetFuel = Math.max(0, c.jetFuel - burn);
+          c.onGround = false;
+          if (c.jetFuel <= 0) this.stopJetpack(c);
+        } else {
+          c.jetThrustX = 0; c.jetThrustY = 0;
+        }
+      }
       c.vy += GRAV * dt;
+      if (c.jetActive && jetFlying) {
+        const maxSpeed = this.jetpackConfig(WEAPONS[JETPACK_WI]).maxSpeed;
+        const speed = Math.hypot(c.vx, c.vy);
+        if (speed > maxSpeed) { c.vx *= maxSpeed / speed; c.vy *= maxSpeed / speed; }
+      }
       if (c.vy > 1500) c.vy = 1500;
 
       // горизонталь + стенки + ступеньки
@@ -2502,7 +2705,10 @@ class Game {
       // Вне фазы прицела vx кота никто не затухает — без трения его уводило
       // скольжением через весь уровень до самой стены. На мыле трение почти
       // нулевое: кот едет по инерции (и обнуление «тише 5» не действует)
-      if (c.onGround && !(this.phase === 'aim' && this.activeCat() === c)) {
+      /* У активного кота в aim трение обычно заменяет доводка applyCatControl.
+         Во время полёта ранца доводки нет, поэтому на земле включаем обычное
+         трение: без тяги горизонтальная инерция не должна бесконечно скользить. */
+      if (c.onGround && !(this.phase === 'aim' && this.activeCat() === c && !c.jetActive)) {
         const fr = c.slipT > 0 ? SLIDE_FRICTION * SLIP_FRICTION_K : SLIDE_FRICTION;
         c.vx *= Math.max(0, 1 - fr * dt);
         if (c.slipT <= 0 && Math.abs(c.vx) < 5) c.vx = 0;
@@ -2568,6 +2774,7 @@ class Game {
   /* сработавшая мина завершает текущий ход */
   endTurnAfterMine() {
     if (this.phase === 'aim') {
+      this._resetJetpackTurn(); // полёт заканчивается вместе с ходом, тяга не держит settle
       this.phase = 'flight'; this.waitT = 0;
       this.aim.charging = false; this.aim.power = 0;
     }
@@ -2810,6 +3017,7 @@ class Game {
   endTurnOnSettle(c) {
     if (c && c !== this.activeCat()) return;
     if (this.phase !== 'aim' || this.pendingOver >= 0) return;
+    this._resetJetpackTurn(); // остаток бака исчезает, активный полёт не продолжается в flight
     this.phase = 'flight'; this.waitT = 0;
     this.aim.charging = false; this.aim.power = 0;
   }
@@ -2819,6 +3027,7 @@ class Game {
     this.state = 'over';
     this.phase = 'over';
     this.timerStarted = false;
+    this._resetJetpackTurn(); // режим ранца не продолжается на финальной сцене
     this.aim.charging = false;
     this.swapPick = null; this.swapPickB = null; // выбор квантового котика с матча не переезжает
     this.dblLock = false; // фиксация двустволки с матча не переезжает
@@ -3022,7 +3231,7 @@ class Game {
        общий, окно «кот + стрелка» как у базуки. Курсор рядом с котом —
        середина ≈ кот, камера центрируется на коте */
     const wSel = WEAPONS[this.selectedWeapon];
-    if (this.phase === 'aim' && this.canLocalControl() && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap && !wSel.dynamite) {
+    if (this.phase === 'aim' && this.canLocalControl() && !wSel.jetpack && !(fc && fc.jetActive) && !wSel.build && !wSel.plane && !wSel.lava && !wSel.zap && !wSel.teleport && !wSel.meteor && !wSel.swap && !wSel.dynamite) {
       const c = this.activeCat();
       const cur = this.worldFromScreen(this.aim.screen);
       if (cur && c && c.alive) {
@@ -3172,6 +3381,11 @@ class Game {
          лишнее поле проигнорирует; новый со старым хостом a[8] не получит —
          guard в applySnapshot оставит локальное значение */
       c: this.cats.map(c => [c.team, c.idx, Math.round(c.x), Math.round(c.y), c.hp, c.alive ? 1 : 0, c.face, c.sleeping ? 1 : 0, Math.round(c.dmg)]),
+      /* jp — опциональное состояние ранца для наблюдателя и передачи жетона.
+         Это не позиционный массив кота: его 9 полей остаются неизменными.
+         [team, idx, active, used, fuel, thrustX, thrustY] для каждого кота. */
+      jp: this.cats.map(c => [c.team, c.idx, c.jetActive ? 1 : 0, c.jetUsed ? 1 : 0,
+        +(c.jetFuel || 0).toFixed(1), +(c.jetThrustX || 0).toFixed(2), +(c.jetThrustY || 0).toFixed(2)]),
       /* Базовые 9 полей снаряда не меняются: owner — 8-е, fuseT — 9-е.
          10-е опциональное поле — ownerIdx кота-автора: без него после передачи
          жетона личный урон/MVP терялся бы (team урон ещё приходил). −1 — среда
@@ -3297,6 +3511,7 @@ class Game {
       c.hp = a[4]; c.alive = !!a[5]; c.face = a[6]; c.sleeping = !!a[7];
       if (a[8] !== undefined) c.dmg = a[8]; // урон по коту («MVP матча»); старый хост поля не шлёт
     }
+    this.applyJetSnapshot(m);
     /* жетон симуляции (только в снапшотах хоста): tk:1 — гость принимает
        симуляцию и снапает котов в точные позиции (без лерпа), tk:0 — хост
        забрал жетон обратно, гость уступает и возвращается к наблюдению */
@@ -3471,6 +3686,8 @@ class Game {
         Sfx.splash();
       } else if (e.k === 'gas') {
         this.gasSplash(e.x, e.y, { radius: e.r });
+      } else if (e.k === 'jetStart') { // ранец включён: наблюдатель слышит тот же взмах
+        Sfx.whoosh();
       } else if (e.k === 'jump') { // прыжок: короткий «мяу» слышен и наблюдателю (как у симулятора)
         Sfx.meow(1.6, 0.13, 0.12);
       } else if (e.k === 'retreat') { // «отход» после выстрела: тост и надпись над котом — как у симулятора
@@ -3674,6 +3891,22 @@ class Game {
         }
         else if (m.k === 'build') this.placeBeam(m.bx | 0, m.by | 0, m.ba || 0);
         else if (m.k === 'mv') this.net.guestDir = clamp(m.d | 0, -1, 1);
+        else if (m.k === 'jetMove') {
+          // непрерывная тяга гостя без жетона: хост симулирует его ход.
+          // Пока хост наблюдает за гостем, fallback-ввод не меняет его состояние.
+          if (!this.net.tokenToGuest && this.phase === 'aim' && this.turnTeam === 1) {
+            this.net.guestThrustX = clamp(Number(m.x) || 0, -1, 1);
+            this.net.guestThrustY = clamp(Number(m.y) || 0, -1, 1);
+          }
+        }
+        else if (m.k === 'jet') {
+          // включение ранца гостем без жетона — отдельное действие, не выстрел
+          if (!this.net.tokenToGuest && this.phase === 'aim' && this.turnTeam === 1) {
+            this.net.guestThrustX = clamp(Number(m.x) || 0, -1, 1);
+            this.net.guestThrustY = clamp(Number(m.y) || 0, -1, 1);
+            this.activateJetpack(this.activeCat(), this.net.guestThrustX, this.net.guestThrustY);
+          }
+        }
         else if (m.k === 'fly') { // второй клик гостя: его бегущий жук взлетает
           if (this.phase === 'flight') {
             const p = this.projectiles.find(q => WEAPONS[q.w].bug && q.st === 1 && q.owner === 1);

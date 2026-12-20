@@ -304,6 +304,13 @@ const WEAPONS_DATA = [
      В КОНЦЕ таблицы: индексы существующих оружий и хоткеи не сдвигаются. */
   { key: 'flak', name: 'Флак', icon: '💥', hint: 'макс. сила; клик в полёте — дробь строго вниз', minV: 1500, maxV: 1500, grav: 1.0, wind: 0.6, radius: 30, dmg: 20, fuse: 0, bounce: 0, bazooka: 1, fixedPow: 1,
     flak: { knock: 900, lift: 360 }, ammo: 3 },
+  /* РЕАКТИВНЫЙ РАНЕЦ: не снаряд и не выстрел. Выбор предмета + нажатие
+     выстрела (ЛКМ) включает полный бак на текущий ход; WASD/стрелки после
+     включения дают тягу, без нажатия кот просто следует гравитации. Один
+     заряд = один бак, остаток топлива сгорает при передаче хода. Запись —
+     В КОНЦЕ таблицы. */
+  { key: 'jetpack', name: 'Реактивный ранец', icon: '🎒', hint: 'ЛКМ — взлёт без выстрела; WASD/стрелки — тяга', minV: 0, maxV: 0, grav: 0, wind: 0, radius: 0, dmg: 0, fuse: 0, bounce: 0, fixedPow: 1,
+    jetpack: { fuel: 100, thrust: 1500, burn: 25, maxSpeed: 700 }, ammo: 2 },
 ];
 
 /* ============================ Логические ряды дока ============================
@@ -320,7 +327,7 @@ const WEAPON_GROUPS = [
   { key: 'mines', name: 'Мины', weapons: ['mine', 'spring', 'soap', 'molotov', 'dynamite'] },
   { key: 'exotic', name: 'Экзотика', weapons: ['mouse', 'bug', 'nest', 'boomerang', 'snow'] },
   { key: 'air', name: 'Авиаудары', weapons: ['air', 'lava', 'zap'] },
-  { key: 'mobility', name: 'Мобильность', weapons: ['beam', 'teleport', 'swap', 'milk'] },
+  { key: 'mobility', name: 'Мобильность', weapons: ['beam', 'teleport', 'swap', 'milk', 'jetpack'] },
   { key: 'behavior', name: 'Модификаторы поведения', weapons: ['cuke', 'valerian', 'blackhole', 'mint', 'pointer', 'balloon'] },
   { key: 'superweapons', name: 'Супероружие', weapons: ['arty', 'railgun', 'meteor'] },
 ];
@@ -357,14 +364,14 @@ const ARSENALS = {
     air: 0, cluster: 0, valerian: 0, balloon: 0, beam: 0, pointer: 0,
     cuke: 0, lava: 0, bug: 0, zap: 0, blackhole: 0, teleport: 0,
     nest: 0, spring: 0, soap: 0, boomerang: 0, swap: 0, snow: 0, dynamite: 0,
-    fishgun: 0, flak: 0, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 0,
+    fishgun: 0, flak: 0, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 0, jetpack: 0,
   },
   std: {
     yarn: 3, milk: 1, rock: 2, pot: 0, mouse: 1, mint: 0, mine: 1, traumat: 3, mg: 1,
     air: 1, cluster: 2, valerian: 0, balloon: 0, beam: 3, pointer: 0,
     cuke: 0, lava: 0, bug: 2, zap: 1, blackhole: 0, teleport: 1,
     nest: 0, spring: 0, soap: 1, boomerang: 0, swap: 1, snow: 0, dynamite: 1,
-    fishgun: 1, flak: 1, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 1,
+    fishgun: 1, flak: 1, arty: 0, railgun: 0, molotov: 1, flamer: 1, shotgun: 1, jetpack: 1,
   },
   /* полный набор из таблицы, НО секреты (arty/railgun) в нули — убраны из
      «Богатого» по просьбе владельца: только из золотого сундука */

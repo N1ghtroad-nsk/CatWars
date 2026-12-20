@@ -1178,6 +1178,40 @@ Game.prototype.drawCats = function (ctx) {
   }
 };
 
+/* Векторный ранец на спине кота. Рисуется ВНУТРИ зеркального преобразования
+   drawCat: локальный X поэтому умножаем на face при направлении факела.
+   Эмодзи для canvas ненадёжны, поэтому backpack и пламя — простые формы. */
+function drawJetpackOnCat(ctx, c, t) {
+  ctx.save();
+  ctx.translate(-12, 2);
+  ctx.fillStyle = '#354154';
+  ctx.fillRect(-5, -9, 10, 18);
+  ctx.fillStyle = '#596b82';
+  ctx.fillRect(-4, -8, 3, 15);
+  ctx.strokeStyle = '#202938';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(-5, -9, 10, 18);
+  ctx.fillStyle = '#e0a44e';
+  ctx.fillRect(-4, -5, 8, 3);
+  ctx.fillStyle = '#202938';
+  ctx.fillRect(-3, 8, 6, 3);
+  const wx = Number(c.jetThrustX) || 0, wy = Number(c.jetThrustY) || 0;
+  const len = Math.hypot(wx, wy);
+  if (c.jetActive && c.jetFuel > 0 && len > 0) {
+    /* факел направлен ПРОТИВ вектора тяги; пульсация детерминирована time */
+    const fx = -(wx / len) * c.face, fy = -(wy / len);
+    const flicker = 2 + Math.sin(t * 31 + c.x * 0.07) * 1.5;
+    ctx.strokeStyle = 'rgba(255,126,45,0.72)';
+    ctx.lineWidth = 6;
+    ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(fx * 5, fy * 5 + 8); ctx.lineTo(fx * (13 + flicker), fy * (13 + flicker) + 8); ctx.stroke();
+    ctx.strokeStyle = '#ffe59a';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath(); ctx.moveTo(fx * 5, fy * 5 + 8); ctx.lineTo(fx * (10 + flicker), fy * (10 + flicker) + 8); ctx.stroke();
+  }
+  ctx.restore();
+}
+
 Game.prototype.drawCat = function (ctx, c) {
   const t = this.time;
   let furCol = c.team === 0 ? '#e8a24c' : '#9aa0ad';
@@ -1227,7 +1261,7 @@ Game.prototype.drawCat = function (ctx, c) {
      в бедро. Оружие рисуется в конце (_drawHoldWeapon) — поверх остального */
   const stR = clamp(c.sitT || 0, 0, 1);
   const s = stR * stR * (3 - 2 * stR);
-  const hold = this._holdWeapon();
+  const hold = c.jetActive ? null : this._holdWeapon();
   const hw = (hold && hold.c === c && s > 0.02) ? hold : null;
 
   /* Настроение (чистый визуал, тикает updateCatMoods в game.js): h —
@@ -1251,6 +1285,8 @@ Game.prototype.drawCat = function (ctx, c) {
     const u = (p * 4) % 1;
     scrDip = (u < 0.3 ? Math.sin(u / 0.3 * Math.PI * 0.5) : 1 - (u - 0.3) / 0.7) * scrEnv;
   }
+
+  if (c.jetActive || c.jetUsed) drawJetpackOnCat(ctx, c, t);
 
   // хвост (сидя — лежит вдоль земли за корпусом, кончик покачивается;
   // шипение/испуг — поднимается трубой и пушится)
@@ -1887,6 +1923,16 @@ Game.prototype.drawCatOverhead = function (ctx, c) {
     const gfrac = clamp(gh / 100, 0, 1);
     ctx.fillStyle = 'rgba(255,255,255,0.85)';
     ctx.fillRect(x + w * frac, topY, w * (gfrac - frac), h);
+  }
+  /* Индикатор остатка бака: отдельная тонкая полоса под HP. После конца хода
+     jetUsed сбрасывается и индикатор исчезает вместе с ранцем. */
+  if (c.jetActive || c.jetUsed) {
+    const maxFuel = this.jetpackConfig(WEAPONS[JETPACK_WI]).fuel;
+    const fy = topY + 8, jf = clamp((c.jetFuel || 0) / maxFuel, 0, 1);
+    ctx.fillStyle = 'rgba(10,12,20,0.72)';
+    ctx.fillRect(x - 1, fy - 1, w + 2, 5);
+    ctx.fillStyle = jf > 0.25 ? '#ffc95c' : '#ff6b6b';
+    ctx.fillRect(x, fy, w * jf, 3);
   }
   // маркер активного кота
   if (this.state === 'playing' && this.phase !== 'over' && this.turnTeam === c.team && this.turnIdx === c.idx) {
@@ -3170,6 +3216,9 @@ Game.prototype.drawAimUI = function (ctx) {
   const c = this.activeCat();
   if (!c || !c.alive) return;
   const w = WEAPONS[this.selectedWeapon];
+  /* Ранец не имеет прицела и снаряда: стрелка траектории не рисуется,
+     а во время полёта не показываем и прицел другого выбранного оружия. */
+  if (w.jetpack || c.jetActive) return;
   /* fixedPow (стрелковое, рыбомёт/артобстрел, авиаудары, телепорт):
      сила не регулируется — стрелка и подсказка траектории ВСЕГДА на
      фиксированном максимуме, а не растут от удержания кнопки */
