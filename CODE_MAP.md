@@ -94,5 +94,6 @@
 - Одиночка/хот-сит: открыть `index.html`.
 - Мультиплеер: `server.bat` — локальный PeerServer (`npm i -g peer`, порт 9000, путь `/catwars`) + игра с `?peer=`. Публичный `0.peerjs.com` с этой машины недостижим — сетевой тест только через локальный PeerServer.
 - Переопределение сигналинга: `?peer=ws://...`, localStorage `catz-peer`, поле `#inp-server` в меню. Квирк PeerJS: WS URL клиента = path + '/' + key, а PeerServer слушает path + '/peerjs' — см. `Net._opts` в `js/net.js`.
+- Комнаты (1.0.69): открытые — пир `catwars-r-<hex(UTF-8 имя)>` (hex, не base64: в PeerJS id '-'/'_' — разделители), список — REST `GET <path>/<key>/peers` (PeerServer `--allow_discovery`, server.bat передаёт; 401 — «список недоступен»); приватные — как раньше `catwars-КОД`. `Net.reset()` снимает обработчик `disconnected` ПЕРЕД `destroy()` — иначе гонка peerjs 1.5.4 (reconnect эмитится до `_destroyed`) вешает «призрачные» комнаты на ~90 с. Протокол боя не тронут: `joinRoom(id)` — тот же `_connect`, что и `join(code)`.
 - В фоновом шелле node не в PATH: полные пути `%ProgramFiles%\nodejs\node.exe` и `%APPDATA%\npm\node_modules\peer\dist\bin\peerjs.js`.
 - Публичная копия игры хостится на GitHub Pages (деплой — `.github/workflows/static.yml`); отдельный архив-дистрибутив не нужен.

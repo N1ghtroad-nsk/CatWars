@@ -20,9 +20,12 @@ if not exist "%PEERSERVER%" (
 )
 
 rem поднимаем сервер, если он ещё не поднят
+rem --allow_discovery: REST GET /catwars/peerjs/peers — список пиров для
+rem «открытых комнат» в меню подключения (без флага список недоступен,
+rem вход по коду работает как раньше)
 netstat -an | findstr ":9000 " | findstr "LISTENING" >nul 2>&1
 if errorlevel 1 (
-  start "PeerServer CatWars" /min "%NODEEXE%" "%PEERSERVER%" --port 9000 --path /catwars
+  start "PeerServer CatWars" /min "%NODEEXE%" "%PEERSERVER%" --port 9000 --path /catwars --allow_discovery
   timeout /t 1 /nobreak >nul
   echo [ok] PeerServer запущен на ws://localhost:9000/catwars
 ) else (

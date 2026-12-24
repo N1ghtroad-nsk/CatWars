@@ -20,7 +20,10 @@ const els = {
   toast: $('toast'),
   inpName: $('inp-name'), inpCode: $('inp-code'), inpServer: $('inp-server'),
   joinBox: $('join-box'), joinStatus: $('join-status'),
-  roomCode: $('room-code'), lobbyStatus: $('lobby-status'),
+  roomsList: $('rooms-list'), roomsStatus: $('rooms-status'),
+  createRoom: $('create-room'), inpRoomName: $('inp-room-name'),
+  radOpen: $('rad-open'), radPrivate: $('rad-private'), createStatus: $('create-status'),
+  roomCode: $('room-code'), lobbyStatus: $('lobby-status'), lobbySub: $('lobby-sub'),
   goTitle: $('go-title'), goSub: $('go-sub'), goStatus: $('go-status'), goStats: $('go-stats'),
   goCats: $('go-cats'), goWeapons: $('go-weapons'), pauseStats: $('pause-stats'), pauseTurn: $('pause-turn'),
   goRecord: $('go-record'), recordText: $('record-text'), btnRecReset: $('btn-rec-reset'),
@@ -484,12 +487,21 @@ function showScreen(name) {
   closeDrop(); // выпавший список пикера поверх боя не таскаем (переход по сети, старт матча)
   els.menu.classList.toggle('hidden', name !== 'menu');
   els.lobby.classList.toggle('hidden', name !== 'lobby');
+  els.createRoom.classList.toggle('hidden', name !== 'createroom');
   els.gameover.classList.toggle('hidden', name !== 'gameover');
   els.connLost.classList.toggle('hidden', name !== 'connlost');
   els.hud.classList.toggle('hidden', name !== 'hud');
   /* оверлей паузы гасится ЛЮБЫМ переходом между экранами (безопасный сброс:
      старт матча, возврат в меню, конец боя) */
   els.pause.classList.toggle('hidden', name !== 'pause');
+  /* список открытых комнат опрашивается ТОЛЬКО пока открыто меню с панелью
+     подключения: бой/лобби — опрос стоит (иначе висел бы в фоне матча) */
+  if (name === 'menu' && !els.joinBox.classList.contains('hidden')) {
+    refreshRooms();
+    scheduleRoomsRefresh();
+  } else if (name !== 'menu') {
+    stopRoomsRefresh();
+  }
 }
 
 /* ---------- тосты: мини-очередь — боевые сообщения не перетирают друг друга ----------
@@ -2175,13 +2187,42 @@ function netLost() {
   if (game.state !== 'menu') showScreen('connlost');
 }
 
+/* ---------- хост: диалог «Новая комната» → лобби ----------
+ * Тип комнаты выбирается в диалоге: ОТКРЫТАЯ (имя — видна в списке
+ * подключений на этом сервере) или ПРИВАТНАЯ (случайный код, как раньше).
+ * id открытой комнаты = catwars-r-<hex(имя)> (Net.roomIdFromName) */
 $('btn-host').addEventListener('click', () => {
   Sfx.click();
   if (!Net.available()) { toast('PeerJS не загрузился — для мультиплеера нужен интернет'); return; }
   if (!applyServerCfg()) return;
+  setCreateStatus('');
+  showScreen('createroom');
+  setTimeout(() => els.inpRoomName.focus(), 60);
+});
+
+function setCreateStatus(text, err) {
+  els.createStatus.textContent = text;
+  els.createStatus.classList.toggle('err', !!err);
+}
+
+$('btn-create-back').addEventListener('click', () => { Sfx.click(); showScreen('menu'); });
+
+$('btn-do-create').addEventListener('click', () => {
+  Sfx.click();
+  const name = els.inpRoomName.value.trim();
+  if (els.radOpen.checked && !name) { setCreateStatus('Введи название открытой комнаты', true); return; }
+  startHost(els.radOpen.checked ? name.slice(0, 24) : null);
+});
+els.inpRoomName.addEventListener('keydown', e => { if (e.key === 'Enter') $('btn-do-create').click(); });
+
+function startHost(roomName) {
   showScreen('lobby');
-  els.roomCode.textContent = '----';
-  els.lobbyStatus.textContent = 'Создаём комнату…';
+  els.roomCode.classList.toggle('name', !!roomName);
+  els.roomCode.textContent = roomName ? '«' + roomName + '»' : '----';
+  els.lobbySub.textContent = roomName
+    ? 'Открытая комната: соперник найдёт её в списке «Подключиться».'
+    : 'Продиктуй другу этот код — он нажмёт «Подключиться» и введёт код:';
+  els.lobbyStatus.textContent = roomName ? 'Создаём открытую комнату…' : 'Создаём комнату…';
   els.lobbyStatus.classList.remove('err');
 
   let guestOk = false; // hello получен и версии совпали — бой можно начинать
@@ -2222,10 +2263,11 @@ $('btn-host').addEventListener('click', () => {
   };
 
   Net.host(code => {
-    els.roomCode.textContent = code;
+    // открытая: code === имя комнаты; приватная: случайный 4-символьный код
+    els.roomCode.textContent = roomName ? '«' + code + '»' : code;
     els.lobbyStatus.textContent = 'Ждём кота-соперника…';
-  });
-});
+  }, 0, roomName);
+}
 
 $('btn-lobby-back').addEventListener('click', () => {
   Sfx.click();
@@ -2233,11 +2275,77 @@ $('btn-lobby-back').addEventListener('click', () => {
   showScreen('menu');
 });
 
+/* ---------- гость: список открытых комнат + вход по коду ---------- */
+const ROOMS_POLL_MS = 4000; // как часто обновлять список открытых комнат
+let roomsTimer = 0;
+
 $('btn-join').addEventListener('click', () => {
   Sfx.click();
   els.joinBox.classList.toggle('hidden');
-  if (!els.joinBox.classList.contains('hidden')) els.inpCode.focus();
+  if (!els.joinBox.classList.contains('hidden')) {
+    applyServerCfg(); // адрес сервера из поля — в конфиг (restBase его читает)
+    els.inpCode.focus();
+    refreshRooms();
+    scheduleRoomsRefresh();
+  } else {
+    stopRoomsRefresh();
+  }
 });
+
+function scheduleRoomsRefresh() {
+  stopRoomsRefresh();
+  roomsTimer = setTimeout(() => {
+    roomsTimer = 0;
+    // меню закрылось или панель свёрнута (бой начался) — опрос не продолжаем
+    if (els.joinBox.classList.contains('hidden') || els.menu.classList.contains('hidden')) return;
+    refreshRooms();
+    scheduleRoomsRefresh();
+  }, ROOMS_POLL_MS);
+}
+
+function stopRoomsRefresh() {
+  if (roomsTimer) { clearTimeout(roomsTimer); roomsTimer = 0; }
+}
+
+function refreshRooms() {
+  if (!Net.available()) { setRoomsStatus('PeerJS не загрузился — для мультиплеера нужен интернет', true); return; }
+  setRoomsStatus('Обновляем список…');
+  Net.listRooms((rooms, err) => {
+    if (els.joinBox.classList.contains('hidden')) return; // панель закрыли, пока ждали
+    if (err) { renderRoomsEmpty(); setRoomsStatus(err, true); return; }
+    renderRooms(rooms);
+    setRoomsStatus('');
+  });
+}
+
+function setRoomsStatus(text, err) {
+  els.roomsStatus.textContent = text;
+  els.roomsStatus.classList.toggle('err', !!err);
+}
+
+function renderRoomsEmpty(msg) {
+  els.roomsList.textContent = '';
+  const d = document.createElement('div');
+  d.className = 'rooms-empty';
+  d.textContent = msg || 'Пока нет открытых комнат — создай свою!';
+  els.roomsList.appendChild(d);
+}
+
+function renderRooms(rooms) {
+  els.roomsList.textContent = '';
+  if (!rooms.length) { renderRoomsEmpty(); return; }
+  for (const r of rooms) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'room-item';
+    b.textContent = '🐱 ' + r.name; // textContent: имя с сервера — не разметка
+    b.title = 'Подключиться к комнате «' + r.name + '»';
+    b.addEventListener('click', () => doJoinRoom(r));
+    els.roomsList.appendChild(b);
+  }
+}
+
+$('btn-rooms-refresh').addEventListener('click', () => { Sfx.click(); refreshRooms(); });
 
 function setJoinStatus(text, err) {
   els.joinStatus.textContent = text;
@@ -2245,17 +2353,33 @@ function setJoinStatus(text, err) {
   $('btn-do-join').disabled = false; // повторная попытка всегда возможна
 }
 
-function doJoin() {
-  const code = els.inpCode.value.trim();
-  if (code.length < 4) { setJoinStatus('Введи код комнаты (4 символа)', true); return; }
-  if (!Net.available()) { setJoinStatus('PeerJS не загрузился — нужен интернет', true); return; }
-  if (!applyServerCfg()) { setJoinStatus('Неверный адрес сервера в поле выше', true); return; }
-  setJoinStatus('Подключаемся…');
-  $('btn-do-join').disabled = true;
+/* подключение активно: страховочный таймаут (комната занята — хост молча
+   закрыл соединение, или рукопожатие висит) — раньше игрок мог ждать в
+   «Подключаемся…» бесконечно */
+let joining = false;
+let joinTimer = 0;
+const JOIN_TIMEOUT_MS = 12000;
 
+function armJoinTimer() {
+  if (joinTimer) clearTimeout(joinTimer);
+  joinTimer = setTimeout(() => {
+    joinTimer = 0;
+    if (joining && game.state === 'menu') joinFail('Не удалось подключиться: комната занята, закрыта или не отвечает.');
+  }, JOIN_TIMEOUT_MS);
+}
+
+function joinFail(text) {
+  joining = false;
+  if (joinTimer) { clearTimeout(joinTimer); joinTimer = 0; }
+  setJoinStatus(text, true);
+  refreshRooms(); // комната могла закрыться — обновляем список
+}
+
+/* общий провод гостя (и для кода, и для клика по открытой комнате) */
+function wireGuest() {
   /* Версии не совпали (в ver/start хоста нет v или оно отличается от нашего):
      в бой не идём — вместо этого показываем сообщение об обновлении */
-  const verBad = m => setJoinStatus('Обновите версию: у хоста ' + (m.v || 'старая версия') + ', у вас ' + GAME_VERSION + '.', true);
+  const verBad = m => joinFail('Обновите версию: у хоста ' + (m.v || 'старая версия') + ', у вас ' + GAME_VERSION + '.');
 
   Net.onMessage = m => {
     if (m && m.s === 'ver') {
@@ -2267,6 +2391,8 @@ function doJoin() {
          гость бой тоже не начинает (сторону хоста не починить:
          старый код о проверке не знает) */
       if (!Net.verOk(m.v)) { verBad(m); return; }
+      joining = false;
+      if (joinTimer) { clearTimeout(joinTimer); joinTimer = 0; }
       const go = terrain => {
         // таблица баланса от хоста: действует только на эту партию
         // (локальный weapons.js не переписываем)
@@ -2302,13 +2428,43 @@ function doJoin() {
     game.handleNetMsg(m);
   };
   Net.onOpen = () => {
+    joining = false;
+    if (joinTimer) { clearTimeout(joinTimer); joinTimer = 0; }
     Net.send({ s: 'hello', name: myName(), hat: myHat, v: GAME_VERSION });
     setJoinStatus('Соединение установлено, ждём старта…');
   };
-  Net.onClose = netLost;
-  Net.onError = text => setJoinStatus(text, true);
+  Net.onClose = () => {
+    // связь оборвалась ДО начала боя: комната занята/закрыта — говорим в панели
+    if (joining && game.state === 'menu') { joinFail('Не удалось подключиться: комната занята или уже закрыта.'); return; }
+    netLost();
+  };
+  Net.onError = text => { if (joining) joinFail(text); else setJoinStatus(text, true); };
+}
 
+function doJoin() {
+  const code = els.inpCode.value.trim();
+  if (code.length < 4) { setJoinStatus('Введи код комнаты (4 символа)', true); return; }
+  if (!Net.available()) { setJoinStatus('PeerJS не загрузился — нужен интернет', true); return; }
+  if (!applyServerCfg()) { setJoinStatus('Неверный адрес сервера в поле выше', true); return; }
+  setJoinStatus('Подключаемся…');
+  $('btn-do-join').disabled = true;
+  joining = true;
+  armJoinTimer();
+  wireGuest();
   Net.join(code);
+}
+
+/* клик по открытой комнате из списка */
+function doJoinRoom(room) {
+  if (joining) return; // уже подключаемся — второй клик игнорируем
+  if (!Net.available()) { setJoinStatus('PeerJS не загрузился — нужен интернет', true); return; }
+  if (!applyServerCfg()) { setJoinStatus('Неверный адрес сервера в поле выше', true); return; }
+  setJoinStatus('Подключаемся к комнате «' + room.name + '»…');
+  $('btn-do-join').disabled = true;
+  joining = true;
+  armJoinTimer();
+  wireGuest();
+  Net.joinRoom(room.id);
 }
 
 $('btn-do-join').addEventListener('click', doJoin);

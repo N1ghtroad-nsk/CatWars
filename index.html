@@ -127,14 +127,25 @@
         <button id="btn-ai" class="btn big">🤖 Против кота-бота</button>
         <button id="btn-hotseat" class="btn big">🛋️ На одном клавиатуре</button>
         <button id="btn-host" class="btn big">🌐 Создать комнату (WebRTC)</button>
-        <button id="btn-join" class="btn big">🔗 Подключиться по коду</button>
+        <button id="btn-join" class="btn big">🔗 Подключиться к комнате</button>
       </div>
 
       <label class="field">Сервер мультиплеера (IP или host:порт/путь)
         <input id="inp-server" type="text" placeholder="пусто — публичный; напр. 192.168.1.50:9000/catwars">
       </label>
 
+      <!-- подключение: список открытых комнат (REST /peers PeerServer,
+           нужен --allow_discovery) + вход по коду в приватную; список
+           обновляется каждые 4 с, пока панель открыта (main.js) -->
       <div id="join-box" class="hidden">
+        <div class="rooms-head">
+          <span class="rooms-title">Открытые комнаты</span>
+          <button id="btn-rooms-refresh" class="btn tiny link" title="Обновить список">↻ обновить</button>
+        </div>
+        <div id="rooms-list" class="rooms-list"><div class="rooms-empty">Загружаем список…</div></div>
+        <div id="rooms-status" class="rooms-status"></div>
+
+        <div class="join-divider">— или по коду —</div>
         <label class="field">Код комнаты
           <input id="inp-code" type="text" maxlength="8" placeholder="XXXX" style="text-transform:uppercase">
         </label>
@@ -174,11 +185,28 @@
     </div>
   </div>
 
+  <!-- ================= CREATE ROOM (host) ================= -->
+  <div id="create-room" class="overlay hidden">
+    <div class="panel">
+      <h2>Новая комната</h2>
+      <label class="field">Название комнаты
+        <input id="inp-room-name" type="text" maxlength="24" placeholder="Например: Мурзилка-арена">
+      </label>
+      <div class="field room-kind-field">
+        <label class="radio-field"><input type="radio" name="room-kind" id="rad-open" checked> <span><b>Открытая</b> — появится в списке комнат у всех, кто подключится к этому серверу</span></label>
+        <label class="radio-field"><input type="radio" name="room-kind" id="rad-private"> <span><b>Приватная</b> — вход только по коду (сгенерируется автоматически)</span></label>
+      </div>
+      <div id="create-status" class="status"></div>
+      <button id="btn-do-create" class="btn big">Создать комнату</button>
+      <button id="btn-create-back" class="btn tiny link">← Назад в меню</button>
+    </div>
+  </div>
+
   <!-- ================= LOBBY (host) ================= -->
   <div id="lobby" class="overlay hidden">
     <div class="panel">
       <h2>Комната создана!</h2>
-      <p class="subtitle">Продиктуй другу этот код — он нажмёт «Подключиться по коду»:</p>
+      <p id="lobby-sub" class="subtitle">Продиктуй другу этот код — он нажмёт «Подключиться» и введёт код:</p>
       <div id="room-code">----</div>
       <div id="lobby-status" class="status">Ждём кота-соперника…</div>
       <button id="btn-lobby-back" class="btn tiny link">← Назад в меню</button>

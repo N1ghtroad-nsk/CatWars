@@ -135,6 +135,90 @@ html, body {
   color: #ffd479;
   text-shadow: 0 0 24px rgba(255, 200, 90, .35);
 }
+/* открытая комната: в лобби не код, а имя — крупный шрифт неуместен */
+#room-code.name {
+  font-size: 30px;
+  letter-spacing: 1px;
+  padding: 14px 0 6px 1px;
+}
+
+/* ---------- комнаты: создание (радио) и список открытых ---------- */
+.room-kind-field { display: flex; flex-direction: column; gap: 10px; }
+.radio-field {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 13.5px;
+  line-height: 1.4;
+  color: #cdd5ea;
+  cursor: pointer;
+}
+.radio-field:hover { color: #ffd479; }
+/* .field input раздувает ЛЮБОЙ input (width:100%, padding) — радио возвращаем
+   в родной вид (specificity выше, чем у .field input) */
+.room-kind-field input[type="radio"] {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  padding: 0;
+  background: none;
+  border: none;
+  accent-color: #ffd479;
+  cursor: pointer;
+}
+
+.rooms-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-top: 16px;
+}
+.rooms-title { font-size: 13px; color: #9aa5c0; }
+.rooms-list {
+  margin-top: 6px;
+  max-height: 176px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.rooms-empty { font-size: 13px; color: #8fa2d8; padding: 6px 2px; text-align: left; }
+.room-item {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: left;
+  color: #cdd5ea;
+  background: #1a2136;
+  border: 1px solid #2c3550;
+  border-radius: 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: filter .15s, border-color .15s;
+}
+.room-item:hover { filter: brightness(1.3); border-color: #ffd479; }
+.room-item:active { transform: scale(.98); }
+.rooms-status {
+  min-height: 16px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: #8fa2d8;
+  text-align: left;
+}
+.rooms-status.err { color: #ff8f8f; }
+.join-divider {
+  margin: 14px 0 2px;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: #6b7aa8;
+}
 
 /* ---------- тач-контролы телефонов: ход и прыжок ----------
    Круглые кнопки в нижних углах: не перекрывают нижние кнопки (центр низа) и
@@ -658,6 +742,14 @@ body.compact .howto-text { margin-top: 6px; padding: 8px 10px; font-size: 11.5px
 body.compact .howto-text p { margin: 4px 0; }
 body.compact .status { margin-top: 8px; font-size: 12px; min-height: 16px; }
 body.compact #room-code { font-size: 38px; letter-spacing: 8px; padding: 6px 0 2px 8px; }
+body.compact #room-code.name { font-size: 22px; letter-spacing: 0.5px; padding: 8px 0 2px 1px; }
+body.compact .room-kind-field { gap: 6px; }
+body.compact .radio-field { font-size: 11.5px; gap: 7px; }
+body.compact .rooms-head { margin-top: 8px; }
+body.compact .rooms-list { max-height: 120px; gap: 4px; }
+body.compact .room-item { padding: 6px 9px; font-size: 12px; border-radius: 8px; }
+body.compact .rooms-status { font-size: 11px; min-height: 14px; }
+body.compact .join-divider { margin: 8px 0 0; font-size: 10.5px; }
 body.compact .go-stats { font-size: 12px; line-height: 1.55; margin-bottom: 8px; }
 body.compact .go-cats { margin-bottom: 8px; }
 body.compact .go-weapons { margin-bottom: 8px; }
